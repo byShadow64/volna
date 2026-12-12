@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	maxConcurrent = 12
+	maxConcurrent = 18
 	lookupTimeout = 2 * time.Second
 )
 

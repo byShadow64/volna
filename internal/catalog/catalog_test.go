@@ -3,12 +3,15 @@ package catalog
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/byShadow64/volna/internal/dnsroute"
 )
 
 func TestCategoryScope(t *testing.T) {
@@ -71,8 +74,31 @@ func TestInvalidChoices(t *testing.T) {
 	}
 }
 
+func TestManualSelectionForEveryProvider(t *testing.T) {
+	for _, id := range dnsroute.Providers() {
+		t.Run(id, func(t *testing.T) {
+			var calls atomic.Int32
+			plan, err := selectWith(t.Context(), map[string]string{"chat": id}, func(ctx context.Context, provider, host string) (time.Duration, bool) {
+				calls.Add(1)
+				if provider != id || host != "discord.com" && host != "web.telegram.org" {
+					t.Errorf("unexpected manual query %s / %s", provider, host)
+				}
+				return 10 * time.Millisecond, true
+			})
+			if err != nil || plan.Validate() != nil || calls.Load() != 2 || plan["chat"] != (Result{Provider: id, Passed: 2, Total: 2, Ms: 10}) || plan.Provider("t.me") != id {
+				t.Fatal(plan, calls.Load(), err)
+			}
+		})
+	}
+}
+
 func TestCoverageThenLatency(t *testing.T) {
 	choices := map[string]string{"ai": "auto", "dev": "quad9"}
+	wantCalls := make(map[string]int)
+	for _, id := range dnsroute.Providers() {
+		wantCalls[id] = 2
+	}
+	wantCalls["quad9"] += 2 // Manual development category.
 	var mu sync.Mutex
 	calls := make(map[string]int)
 	lookup := func(ctx context.Context, provider, host string) (time.Duration, bool) {
@@ -93,13 +119,15 @@ func TestCoverageThenLatency(t *testing.T) {
 			switch provider {
 			case "google":
 				return time.Millisecond, host == "claude.ai"
-			case "cloudflare", "adguard", "mullvad", "controld":
+			case "cloudflare":
 				return 29 * time.Millisecond, true
 			case "quad9":
 				if host == "chatgpt.com" {
 					return 10 * time.Millisecond, true
 				}
 				return 40 * time.Millisecond, true
+			default:
+				return 35 * time.Millisecond, true
 			}
 		}
 		t.Errorf("unexpected query %s / %s", provider, host)
@@ -107,7 +135,7 @@ func TestCoverageThenLatency(t *testing.T) {
 	}
 	plan, err := selectWith(t.Context(), choices, lookup)
 	if err != nil || len(plan) != 2 || plan["ai"] != (Result{Provider: "quad9", Backup: "cloudflare", Passed: 2, Total: 2, Ms: 25}) ||
-		plan["dev"].Provider != "quad9" || plan["dev"].Backup != "" || len(calls) != len(providers) || calls["google"] != 2 || calls["cloudflare"] != 2 || calls["quad9"] != 4 {
+		plan["dev"].Provider != "quad9" || plan["dev"].Backup != "" || !maps.Equal(calls, wantCalls) {
 		t.Fatal(plan, calls, err)
 	}
 }
@@ -122,13 +150,20 @@ func TestStableTiesAndPartialAvailability(t *testing.T) {
 }
 
 func TestPingMediansAndOrder(t *testing.T) {
-	want := []Result{
-		{Provider: "google", Passed: 3, Total: 3, Ms: 14},
-		{Provider: "cloudflare", Passed: 2, Total: 3, Ms: 22},
-		{Provider: "quad9", Passed: 1, Total: 3, Ms: 30},
-		{Provider: "adguard", Total: 3},
-		{Provider: "mullvad", Passed: 3, Total: 3, Ms: 1},
-		{Provider: "controld", Passed: 3, Total: 3, Ms: 14},
+	var want []Result
+	for _, id := range dnsroute.Providers() {
+		result := Result{Provider: id, Total: 3, Passed: 3, Ms: 14}
+		switch id {
+		case "cloudflare":
+			result.Passed, result.Ms = 2, 22
+		case "quad9":
+			result.Passed, result.Ms = 1, 30
+		case "adguard":
+			result.Passed, result.Ms = 0, 0
+		case "mullvad":
+			result.Ms = 1
+		}
+		want = append(want, result)
 	}
 	var mu sync.Mutex
 	calls := make(map[string]int)
@@ -165,15 +200,16 @@ func TestPingMediansAndOrder(t *testing.T) {
 func TestPingCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	count := int32(len(dnsroute.Providers()))
 	var calls atomic.Int32
 	got, err := pingWith(ctx, func(ctx context.Context, provider, host string) (time.Duration, bool) {
-		if calls.Add(1) == int32(len(providers)) {
+		if calls.Add(1) == count {
 			cancel()
 		}
 		<-ctx.Done()
 		return time.Millisecond, true
 	})
-	if got != nil || !errors.Is(err, context.Canceled) || int(calls.Load()) != len(providers) {
+	if got != nil || !errors.Is(err, context.Canceled) || calls.Load() != count {
 		t.Fatal(got, calls.Load(), err)
 	}
 }

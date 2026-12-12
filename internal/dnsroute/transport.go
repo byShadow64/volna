@@ -20,6 +20,9 @@ var bootstrap = map[string][]netip.Addr{
 	"unfiltered.adguard-dns.com": addresses("94.140.14.140", "2a10:50c0::1:ff", "94.140.14.141", "2a10:50c0::2:ff"),
 	"dns.mullvad.net":            addresses("194.242.2.2", "2a07:e340::2"),
 	"freedns.controld.com":       addresses("76.76.2.0", "2606:1a40::", "76.76.10.0", "2606:1a40:1::"),
+	"doh.dns.sb":                 addresses("185.222.222.222", "2a09::", "45.11.45.11", "2a11::"),
+	"doh.libredns.gr":            addresses("116.202.176.26", "2a01:4f8:1c0c:8274::1"),
+	"anycast.uncensoreddns.org":  addresses("91.239.100.100", "2001:67c:28a4::"),
 }
 
 func addresses(ips ...string) []netip.Addr {

@@ -77,6 +77,9 @@ func TestProviders(t *testing.T) {
 		"adguard":    "https://unfiltered.adguard-dns.com/dns-query",
 		"mullvad":    "https://dns.mullvad.net/dns-query",
 		"controld":   "https://freedns.controld.com/p0",
+		"dnssb":      "https://doh.dns.sb/dns-query",
+		"libredns":   "https://doh.libredns.gr/dns-query",
+		"uncensored": "https://anycast.uncensoreddns.org/dns-query",
 	} {
 		c := mock(t, endpoint, nil)
 		ips, ttl, err := lookup(t.Context(), c, provider, "Discord.com.")

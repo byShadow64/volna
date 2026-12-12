@@ -293,8 +293,12 @@ def windows_dns(session, results):
     results.record("Windows DNS cleanup", True, "Checked NRPT after disabling")
 
 
+PROVIDERS = ["google", "cloudflare", "quad9", "adguard", "mullvad", "controld",
+             "dnssb", "libredns", "uncensored"]
+
+
 def provider_checks(session, results, categories):
-    for provider in ("google", "cloudflare", "quad9", "adguard", "mullvad", "controld"):
+    for provider in PROVIDERS:
         preview = session.perform("dns-test", scope="browser", dns=dict.fromkeys(categories, provider))
         if preview["dns"]:
             raise RuntimeError("DNS preview installed a rule")
@@ -453,8 +457,7 @@ def run():
                 ping = session.perform("dns-ping")
                 if any(ping[key] != before[key] for key in ("dns", "preview", "active", "pac")):
                     raise RuntimeError("DNS latency check changed the active configuration")
-                if [row["provider"] for row in ping["pings"]] != [
-                        "google", "cloudflare", "quad9", "adguard", "mullvad", "controld"]:
+                if [row["provider"] for row in ping["pings"]] != PROVIDERS:
                     raise RuntimeError("Missing or repeated DNS provider")
                 for row in ping["pings"]:
                     results.record("DNS latency / " + row["provider"], row["passed"] == row["total"] == 3,

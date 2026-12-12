@@ -21,7 +21,7 @@ import (
 )
 
 func TestBootstrapRecords(t *testing.T) {
-	want := []string{"google", "cloudflare", "quad9", "adguard", "mullvad", "controld"}
+	want := []string{"google", "cloudflare", "quad9", "adguard", "mullvad", "controld", "dnssb", "libredns", "uncensored"}
 	ids := Providers()
 	if !slices.Equal(ids, want) || len(providers) != len(want) || len(bootstrap) != len(want) {
 		t.Fatal(ids)

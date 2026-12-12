@@ -33,17 +33,22 @@ var (
 		"adguard":    "https://unfiltered.adguard-dns.com/dns-query",
 		"mullvad":    "https://dns.mullvad.net/dns-query",
 		"controld":   "https://freedns.controld.com/p0",
+		"dnssb":      "https://doh.dns.sb/dns-query",
+		"libredns":   "https://doh.libredns.gr/dns-query",
+		"uncensored": "https://anycast.uncensoreddns.org/dns-query",
 	}
 	errDNS      = errors.New("не удалось получить корректный ответ DNS")
 	errQuery    = errors.New("недопустимый запрос DNS")
 	errProvider = errors.New("неизвестный провайдер DNS")
-	slots       = make(chan struct{}, 32)
-	client      = &http.Client{Transport: newProviderTransport(), Timeout: exchangeTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	// Up to 18 parallel measurements each request A and AAAA. Keep room
+	// for other clients when the user tests a new plan while browsing.
+	slots  = make(chan struct{}, 48)
+	client = &http.Client{Transport: newProviderTransport(), Timeout: exchangeTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 )
 
 // Providers returns a fresh slice in the stable order used for selection ties.
 func Providers() []string {
-	return []string{"google", "cloudflare", "quad9", "adguard", "mullvad", "controld"}
+	return []string{"google", "cloudflare", "quad9", "adguard", "mullvad", "controld", "dnssb", "libredns", "uncensored"}
 }
 
 func bare(name dns.Name) string { return strings.ToLower(strings.TrimSuffix(name.String(), ".")) }

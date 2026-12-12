@@ -18,7 +18,8 @@ namespace Volna
         private static readonly Dictionary<string, string> providers = new Dictionary<string, string> {
             ["off"] = "Не менять", ["auto"] = "Авто", ["google"] = "Google",
             ["cloudflare"] = "Cloudflare", ["quad9"] = "Quad9",
-            ["adguard"] = "AdGuard", ["mullvad"] = "Mullvad", ["controld"] = "Control D"
+            ["adguard"] = "AdGuard", ["mullvad"] = "Mullvad", ["controld"] = "Control D",
+            ["dnssb"] = "DNS.SB", ["libredns"] = "LibreDNS", ["uncensored"] = "UncensoredDNS"
         };
 
         // Each glyph is drawn on the same 24-unit grid without stretching.
@@ -137,6 +138,8 @@ namespace Volna
         {
             windowsDns = state.scope == "windows" || (state.supported && String.IsNullOrEmpty(state.scope));
             var items = Get<StackPanel>("Zones");
+            Text("DnsProviders", "Автовыбор DNS   ·   " + String.Join(", ", providers
+                .Where(entry => entry.Key != "off" && entry.Key != "auto").Select(entry => entry.Value)));
             On("DnsTest", () =>
             {
                 previewNetwork = networkVersion;

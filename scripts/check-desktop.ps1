@@ -144,11 +144,11 @@ try {
     if ($env:VOLNA_TEST_DNS_PING -eq '1') {
         Invoke-UiButton 'DnsPing'
         Wait-UiCondition { (Get-UiElement 'DnsPing').IsEnabled } 'DNS latency probes'
-        if ((Get-UiElement 'PingGrid').Children.Count -ne 6 -or (Get-UiElement 'DnsOff').IsEnabled) {
+        if ((Get-UiElement 'PingGrid').Children.Count -ne 9 -or (Get-UiElement 'DnsOff').IsEnabled) {
             throw 'Invalid DNS latency results or unexpected DNS change.'
         }
         Save-UiView 'dns-ping'
-        Write-Host 'WPF DNS latency button returned six results without applying DNS.'
+        Write-Host 'WPF DNS latency button returned nine results without applying DNS.'
     }
     Invoke-UiButton 'AutoAll'
     Assert-UiButton 'DnsApply'
@@ -202,7 +202,7 @@ try {
             $options = @($boxes | ForEach-Object { $_.SelectedValue }) -join ','
             throw "An empty DNS selection must disable both actions. Current choices: $options"
         }
-        foreach ($provider in 'google', 'cloudflare', 'adguard', 'mullvad', 'controld', 'quad9') {
+        foreach ($provider in 'google', 'cloudflare', 'adguard', 'mullvad', 'controld', 'dnssb', 'libredns', 'uncensored', 'quad9') {
             $boxes[0].SelectedValue = $provider
             Invoke-UiEvents
             if ($boxes[0].SelectedValue -ne $provider) { throw "Cannot select $provider." }

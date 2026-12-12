@@ -34,7 +34,8 @@ namespace Volna
                 DockPanel.SetDock(count, Dock.Right);
                 tile.Children.Add(count);
                 var label = new StackPanel();
-                label.Children.Add(new TextBlock { Text = ProviderName(item.provider), FontWeight = FontWeights.SemiBold });
+                label.Children.Add(new TextBlock { Text = ProviderName(item.provider), FontWeight = FontWeights.SemiBold,
+                    TextWrapping = TextWrapping.Wrap, FontSize = 14 });
                 var latency = new TextBlock {
                     Text = item.passed == 0 ? "Нет ответа" : item.ms + " мс" + (full ? "" : " · потери"),
                     FontSize = 13, Margin = new Thickness(0,2,0,0)

@@ -400,7 +400,7 @@
           <Border Style="{StaticResource Card}">
             <StackPanel>
               <DockPanel Margin="0,0,0,7">
-                <Button Name="AutoAll" DockPanel.Dock="Right" Content="Авто для всех" ToolTip="Проверить два имени из каждой категории у всех шести операторов DNS"/>
+                <Button Name="AutoAll" DockPanel.Dock="Right" Content="Авто для всех" ToolTip="Проверить два имени из каждой категории у всех операторов DNS"/>
                 <Button Name="DnsPing" DockPanel.Dock="Right" Margin="0,0,10,0" ToolTip="Три запроса DNS через HTTPS к каждому серверу" AutomationProperties.Name="Пинг DNS">
                   <StackPanel Orientation="Horizontal">
                     <Path Style="{StaticResource Icon}" Data="M2 12 H7 L10 3 14 21 17 12 H22"/>
@@ -423,8 +423,7 @@
               </DockPanel>
             </StackPanel>
           </Border>
-          <TextBlock Name="DnsProviders" Margin="2,14,2,0" Style="{StaticResource Small}" Visibility="Collapsed"
-                     Text="Автовыбор DNS   ·   Google, Cloudflare, Quad9, AdGuard, Mullvad, Control D"/>
+          <TextBlock Name="DnsProviders" Margin="2,14,2,0" Style="{StaticResource Small}" Visibility="Collapsed" TextWrapping="Wrap"/>
         </StackPanel>
         <Border Name="Running" Style="{StaticResource Card}" Padding="20,14" Visibility="Collapsed" Margin="0,14,0,0">
           <DockPanel>
