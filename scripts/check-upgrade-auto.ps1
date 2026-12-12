@@ -115,11 +115,24 @@ if ($UiRun) {
     Assert-Unchanged
     Write-Host 'Cancellation released the worker and preserved both executables.'
     Invoke-Button 'CheckUpdate'
+    $lost = Wait-Prepared
+    # The worker is an isolated test copy, waiting for permission to commit.
+    if (!$lost -or $lost.Path -ne $exe) { throw 'Unexpected staged test worker.' }
+    $lost.Kill()
+    Wait-Ui { $lost.HasExited -and !(Read-Field 'preparedLink') } 'detection of a lost update worker' 12
+    if ((Read-Field 'manualOffer') -ne $target -or (Read-Field 'pendingUpdate') -or
+        $status.Text -cne 'Нет связи с установщиком. Повторите попытку.' -or
+        !$window.FindName('UpdateNow').IsVisible -or !$window.IsVisible) {
+        throw 'A dead worker was still shown as ready or could not be retried.'
+    }
+    Assert-Unchanged
+    Write-Host 'Loss of the prepared worker cleared the pending state and kept the retry option.'
+    $type.GetMethod('CheckUpdates', $flags).Invoke($desktop, $null) | Out-Null
     $second = Wait-Prepared
     if ((Read-Field 'manualOffer') -ne $target -or (Read-Field 'restartAfterUpdate')) {
         throw 'The offer changed or a restart was requested.'
     }
-    Write-Host 'Second preparation completed. Closing the window through the confirmed exit path.'
+    Write-Host 'Final preparation completed. Closing the window through the confirmed exit path.'
     $type.GetMethod('ExitAfterConfirmation', $flags).Invoke($desktop, $null)
     Wait-Ui { (Read-Field 'finished') -and !$window.IsVisible } 'desktop exit' 55
     if ([Environment]::ExitCode -ne 0 -or !$second.WaitForExit(10000) -or $second.ExitCode -ne 0) {

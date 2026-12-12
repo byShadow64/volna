@@ -85,6 +85,35 @@ namespace Volna
             if (auto.IsChecked == true) ScheduleUpdateCheck(5);
         }
 
+        private Task<byte> installerResponse;
+
+        private void ForgetInstaller()
+        {
+            var link = preparedLink;
+            preparedLink = null;
+            installerResponse = null;
+            link?.Dispose();
+        }
+
+        private void TrackInstaller(UpdateLink link)
+        {
+            preparedLink = link;
+            installerResponse = link.WaitForReplyAsync();
+            _ = ObserveInstaller(link, installerResponse);
+        }
+
+        private async Task ObserveInstaller(UpdateLink link, Task<byte> response)
+        {
+            await response;
+            // Publish after the ready state even if the worker has already
+            // exited. A canceled or replaced worker no longer owns this UI.
+            await Task.Yield();
+            if (closing || preparedLink != link) return;
+            ForgetInstaller();
+            UpdateState(UpdateProblem(0));
+            ScheduleUpdateCheck(TimeSpan.FromHours(12).TotalSeconds);
+        }
+
         private bool HasPreparedUpdate => pendingUpdate != null || preparedLink != null;
 
         private bool CanPrepareInBackground() => updateRestricted && Get<CheckBox>("AutoUpdate").IsChecked == true &&
@@ -175,7 +204,7 @@ namespace Volna
                         RefreshUpdateLabel();
                         var link = await PrepareWorker(next, request.Token);
                         if (request != updateRequest || closing) { link.Dispose(); return; }
-                        preparedLink = link;
+                        TrackInstaller(link);
                         manualOffer = next;
                         message = OfferLabel();
                     }
@@ -188,6 +217,7 @@ namespace Volna
                     {
                         downloading = next;
                         RefreshUpdateLabel();
+                        await CheckInstallLocation(request.Token);
                         var payload = await Task.Run(() => ReleaseFeed.DownloadAsync(BuildInfo.Version, next, request.Token));
                         if (request != updateRequest || closing) return;
                         pendingUpdate = payload;
@@ -223,8 +253,7 @@ namespace Volna
             active?.Cancel();
             if (!closing)
             {
-                preparedLink?.Dispose();
-                preparedLink = null;
+                ForgetInstaller();
                 pendingUpdate = null;
                 ScheduleUpdateCheck(TimeSpan.FromHours(12).TotalSeconds);
             }
@@ -240,11 +269,10 @@ namespace Volna
                 // cleanup and a clean core exit. A broken pipe never commits.
                 try
                 {
-                    result = await Task.Run(() =>
-                    {
-                        preparedLink.Send(restartAfterUpdate ? ConfirmStop : ConfirmExit);
-                        return preparedLink.Receive(30000);
-                    });
+                    var response = installerResponse;
+                    if (response.IsCompleted) throw new InvalidOperationException(UpdateProblem(0));
+                    await Task.Run(() => preparedLink.Send(restartAfterUpdate ? ConfirmStop : ConfirmExit));
+                    result = await Task.WhenAny(response, Task.Delay(30000)) == response ? await response : (byte)0;
                 }
                 catch (Exception) { result = 0; }
             }

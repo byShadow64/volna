@@ -29,6 +29,13 @@ namespace Volna
             return dialog;
         }
 
+        private static async Task CheckInstallLocation(CancellationToken cancel)
+        {
+            try { await Task.Run(() => UpdateFiles.CheckDestination(Launcher), cancel); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception) { throw new InvalidOperationException(UpdateProblem(DestinationBlocked)); }
+        }
+
         private async Task UpdateNow()
         {
             string target = pendingUpdate?.Version ?? manualOffer;
@@ -55,12 +62,13 @@ namespace Volna
                         try
                         {
                             if (updateRestricted)
-                                preparedLink = preparedLink ?? await PrepareWorker(target, request.Token);
+                            {
+                                if (preparedLink == null) TrackInstaller(await PrepareWorker(target, request.Token));
+                                if (installerResponse.IsCompleted) throw new InvalidOperationException(UpdateProblem(0));
+                            }
                             else
                             {
-                                try { await Task.Run(() => UpdateFiles.CheckDestination(Launcher), request.Token); }
-                                catch (OperationCanceledException) { throw; }
-                                catch (Exception) { throw new InvalidOperationException(UpdateProblem(DestinationBlocked)); }
+                                await CheckInstallLocation(request.Token);
                                 if (pendingUpdate == null)
                                 {
                                     var package = await Task.Run(() =>
@@ -82,10 +90,14 @@ namespace Volna
                     dialog.ContentRendered += (_, e) => { if (prepare == null) prepare = Prepare(); };
                     dialog.ShowDialog();
                     if (prepare != null) await prepare;
+                    if (ready && updateRestricted && (installerResponse == null || installerResponse.IsCompleted))
+                    {
+                        ready = false;
+                        problem = UpdateProblem(0);
+                    }
                     if (!ready || !CanUpdate)
                     {
-                        preparedLink?.Dispose();
-                        preparedLink = null;
+                        ForgetInstaller();
                         if (!ready)
                         {
                             manualOffer = !invalid && ReleaseFeed.OfferKey(target) != null ? target : null;

@@ -5,6 +5,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Volna
 {
@@ -60,6 +61,20 @@ namespace Volna
         }
 
         public void Send(byte code) => pipe.WriteByte(code);
+
+        // The user can leave a verified package pending for hours. Start one
+        // asynchronous read and let EOF invalidate it without polling or
+        // blocking a thread. Zero is never a valid command or success code.
+        internal async Task<byte> WaitForReplyAsync()
+        {
+            var buffer = new byte[1];
+            try
+            {
+                return await pipe.ReadAsync(buffer, 0, 1).ConfigureAwait(false) == 1 ? buffer[0] : (byte)0;
+            }
+            catch (Exception ex) when (ex is IOException || ex is InvalidOperationException ||
+                                       ex is OperationCanceledException) { return 0; }
+        }
 
         public byte Receive(int timeoutMs) => Read(timeoutMs, CancellationToken.None);
 

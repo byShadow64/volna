@@ -208,14 +208,28 @@ namespace Volna
             }
         }
 
-        public static void Install(string root, UpdatePayload payload)
+        // A second session can update the same folder while a package
+        // waits for exit. Serialize commits and reject a stale installer.
+        public static void Install(string root, UpdatePayload payload, string sourceVersion, string sourceCoreHash)
         {
             if (payload == null) throw new ArgumentNullException(nameof(payload));
             using (var folders = new Folders(root))
+            using (var gate = new FileStream(Path.Combine(root, ".volna-update.lock"), FileMode.CreateNew,
+                FileAccess.Write, FileShare.None, 4096, FileOptions.DeleteOnClose))
             {
                 string nonce = Guid.NewGuid().ToString("N");
                 var desktop = new Image(folders.Desktop, nonce);
                 var core = new Image(folders.Core, nonce);
+                using (var desktopFile = Open(desktop.Target, ReadData))
+                using (var coreFile = Open(core.Target, ReadData))
+                {
+                    Require(Identify(desktopFile) == desktop.Original && Identify(coreFile) == core.Original);
+                    Require(System.Diagnostics.FileVersionInfo.GetVersionInfo(desktop.Target).FileVersion == sourceVersion);
+                    using (var file = new FileStream(coreFile, FileAccess.Read))
+                    using (var sha = SHA256.Create())
+                        Require(String.Equals(BitConverter.ToString(sha.ComputeHash(file)).Replace("-", ""),
+                            sourceCoreHash, StringComparison.OrdinalIgnoreCase));
+                }
                 try
                 {
                     desktop.Prepare(payload.Desktop);

@@ -53,14 +53,20 @@ namespace Volna
                 using (var link = UpdateLink.Listen(args[2]))
                 {
                     if (IsElevated()) { link.Send(NeedStandardUser); return 1; }
-                    try { UpdateFiles.CheckDestination(Launcher); }
+                    try
+                    {
+                        UpdateFiles.CheckDestination(Launcher);
+                        // An elevated window never cleans up an old installation
+                        // itself. Retire a verified previous receipt here too.
+                        UpdateFiles.Cleanup(InstallFolder);
+                    }
                     catch (Exception) { link.Send(DestinationBlocked); return 1; }
 
                     using (var request = new CancellationTokenSource())
                     {
                         // Closing the progress dialog disconnects the pipe and
                         // cancels network work even while GitHub is responding.
-                        var decision = Task.Run(() => link.Receive(Timeout.Infinite));
+                        var decision = link.WaitForReplyAsync();
                         var fetch = ReleaseFeed.DownloadApprovedAsync(BuildInfo.Version, args[1], request.Token);
                         if (Task.WhenAny(fetch, decision).GetAwaiter().GetResult() != fetch)
                         {
@@ -94,7 +100,7 @@ namespace Volna
             {
                 if (IsElevated()) return NeedStandardUser;
                 UpdateFiles.CheckDestination(Launcher);
-                UpdateFiles.Install(InstallFolder, package);
+                UpdateFiles.Install(InstallFolder, package, BuildInfo.Version + ".0", BuildInfo.CoreSHA256);
             }
             catch (Exception) { return InstallFailed; }
             if (restart)

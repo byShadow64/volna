@@ -41,7 +41,7 @@ function Test-UpdateFiles([Reflection.Assembly]$Assembly) {
 
     function Assert-UpdateBlocked([string]$Folder) {
         $blocked = $false
-        try { $null = $install.Invoke($null, @($Folder.PSObject.BaseObject, $payload.PSObject.BaseObject)) }
+        try { $null = $install.Invoke($null, @($Folder.PSObject.BaseObject, $payload.PSObject.BaseObject, $expectedVersion, $expectedCore)) }
         catch {
             $cause = $_.Exception.GetBaseException()
             if ($cause -isnot [IO.IOException] -and $cause -isnot [UnauthorizedAccessException] -and
@@ -64,6 +64,23 @@ function Test-UpdateFiles([Reflection.Assembly]$Assembly) {
         [IO.File]::WriteAllText($keep, 'unrelated backup')
         $oldDesktop = Get-ImageDigest $exe
         $oldCore = Get-ImageDigest $core
+        $expectedVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion
+        $expectedCore = $oldCore
+        # Simulate another updater still committing or a pair which was
+        # replaced since this worker prepared its update.
+        $gate = Join-Path $root '.volna-update.lock'
+        [IO.File]::WriteAllText($gate, 'other installer')
+        try {
+            Assert-UpdateBlocked $root
+            if ([IO.File]::ReadAllText($gate) -ne 'other installer') { throw 'Another install lock was modified.' }
+        } finally { [IO.File]::Delete($gate) }
+        $expectedVersion = '0.0.0.0'
+        try { Assert-UpdateBlocked $root }
+        finally { $expectedVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion }
+        $expectedCore = '0' * 64
+        try { Assert-UpdateBlocked $root }
+        finally { $expectedCore = $oldCore }
+        Write-Host 'Concurrent commit, stale version and stale core rejected without changing either file.'
         Assert-Destination (Join-Path $root 'VOLNA.EXE')
         $other = Join-Path $root 'Other.exe'
         [IO.File]::Copy($exe, $other)
@@ -149,7 +166,7 @@ function Test-UpdateFiles([Reflection.Assembly]$Assembly) {
             throw 'Rollback left unexpected files.'
         }
 
-        $null = $install.Invoke($null, @($root.PSObject.BaseObject, $payload.PSObject.BaseObject))
+        $null = $install.Invoke($null, @($root.PSObject.BaseObject, $payload.PSObject.BaseObject, $expectedVersion, $expectedCore))
         if ($child.HasExited) { throw 'Installer terminated the original process.' }
         if ((Get-ImageDigest $exe) -ne (Get-ImageDigest $source) -or
             (Get-ImageDigest $core) -ne (Get-ImageDigest $sourceCore)) {
