@@ -40,32 +40,36 @@ function Get-UpgradeProcesses {
     }
 }
 
-function Show-UpgradeState {
-    try {
-        Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-        $old.Refresh()
-        Write-Host "Before restart. Installed version $([Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion)."
-        Write-Host "Images in memory: $((Get-UpgradeProcesses | ForEach-Object {$_.ProcessName}) -join ', ')."
-        foreach ($item in Get-ChildItem -LiteralPath $folder -Recurse -Filter *.tmp) { Write-Host 'Staging file found.' }
-        $title = $old.MainWindowTitle
-        if ($title -notmatch '[/\:]') { Write-Host "Active title | $title" }
-        Write-Host "Window exists: $($old.MainWindowHandle -ne [IntPtr]::Zero). Running images: $((Get-UpgradeProcesses | Measure-Object).Count)."
-        $match = [System.Windows.Automation.PropertyCondition]::new(
-            [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $old.Id)
-        $windows = [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
-            [System.Windows.Automation.TreeScope]::Children, $match)
-        foreach ($w in $windows) {
-            if ($w.Current.Name -notmatch '[/\:]') { Write-Host "Top-level window $($w.Current.ClassName) | $($w.Current.Name)" }
-            $controls = $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-            foreach ($c in $controls) {
-                $id = $c.Current.AutomationId
-                if ($id -notin @('Version','UpdateStatus','CheckUpdate','UpdateNow','65535','Message','ContentText','Status','65534','-1') -and
-                    !$c.Current.Name.Contains('Volna') -and $c.Current.Name -notmatch '([Ww]indows|[Uu]pdat|GitHub|[Ee]rror|[Kk]ernel|[Cc]ore|[Aa]ccess|[Ss]tart)') { continue }
-                $label = $c.Current.Name
-                if ($label -and $label -notmatch '[/\\:]' -and $label.Length -lt 240) { Write-Host "Control $id | $label" }
+function Show-UpgradeState($process) {
+    Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+    $process.Refresh()
+    Write-Host "On disk $([Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion)."
+    Write-Host "Running images: $((Get-UpgradeProcesses | ForEach-Object {$_.ProcessName}) -join ', ')."
+    $match = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id)
+    $windows = [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
+        [System.Windows.Automation.TreeScope]::Children, $match)
+    $versionSeen = $false
+    $starting = $false
+    $dialog = $false
+    foreach ($w in $windows) {
+        $controls = $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+        foreach ($c in $controls) {
+            $id = $c.Current.AutomationId
+            $label = $c.Current.Name
+            if ($id -eq 'Version' -and $label.EndsWith($next)) { $versionSeen = $true }
+            if ($id -eq 'Status' -and $label -like 'Starting*') { $starting = $true }
+            if ($c.Current.ClassName -eq '#32770') { $dialog = $true }
+            if ($id -in @('Version','UpdateStatus','CheckUpdate','UpdateNow','Message','Status') -or
+                $c.Current.ClassName -in @('Static','#32770') -or $c.Current.FrameworkId -eq 'Win32') {
+                if ($label -and $label.Length -lt 400 -and $label -notmatch 'https?://') {
+                    $safe = $label -replace '[a-zA-Z]:[\/][^''"]+','(path)' -replace '[0-9a-f]{24,}', '(hash)'
+                    Write-Host "Control $id | $safe"
+                }
             }
         }
-    } catch { Write-Host 'No accessible update controls.' }
+    }
+    return $versionSeen -and !$starting -and !$dialog
 }
 
 $null = New-Item -ItemType Directory -Path $root
@@ -204,8 +208,8 @@ try {
     }
 
     $stage = 'wait for installation and successful exit of the old WPF process'
-    if (-not $old.WaitForExit(10000)) { Show-UpgradeState }
-    if (-not $old.WaitForExit(100000) -or $old.ExitCode -ne 0) { Show-UpgradeState; throw 'Update did not finish.' }
+    if (-not $old.WaitForExit(12000)) { $null = Show-UpgradeState $old; if ((Get-UpgradeProcesses | Measure-Object).Count -lt 2) { throw "No core is running." } }
+    if (-not $old.WaitForExit(100000) -or $old.ExitCode -ne 0) { $null = Show-UpgradeState $old; throw 'Update did not finish.' }
     $stage = 'verify the installed executable pair'
     if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $expectedExe -or
         (Get-FileHash -LiteralPath $core -Algorithm SHA256).Hash -ne $expectedCore) {
@@ -226,8 +230,13 @@ try {
         $filter = "Name = 'Volna.Core.exe' AND ParentProcessId = $($gui.Id)"
         $backend = Get-CimInstance Win32_Process -Filter $filter | Where-Object { $_.ExecutablePath -eq $core }
     } until ($gui -and $backend)
-    Start-Sleep -Milliseconds 800
+    # Wait until the intro has yielded to the main desktop and its core.
+    Start-Sleep -Seconds 4
     $gui.Refresh()
+    $stage = 'check the main window after the intro'
+    Write-Host "Window exists: $($gui.MainWindowHandle -ne [IntPtr]::Zero). Version $($gui.MainModule.FileVersionInfo.FileVersion). Expected $next.0."
+    if (!(Show-UpgradeState $gui)) { throw 'New window did not finish starting.' }
+    $stage = 'verify file version, title and child PID after the intro'
     if ($gui.HasExited -or $gui.MainModule.FileVersionInfo.FileVersion -ne "$next.0" -or
         $gui.MainWindowTitle -notin @($title, 'Volna') -or
         !(Get-Process -Id $backend.ProcessId -ErrorAction SilentlyContinue)) {
