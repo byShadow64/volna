@@ -8,10 +8,17 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/byShadow64/volna/internal/dnsroute"
 )
+
+func selectionBudget(calls int) time.Duration {
+	return time.Duration((calls+maxConcurrent-1)/maxConcurrent) * lookupTimeout
+}
 
 func TestParallelSampleTimeouts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		wantCalls := len(dnsroute.Providers()) * 2
 		var calls atomic.Int32
 		start := time.Now()
 		plan, err := selectWith(t.Context(), map[string]string{"ai": "auto"}, func(ctx context.Context, provider, host string) (time.Duration, bool) {
@@ -24,14 +31,41 @@ func TestParallelSampleTimeouts(t *testing.T) {
 			return 0, false
 		})
 		t.Logf("simulated DNS selection with only one responsive provider: %s", time.Since(start))
-		if err != nil || plan["ai"] != (Result{Provider: "cloudflare", Passed: 2, Total: 2, Ms: 45}) || int(calls.Load()) != len(providers)*2 || time.Since(start) != lookupTimeout {
+		if err != nil || plan["ai"] != (Result{Provider: "cloudflare", Passed: 2, Total: 2, Ms: 45}) || int(calls.Load()) != wantCalls || time.Since(start) > selectionBudget(wantCalls) {
 			t.Fatalf("plan %v, error %v, calls %d", plan, err, calls.Load())
+		}
+	})
+}
+
+// Stalled requests must fill the pool without exceeding it. Count distinct
+// lookup waves using a virtual clock, including a partially filled final wave.
+func TestAllSelectionTimeouts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		choices := make(map[string]string)
+		for _, c := range Categories {
+			choices[c.ID] = "auto"
+			wantCalls := len(choices) * len(dnsroute.Providers()) * 2
+			var active, calls atomic.Int32
+			start := time.Now()
+			plan, err := selectWith(t.Context(), choices, func(ctx context.Context, provider, host string) (time.Duration, bool) {
+				calls.Add(1)
+				if n := active.Add(1); n > maxConcurrent {
+					t.Errorf("too many concurrent lookups: %d", n)
+				}
+				defer active.Add(-1)
+				<-ctx.Done()
+				return 0, false
+			})
+			if err == nil || plan != nil || int(calls.Load()) != wantCalls || active.Load() != 0 || time.Since(start) != selectionBudget(wantCalls) {
+				t.Fatalf("%d categories: plan %v, error %v, calls %d, elapsed %s", len(choices), plan, err, calls.Load(), time.Since(start))
+			}
 		}
 	})
 }
 
 func TestPingTimeouts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		ids := dnsroute.Providers()
 		var calls atomic.Int32
 		start := time.Now()
 		got, err := pingWith(t.Context(), func(ctx context.Context, provider, host string) (time.Duration, bool) {
@@ -40,10 +74,10 @@ func TestPingTimeouts(t *testing.T) {
 			// A late positive answer must not count towards the median.
 			return time.Millisecond, true
 		})
-		if err != nil || len(got) != len(providers) || int(calls.Load()) != len(providers)*3 || time.Since(start) != 3*lookupTimeout {
+		if err != nil || len(got) != len(ids) || int(calls.Load()) != len(ids)*3 || time.Since(start) != 3*lookupTimeout {
 			t.Fatal(got, err, calls.Load(), time.Since(start))
 		}
-		for i, provider := range providers {
+		for i, provider := range ids {
 			if got[i] != (Result{Provider: provider, Total: 3}) {
 				t.Fatal(got[i])
 			}
@@ -55,11 +89,12 @@ func TestPingTimeouts(t *testing.T) {
 // complete plan when all categories contend for the same worker pool.
 func TestRepeatedParallelSelection(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		ids := dnsroute.Providers()
 		choices := make(map[string]string)
 		for _, category := range Categories {
 			choices[category.ID] = "auto"
 		}
-		for _, working := range providers {
+		for _, working := range ids {
 			var active, peak, calls atomic.Int32
 			plan, err := selectWith(t.Context(), choices, func(ctx context.Context, provider, host string) (time.Duration, bool) {
 				n := active.Add(1)
@@ -81,7 +116,7 @@ func TestRepeatedParallelSelection(t *testing.T) {
 				}
 				return time.Millisecond, false
 			})
-			if err != nil || len(plan) != len(Categories) || int(calls.Load()) != len(Categories)*len(providers)*2 || active.Load() != 0 || peak.Load() > maxConcurrent {
+			if err != nil || len(plan) != len(Categories) || int(calls.Load()) != len(Categories)*len(ids)*2 || active.Load() != 0 || peak.Load() > maxConcurrent {
 				t.Fatal(plan, err, calls.Load(), peak.Load())
 			}
 			for _, category := range Categories {

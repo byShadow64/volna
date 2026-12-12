@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -235,7 +236,7 @@ func TestDNSPingPreservesSessionAndPreview(t *testing.T) {
 	begin(t, c, Request{Action: "dns-ping"})
 	s := finish(t, c)
 	requireOriginal(t, s)
-	if s.Error != "" || !strings.Contains(s.Message, "2 из 6") || !slices.Equal(s.Pings, results) {
+	if s.Error != "" || !strings.Contains(s.Message, fmt.Sprintf("2 из %d", len(results))) || !slices.Equal(s.Pings, results) {
 		t.Fatal(s)
 	}
 	if changes != 1 || len(e.launches) != 1 || !e.last.running() || s.Scope != "windows" ||
