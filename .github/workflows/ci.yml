@@ -84,6 +84,8 @@ jobs:
           path: dist
       - name: Check archive, launch WPF, test controls and verify cleanup
         shell: powershell
+        env:
+          VOLNA_TEST_LOCAL_PROFILE: '1'
         run: |
           Expand-Archive -Path 'dist/Volna-*-windows-amd64.zip' -DestinationPath dist
           Get-Content dist/SHA256SUMS.txt | ForEach-Object {

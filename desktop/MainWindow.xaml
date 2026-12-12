@@ -52,7 +52,7 @@
       <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="CornerRadius" Value="17"/>
-      <Setter Property="Padding" Value="24,19,24,22"/>
+      <Setter Property="Padding" Value="24,18,24,20"/>
     </Style>
     <Style TargetType="Button">
       <Setter Property="Background" Value="{DynamicResource Tint}"/>
@@ -248,15 +248,15 @@
       </DockPanel>
     </Border>
     <ScrollViewer Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-      <StackPanel Name="Pages" Margin="26,20,26,6" MaxWidth="1250" IsEnabled="False">
+      <StackPanel Name="Pages" Margin="26,18,26,4" MaxWidth="1250" IsEnabled="False">
         <Border Name="Hero" Background="{StaticResource Blue}" CornerRadius="19">
           <Grid>
-            <Viewbox Stretch="Fill" IsHitTestVisible="False">
+            <Viewbox Stretch="Fill" IsHitTestVisible="False" Height="184">
               <Canvas Name="Waves" Width="1024" Height="196">
                 <Canvas.Clip><RectangleGeometry Rect="0,0,1024,196" RadiusX="19" RadiusY="19"/></Canvas.Clip>
               </Canvas>
             </Viewbox>
-            <DockPanel Margin="34,20,48,20">
+            <DockPanel Margin="34,17,48,17">
               <Button Name="Power" DockPanel.Dock="Right" Background="Transparent" Foreground="White" Padding="5,0" Width="150"
                       IsEnabled="False" VerticalAlignment="Center">
                 <StackPanel>
@@ -325,14 +325,15 @@
         <Border Name="Running" Style="{StaticResource Card}" Padding="20,14" Visibility="Collapsed" Margin="0,14,0,0">
           <DockPanel>
             <Button Name="Open" DockPanel.Dock="Right" Style="{StaticResource Primary}" Margin="10,0,0,0"/>
-            <Button Name="CopyPac" DockPanel.Dock="Right" Content="Копировать PAC"/>
+            <Button Name="CopyPac" DockPanel.Dock="Right" Content="Копировать PAC" ToolTip="Для ручной настройки прокси в браузере"/>
             <StackPanel>
               <TextBlock Name="RunningTitle" FontWeight="SemiBold" TextWrapping="Wrap"/>
-              <TextBox Name="Pac" Foreground="{DynamicResource Muted}" FontSize="13" IsReadOnly="True" BorderThickness="0" Background="Transparent"/>
+              <TextBlock Name="BrowserHelp" Style="{StaticResource Small}" Text="Для Edge и Chrome с отдельным профилем"/>
+              <TextBox Name="Pac" AutomationProperties.Name="Адрес PAC для ручной настройки" Foreground="{DynamicResource Muted}" FontSize="13" IsReadOnly="True" BorderThickness="0" Background="Transparent"/>
             </StackPanel>
           </DockPanel>
         </Border>
-        <Grid Name="Cards" Margin="0,18,0,0">
+        <Grid Name="Cards" Margin="0,16,0,0">
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/>
           </Grid.ColumnDefinitions>

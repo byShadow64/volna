@@ -1,6 +1,6 @@
 # Run from the repository root in 64-bit Windows PowerShell 5.1 (STA)
-# after go run ./scripts/build.go -stage. This smoke test never starts a
-# traffic profile, installs an engine or applies DNS settings.
+# after go run ./scripts/build.go -stage. Hosted CI also starts and stops
+# a local browser profile. No engine install or system DNS changes.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ([Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA' -or -not [Environment]::Is64BitProcess) {
@@ -132,10 +132,35 @@ try {
     Invoke-UiButton 'OverviewTab'
     Invoke-UiButton 'Theme'
     Save-UiView 'dark'
+    Invoke-UiButton 'HelpTab'
+    if (-not (Get-UiElement 'Guide').IsVisible) { throw 'Help page is not visible.' }
+    Invoke-UiButton 'OverviewTab'
+    if ($env:VOLNA_TEST_LOCAL_PROFILE -eq '1') {
+        # No browser window or external connection is needed to validate PAC.
+        $profile = Get-UiElement 'Profile'
+        $profile.SelectedIndex = 0
+        Invoke-UiButton 'Power'
+        Wait-UiCondition { (Get-UiElement 'Power').IsEnabled -and (Get-UiElement 'Running').IsVisible } 'local profile activation'
+        $pac = (Get-UiElement 'Pac').Text
+        if ($pac -notmatch '^http://127[.]0[.]0[.]1:[0-9]+/volna[.]pac$') { throw 'Unexpected PAC address.' }
+        $web = [Net.WebClient]::new()
+        try {
+            $web.Proxy = $null
+            $script = $web.DownloadString($pac)
+            if (-not ($script.Contains('FindProxyForURL') -and $script.Contains('youtube.com') -and $script.Contains('discord.com'))) {
+                throw 'Expected both service rules in PAC.'
+            }
+        } finally { $web.Dispose() }
+        Invoke-UiButton 'Power'
+        Wait-UiCondition { (Get-UiElement 'Power').IsEnabled -and -not (Get-UiElement 'Running').IsVisible } 'local profile stop'
+        if ((Get-UiElement 'Pac').Text.Length -ne 0) { throw 'PAC still active after stop.' }
+        Write-Host 'Local browser profile and PAC checks passed.'
+    }
     $window.Width = 800
     $window.Height = 540
     Invoke-UiEvents
     Assert-UiButton 'Tune'
+    Save-UiView 'compact'
     $window.Close()
     Wait-UiCondition { -not $window.IsVisible } 'the WPF window to close'
     Assert-CleanExit $core

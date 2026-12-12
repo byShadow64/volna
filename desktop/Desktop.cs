@@ -29,6 +29,8 @@ namespace Volna
         private bool browser, pending, closing, finished, disconnected, changing, tuning;
         private string page = "Overview", error = "", powerAction;
         private int generation;
+        private string lastSnapshot;
+        private bool revealPac;
 
         [STAThread]
         public static int Main()
@@ -140,7 +142,7 @@ namespace Volna
             timer.Start();
         }
 
-        private async Task<Reply> Send(string action)
+        private async Task<Reply> Send(string action, bool skipUnchanged = false)
         {
             var data = new Dictionary<string, object> { ["action"] = action };
             if (new[] { "start", "tune", "compare", "check", "reference" }.Contains(action))
@@ -155,6 +157,10 @@ namespace Volna
                 data["dns"] = Zones();
             }
             string line = await client.RequestAsync(json.Serialize(data));
+            // The core emits deterministic JSON. Idle snapshots can skip both
+            // object allocation and the entire WPF layout/update pass.
+            if (skipUnchanged && line == lastSnapshot) return null;
+            lastSnapshot = line;
             var reply = json.Deserialize<Reply>(line);
             if (reply?.state == null) throw new InvalidDataException("Не удалось прочитать ответ ядра.");
             return reply;
@@ -176,8 +182,9 @@ namespace Volna
             }
             try
             {
-                var reply = await Send(action);
+                var reply = await Send(action, action == "state");
                 if (ticket != generation || closing) return;
+                if (reply == null) { Schedule(); return; }
                 state = reply.state;
                 if (!String.IsNullOrEmpty(reply.error))
                 {
@@ -276,6 +283,8 @@ namespace Volna
             }
             catch (System.Runtime.InteropServices.COMException)
             {
+                revealPac = true;
+                Show("Pac", true);
                 var field = Get<TextBox>("Pac");
                 field.Focus();
                 field.SelectAll();

@@ -92,7 +92,7 @@ namespace Volna
             Text("Status", state.busy == "tune" ? "Автонастройка" : state.busy == "compare" ? "Сравнение" :
                 running ? "Профиль активен" : state.dns != null ? "DNS активен" : "Отключено");
             Text("Subtitle", running ? Describe(active) : browser ?
-                "Для отдельного окна браузера без установки драйвера." : "Для приложений Windows и голосовой связи Discord.");
+                "Отдельное окно браузера. Драйвер не нужен." : "Приложения Windows и голосовая связь Discord.");
 
             powerAction = running && (!changed || !valid || !available) ? "stop" :
                 available ? "start" : state.supported ? "install" : "elevate";
@@ -127,6 +127,8 @@ namespace Volna
 
             Show("Running", page != "Help" && !String.IsNullOrEmpty(state.pac));
             Show("Open", !state.supported);
+            Show("Pac", state.supported || revealPac);
+            Show("BrowserHelp", !state.supported);
             Enable("Open", !Busy);
             Enable("CopyPac", !Busy);
             Get<TextBox>("Pac").Text = state.pac ?? "";
