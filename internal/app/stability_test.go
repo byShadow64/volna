@@ -167,14 +167,26 @@ func TestLateStopDoesNotRestartProfile(t *testing.T) {
 }
 
 func TestStopDuringRecovery(t *testing.T) {
-	c, e := setup(t, System{Supported: true, Recover: true})
-	startOriginal(t, c)
-	close(e.last.done)
-	if s := c.Snapshot(); s.Busy != "recover" {
-		t.Fatalf("recovery not scheduled: %+v", s)
-	}
-	begin(t, c, request("stop"))
-	if s := finish(t, c); s.Active != nil || s.Error != "" || len(e.launches) != 1 {
-		t.Fatalf("restarted after stop: %+v", s)
+	for _, action := range []string{"stop", "cancel"} {
+		t.Run(action, func(t *testing.T) {
+			disables := 0
+			sys := dnsSystem(func() error { disables++; return nil })
+			sys.Recover = true
+			c, e := setup(t, sys)
+			startOriginal(t, c)
+			begin(t, c, dnsRequest("browser", "google"))
+			finish(t, c)
+			close(e.last.done)
+			if s := c.Snapshot(); s.Busy != "recover" {
+				t.Fatalf("recovery not scheduled: %+v", s)
+			}
+			begin(t, c, request(action))
+			s := finish(t, c)
+			stopped := action == "stop"
+			if s.Active != nil || s.Error != "" || len(e.launches) != 1 || (s.DNS == nil) != stopped ||
+				(disables == 1) != stopped || (s.Message == stoppedMessage) != stopped {
+				t.Fatalf("after %s: %+v, disables=%d", action, s, disables)
+			}
+		})
 	}
 }

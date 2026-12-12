@@ -1,11 +1,94 @@
 package app
 
 import (
+	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/byShadow64/volna/internal/catalog"
 )
+
+func TestStopAndCloseRetryPendingDNSCleanup(t *testing.T) {
+	for _, action := range []string{"stop", "close"} {
+		t.Run(action, func(t *testing.T) {
+			retries, disables := 0, 0
+			stale := errors.New("stale rules")
+			sys := dnsSystem(func() error { disables++; return nil })
+			sys.StartupError = stale.Error()
+			sys.RetryDNSCleanup = func() error {
+				retries++
+				if retries == 1 {
+					return stale
+				}
+				return nil
+			}
+			c, e := setup(t, sys)
+			startOriginal(t, c)
+			begin(t, c, dnsRequest("browser", "google"))
+			finish(t, c)
+			if action == "stop" {
+				begin(t, c, request("stop"))
+				if s := finish(t, c); s.Error != stale.Error() || s.Message != "" {
+					t.Fatal(s)
+				}
+			} else if err := c.Close(); !errors.Is(err, stale) {
+				t.Fatal(err)
+			}
+			if s := c.Snapshot(); s.DNS != nil || s.Active != nil || e.last.running() || disables != 1 || retries != 1 {
+				t.Fatalf("partial cleanup: %+v, disables=%d retries=%d", s, disables, retries)
+			}
+			if action == "stop" {
+				begin(t, c, request("stop"))
+				if s := finish(t, c); s.Error != "" || retries != 2 {
+					t.Fatalf("retry: %+v retries=%d", s, retries)
+				}
+			}
+			if err := c.Close(); err != nil || retries != 2 || disables != 1 {
+				t.Fatalf("close: %v, retries=%d disables=%d", err, retries, disables)
+			}
+		})
+	}
+}
+
+func TestCloseJoinsRunningStop(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	attempts := 0
+	dnsErr := errors.New("DNS rollback failed")
+	c, e := setup(t, dnsSystem(func() error {
+		attempts++
+		if attempts == 1 {
+			close(started)
+			<-release
+			return dnsErr
+		}
+		return nil
+	}))
+	startOriginal(t, c)
+	begin(t, c, dnsRequest("windows", "google"))
+	finish(t, c)
+	profileErr := errors.New("profile timeout")
+	e.last.stopErr = profileErr
+	begin(t, c, request("stop"))
+	wait(t, started)
+	// Observe Close cancelling the running worker without depending on timing.
+	closing, signal := context.WithCancel(t.Context())
+	c.mu.Lock()
+	cancel := c.cancel
+	c.cancel = func() { cancel(); signal() }
+	c.mu.Unlock()
+	result := make(chan error, 1)
+	go func() { result <- c.Close() }()
+	wait(t, closing.Done())
+	close(release)
+	err := <-result
+	e.last.stopErr = nil
+	s := c.Snapshot()
+	if attempts != 1 || !errors.Is(err, profileErr) || !errors.Is(err, dnsErr) || s.Message != "" ||
+		!strings.Contains(s.Error, profileErr.Error()) || !strings.Contains(s.Error, dnsErr.Error()) {
+		t.Fatalf("overlapping stop/close: %v, attempts=%d state=%+v", err, attempts, s)
+	}
+}
 
 func TestStartupDNSCleanupRetry(t *testing.T) {
 	const warning = "startup cleanup failed"

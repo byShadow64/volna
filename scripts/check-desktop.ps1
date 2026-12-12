@@ -173,6 +173,7 @@ try {
         $row = (Get-UiElement 'Zones').Children[0]
         $selector = $row.Child.Children | Where-Object { $_ -is [System.Windows.Controls.ComboBox] }
         $selector.SelectedValue = 'auto'
+        Wait-UiCondition { (Get-UiElement 'DnsApply').IsEnabled } 'the selected DNS category to reach WPF'
         foreach ($withProfile in $false, $true) {
             Invoke-UiButton 'DnsApply'
             Wait-UiCondition { (Get-UiElement 'DnsApply').IsEnabled } 'browser DNS'
