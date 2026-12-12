@@ -1,7 +1,9 @@
 """Opt-in live checks on a disposable GitHub Windows runner. No account or driver."""
+import ipaddress
 import json
 import os
 import re
+import socket
 import subprocess
 import time
 from pathlib import Path
@@ -78,6 +80,14 @@ def capture(results, label, state):
 def playback(context, results, pac=None):
     """Same public Player API demo clip with and without Volna, no account."""
     page = context.new_page()
+    media_status = set()
+
+    def media_response(response):
+        url = urlsplit(response.url)
+        if (url.hostname or "").endswith(".googlevideo.com") and "videoplayback" in url.path:
+            media_status.add(response.status)
+
+    page.on("response", media_response)
     label = "YouTube playback / " + ("Volna" if pac else "baseline")
     try:
         # Keep consent, login, rate limits and ads intact. Do not collect page
@@ -86,6 +96,12 @@ def playback(context, results, pac=None):
                          wait_until="domcontentloaded", timeout=20000)
         remote = resp.server_addr() or {}
         routed = remote.get("ipAddress") == "127.0.0.1" and pac and remote.get("port") == urlsplit(pac).port
+        player_button = page.locator("#movie_player:not(.ad-showing) .ytp-large-play-button")
+        if player_button.count() == 1 and player_button.is_visible():
+            try:
+                player_button.click(timeout=2000)
+            except BrowserError:
+                pass  # A visible overlay may prevent playback.
         result = page.evaluate("""async () => {
             const wait = ms => new Promise(resolve => setTimeout(resolve,ms));
             if (location.hostname !== "www.youtube.com") return "redirected";
@@ -93,6 +109,14 @@ def playback(context, results, pac=None):
             let first, frames, requested=false;
             for (let n=0; n<36; ++n) {
                 await wait(500);
+                const visible = (document.body.innerText || "").toLowerCase();
+                if (visible.includes("not a bot") || visible.includes("not a robot") ||
+                    visible.includes("unusual traffic")) return "human verification required";
+                if (visible.includes("before you continue to youtube")) return "consent required";
+                if (visible.includes("video unavailable") || visible.includes("video is unavailable"))
+                    return "video unavailable";
+                if (visible.includes("sign in to confirm") || visible.includes("sign in to watch"))
+                    return "sign-in required";
                 const player = document.querySelector("#movie_player");
                 if (!player) continue;
                 if (player.classList.contains("ad-showing")) return "advertisement";
@@ -120,8 +144,9 @@ def playback(context, results, pac=None):
             return "no playback, readyState=" + v.readyState + ", networkState=" + v.networkState +
                 ", paused=" + v.paused;
         }""")
+        media = ", media HTTP=" + ("/".join(str(x) for x in sorted(media_status)) or "none")
         results.record(label, result == "3 seconds decoded" and (not pac or bool(routed)),
-                       f"Page HTTP {resp.status}, {result}" + (f", PAC route={bool(routed)}" if pac else ""))
+                       f"Page HTTP {resp.status}, {result}" + media + (f", PAC route={bool(routed)}" if pac else ""))
     except BrowserError as error:
         results.record(label, False, type(error).__name__)
     finally:
@@ -186,6 +211,38 @@ def browser_check(results, pac):
             browser.close()
 
 
+def windows_dns(session, results):
+    # Only the disposable hosted VM changes its own policy. Test one category,
+    # use a fresh name through the Windows resolver and verify rule removal.
+    if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        raise RuntimeError("System DNS test requires a disposable runner")
+
+    def count_rules():
+        script = ("$ErrorActionPreference='Stop'; "
+                  "@(Get-DnsClientNrptRule | Where-Object { $_.DisplayName -eq 'Volna temporary DNS' "
+                  "-and $_.Comment -like 'github.com/byShadow64/volna/nrpt/v1/*' }).Count")
+        return int(subprocess.check_output(["powershell.exe", "-NoProfile", "-NonInteractive",
+                                            "-Command", script], timeout=20))
+
+    if count_rules():
+        raise RuntimeError("Unexpected preexisting Volna rules")
+    try:
+        active = session.perform("dns", scope="windows", dns={"ai": "auto"})
+        if active["scope"] != "windows" or not active["dns"] or count_rules() != 1:
+            raise RuntimeError("Windows did not apply the DNS rule")
+        for host in ("chatgpt.com", "claude.ai"):
+            try:
+                addrs = socket.getaddrinfo(host + ".", 443, type=socket.SOCK_STREAM)
+                ok = any(ipaddress.ip_address(a[4][0]).is_global for a in addrs)
+            except socket.gaierror:
+                ok = False
+            results.record("Windows DNS / " + host, ok, "Temporary AI rule, public address")
+    finally:
+        if session.perform("dns-off")["dns"] or count_rules():
+            raise RuntimeError("System DNS rule not removed")
+    results.record("Windows DNS cleanup", True, "Checked NRPT after disabling")
+
+
 def run():
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.name != "nt":
         raise RuntimeError("Only run this script in the dedicated hosted Windows job")
@@ -224,6 +281,8 @@ def run():
         stopped = session.perform("stop")
         if stopped["active"] or stopped["pac"] or stopped["dns"]:
             raise RuntimeError("Profile was not removed")
+        if initial["supported"]:
+            windows_dns(session, results)
     finally:
         try:
             session.close()
