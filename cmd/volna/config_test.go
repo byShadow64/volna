@@ -120,3 +120,17 @@ func TestSaveThreeServices(t *testing.T) {
 		})
 	}
 }
+
+func TestLinkedSelectionIsIgnored(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "other.json")
+	if err := os.WriteFile(target, []byte(`{"profile":"secure","services":["ai"]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "selection.json")
+	if err := os.Symlink(target, path); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	expectSelection(t, path, false, "local", "youtube", "discord")
+	expectSelection(t, path, true, "split", "youtube", "discord")
+}

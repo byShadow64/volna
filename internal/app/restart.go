@@ -59,8 +59,11 @@ func (c *Controller) manualStart(ctx context.Context, wanted profiles.Selection,
 		err := c.start(ctx, wanted)
 		if err == nil {
 			c.mu.Lock()
-			// A process may have exited after the startup grace period.
-			err = processExit(c.proc)
+			// Launch may have raced shutdown even when the process
+			// survived the startup grace period. Do not persist it then.
+			if err = ctx.Err(); err == nil {
+				err = processExit(c.proc)
+			}
 			if err == nil {
 				c.canRecover = true
 			}

@@ -121,11 +121,25 @@ func Fetch(ctx context.Context, dir string, progress func(string)) error {
 
 // Import installs from an unmodified official ZIP without any network calls.
 func Import(path, dir string) error {
+	entry, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !entry.Mode().IsRegular() {
+		return errors.New("Ожидается файл ZIP без ссылок")
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || !os.SameFile(entry, info) {
+		return errors.New("Ожидается файл ZIP без ссылок")
+	}
 	data, err := archive.read(f)
 	if err != nil {
 		return err
@@ -160,6 +174,11 @@ func (a artifact) check(root *os.Root) error {
 		return err
 	}
 	defer f.Close()
+	// A second name outside the engine tree could be used to replace
+	// verified content. Check the actual open handle before hashing.
+	if !singleLink(f) {
+		return fmt.Errorf("посторонний файл или ссылка в папке движка: %s", a.name)
+	}
 	return a.copy(io.Discard, f)
 }
 

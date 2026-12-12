@@ -130,8 +130,16 @@ func (c *Controller) reapLocked() {
 	}
 	select {
 	case <-c.proc.Done():
+		// A crash can coincide with an unrelated failure (e.g. a DNS
+		// rollback). Restarting the process does not resolve that failure.
+		pending := c.state.Error
 		if err := c.proc.Err(); err != nil {
 			c.state.Error = err.Error()
+			if pending == c.state.Error {
+				pending = ""
+			} else if pending != "" {
+				c.state.Error = pending + "\n" + c.state.Error
+			}
 		} else if c.state.Error == "" {
 			// A late exit after Stop timed out must not hide a cleanup failure.
 			c.state.Error = "Движок завершил работу"
@@ -139,10 +147,11 @@ func (c *Controller) reapLocked() {
 		c.recent = nil
 		last := c.state.Active
 		c.state.Active, c.proc, c.state.Message = nil, nil, ""
+		c.stopPending = false
 		c.clearCheckLocked()
 		if c.sys.Recover && c.canRecover && !c.closed && last != nil && !profiles.Native(last.Profile) {
 			c.canRecover = false
-			c.state.Busy, c.state.Error, c.state.Progress = "recover", "", "Перезапускаем профиль после сбоя…"
+			c.state.Busy, c.state.Error, c.state.Progress = "recover", pending, "Перезапускаем профиль после сбоя…"
 			ctx, cancel := context.WithCancel(context.Background())
 			c.cancel, c.done = cancel, make(chan struct{})
 			go c.run(ctx, Request{Action: "recover", Selection: *last}, nil)
@@ -172,7 +181,7 @@ func (c *Controller) Start(req Request) error {
 	c.reapLocked()
 	if req.Action == "stop" && c.state.Busy == "recover" {
 		// Let the existing worker finish the launch before releasing DNS.
-		c.state.Busy, c.state.Progress = "stop", "Останавливаем профиль и DNS Волны…"
+		c.state.Busy, c.state.Error, c.state.Progress = "stop", "", "Останавливаем профиль и DNS Волны…"
 		c.state.Preview = nil
 		c.cancel()
 		return nil
@@ -332,9 +341,26 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 			err = c.start(ctx, r.Selection)
 		}
 		msg = "Профиль перезапущен после сбоя"
-	case "start":
-		c.progress("Запуск профиля…")
-		msg, err = c.manualStart(ctx, r.Selection, original)
+	case "start", "compare", "tune":
+		// After a stop timeout Active may refer to a temporary trial.
+		// Finish the pending stop before any probing or DNS changes and
+		// never promote that trial to the rollback target.
+		if c.stopPending {
+			if err = c.stop(); err != nil {
+				break
+			}
+			original = nil
+		}
+		switch r.Action {
+		case "start":
+			c.progress("Запуск профиля…")
+			msg, err = c.manualStart(ctx, r.Selection, original)
+		case "tune":
+			msg, err = c.autoTune(ctx, r, original)
+		case "compare":
+			best, err = c.compare(ctx, r.Services, original, c.candidates(r.Profile))
+			msg = "Сравнение завершено. Исходный режим восстановлен."
+		}
 	case "reference":
 		c.progress("Контрольный замер без Волны…")
 		reference, err = c.probe(ctx, r.Services, 3)
@@ -347,11 +373,6 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 		}
 		_, err = c.measure(ctx, profile, r.Services, 1)
 		msg = "Проверка завершена"
-	case "tune":
-		msg, err = c.autoTune(ctx, r, original)
-	case "compare":
-		best, err = c.compare(ctx, r.Services, original, c.candidates(r.Profile))
-		msg = "Сравнение завершено. Исходный режим восстановлен."
 	}
 	ready := c.sys.Ready()
 	c.mu.Lock()
@@ -394,6 +415,14 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 			c.state.Preview = preview
 		}
 	}
+	// A check interrupted by process exit has no independent failure
+	// to preserve across recovery. Report the more specific exit below.
+	if r.Action == "check" && c.proc != nil && processExit(c.proc) != nil {
+		err = nil
+	}
+	if r.Action == "recover" && c.state.Error != "" {
+		err = errors.Join(errors.New(c.state.Error), err)
+	}
 	if err != nil {
 		c.state.Error = err.Error()
 	} else {
@@ -433,6 +462,7 @@ func (c *Controller) stop() error {
 	}
 	c.mu.Lock()
 	c.proc, c.state.Active = nil, nil
+	c.stopPending = false
 	c.clearCheckLocked()
 	c.mu.Unlock()
 	return nil

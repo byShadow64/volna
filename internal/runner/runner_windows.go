@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
+	"unicode/utf16"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -38,6 +40,30 @@ func windowsError(task string, err error) error {
 		return fmt.Errorf("%s (код Windows %d)", task, uint32(code))
 	}
 	return errors.New(task)
+}
+
+// Only fixed system paths are needed by the engine. Do not pass the
+// desktop's proxy credentials, application tokens or user-controlled
+// DLL/script search paths to an elevated third-party process.
+func engineEnvironment() ([]uint16, error) {
+	root, err := windows.GetSystemWindowsDirectory()
+	if err != nil {
+		return nil, err
+	}
+	system, err := windows.GetSystemDirectory()
+	if err != nil {
+		return nil, err
+	}
+	// CreateProcess requires a case-insensitively sorted UTF-16 block,
+	// with a final empty entry.
+	values := []string{
+		"ComSpec=" + filepath.Join(system, "cmd.exe"),
+		"Path=" + system,
+		"SystemDrive=" + filepath.VolumeName(root),
+		"SystemRoot=" + root,
+		"windir=" + root,
+	}
+	return utf16.Encode([]rune(strings.Join(values, "\x00") + "\x00\x00")), nil
 }
 
 func launch(dir string, args []string) (c child, err error) {
@@ -94,9 +120,13 @@ func launch(dir string, args []string) (c child, err error) {
 	}
 	si := windows.StartupInfoEx{ProcThreadAttributeList: attrs.List()}
 	si.Cb = uint32(unsafe.Sizeof(si))
-	const flags = windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_NO_WINDOW
+	env, err := engineEnvironment()
+	if err != nil {
+		return nil, windowsError("Не удалось подготовить запуск", err)
+	}
+	const flags = windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_NO_WINDOW | windows.CREATE_UNICODE_ENVIRONMENT
 	var info windows.ProcessInformation
-	if err := windows.CreateProcess(app, cmd, nil, nil, false, flags, nil, cwd, &si.StartupInfo, &info); err != nil {
+	if err := windows.CreateProcess(app, cmd, nil, nil, false, flags, &env[0], cwd, &si.StartupInfo, &info); err != nil {
 		return nil, windowsError("Не удалось запустить winws2.exe", err)
 	}
 	windows.CloseHandle(info.Thread)

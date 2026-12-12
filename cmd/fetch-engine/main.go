@@ -3,30 +3,53 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
+	"strings"
 
 	"github.com/byShadow64/volna/internal/bundle"
 )
 
-func main() {
-	archive := flag.String("archive", "", "официальный ZIP zapret2 "+bundle.Version+" для установки без сети")
-	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "fetch-engine [-archive zapret2.zip] <папка движка>")
-		flag.PrintDefaults()
+func parse(args []string, out io.Writer) (dir, archive string, err error) {
+	flags := flag.NewFlagSet("fetch-engine", flag.ContinueOnError)
+	flags.SetOutput(out)
+	flags.Usage = func() {
+		fmt.Fprintln(out, "fetch-engine [-archive zapret2.zip] <папка движка>")
+		flags.PrintDefaults()
 	}
-	flag.Parse()
-	if flag.NArg() != 1 || flag.Arg(0) == "" {
-		flag.Usage()
+	// An explicit offline request must never silently become a download
+	// when, for example, a shell variable expands to an empty path.
+	flags.Func("archive", "официальный ZIP zapret2 "+bundle.Version+" для установки без сети", func(value string) error {
+		if strings.TrimSpace(value) == "" || archive != "" {
+			return errors.New("укажите один путь к архиву")
+		}
+		archive = value
+		return nil
+	})
+	if err = flags.Parse(args); err != nil {
+		return "", "", err
+	}
+	if flags.NArg() != 1 || strings.TrimSpace(flags.Arg(0)) == "" {
+		flags.Usage()
+		return "", "", errors.New("не указана папка движка")
+	}
+	return flags.Arg(0), archive, nil
+}
+
+func main() {
+	dir, archive, err := parse(os.Args[1:], os.Stderr)
+	if errors.Is(err, flag.ErrHelp) {
+		return
+	}
+	if err != nil {
 		os.Exit(2)
 	}
-
-	dir := flag.Arg(0)
-	var err error
-	if *archive != "" {
-		err = bundle.Import(*archive, dir)
+	if archive != "" {
+		err = bundle.Import(archive, dir)
 	} else {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()

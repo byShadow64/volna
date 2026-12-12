@@ -31,6 +31,10 @@ func TestCoreProcess(t *testing.T) {
 		t.Skip("avoid administrative installation and NRPT maintenance in a unit test")
 	}
 	if os.Getenv("VOLNA_TEST_CHILD") == "yes" {
+		os.Args = os.Args[:1] // strip the test harness flag
+		if os.Getenv("VOLNA_TEST_BAD_MODE") == "yes" {
+			os.Args = append(os.Args, "--ai-windw")
+		}
 		main()
 		os.Exit(0)
 	}
@@ -38,12 +42,15 @@ func TestCoreProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, finish := range []string{"eof", "quit"} {
+	for _, finish := range []string{"eof", "quit", "invalid-mode"} {
 		t.Run(finish, func(t *testing.T) {
 			root := t.TempDir()
 			t.Setenv("XDG_CONFIG_HOME", root)
 			t.Setenv("APPDATA", root)
 			t.Setenv("VOLNA_TEST_CHILD", "yes")
+			if finish == "invalid-mode" {
+				t.Setenv("VOLNA_TEST_BAD_MODE", "yes")
+			}
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, exe, "-test.run=^TestCoreProcess$")
@@ -55,7 +62,14 @@ func TestCoreProcess(t *testing.T) {
 			cmd.Stdin = strings.NewReader(in)
 			cmd.Stdout = &out
 			cmd.Stderr = &diagnostics
-			if err := cmd.Run(); err != nil {
+			err := cmd.Run()
+			if finish == "invalid-mode" {
+				if err == nil || out.Len() != 0 || strings.TrimSpace(diagnostics.String()) != "invalid" {
+					t.Fatalf("unknown helper entered normal core: %v %q %q", err, out.String(), diagnostics.String())
+				}
+				return
+			}
+			if err != nil {
 				t.Fatalf("core did not shut down: %v, stderr %s", err, diagnostics.String())
 			}
 			lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")

@@ -43,7 +43,9 @@ func run() error {
 	if !redirected() {
 		return errors.New("Откройте Волну через Volna.exe")
 	}
-	if slices.Contains(os.Args[1:], "--ai-window") {
+	// The normal core accepts no arguments. Validate every other launch
+	// before touching system state, including misspelled helper switches.
+	if len(os.Args) > 1 {
 		return runAI(os.Args[1:], os.Stdin, os.Stdout)
 	}
 	admin := runtime.GOOS == "windows" && runner.IsAdmin()
@@ -177,13 +179,17 @@ func load(path string, admin bool) profiles.Selection {
 	if admin {
 		initial.Profile = "split"
 	}
+	entry, err := os.Lstat(path)
+	if err != nil || !entry.Mode().IsRegular() || entry.Size() > 1024 {
+		return initial
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return initial
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 1024 {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 1024 || !os.SameFile(entry, info) {
 		return initial
 	}
 	var s profiles.Selection

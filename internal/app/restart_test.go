@@ -199,3 +199,60 @@ func TestManualStartRejectsExitedReplacement(t *testing.T) {
 		t.Fatal(s, saved)
 	}
 }
+
+// An interrupted comparison can leave the trial engine waiting for Windows
+// to confirm shutdown. The trial must never become the user's fallback.
+func TestPendingTrialCannotBeRestored(t *testing.T) {
+	for _, action := range []string{"start", "compare", "tune"} {
+		t.Run(action, func(t *testing.T) {
+			var e *engine
+			pending := errors.New("stop timeout")
+			c, e := setup(t, System{Supported: true, Probe: func(context.Context, []string, int) probe.Report {
+				if e.last.running() {
+					e.last.stopErr = pending
+				}
+				return sample(150, 150)
+			}})
+			begin(t, c, request("compare"))
+			s := finish(t, c)
+			if s.Active == nil || !e.last.running() || !strings.Contains(s.Error, pending.Error()) {
+				t.Fatal(s)
+			}
+			e.last.stopErr = nil // Windows now confirms termination on retry.
+			problem := errors.New("operation failed")
+			c.sys.Preflight = func() error { return problem }
+			e.onLaunch = func(_ context.Context, sel profiles.Selection) error {
+				if sel.Profile == "reverse" {
+					return problem
+				}
+				return nil
+			}
+			req := request(action)
+			req.Profile = "reverse"
+			begin(t, c, req)
+			s = finish(t, c)
+			if s.Error != problem.Error() || s.Active != nil || e.last.running() || c.stopPending {
+				t.Fatalf("unexpected rollback: %+v, launches=%v", s, e.launches)
+			}
+		})
+	}
+}
+
+func TestCloseDuringLaunchNeverSavesSelection(t *testing.T) {
+	saves := 0
+	c, e := setup(t, System{Supported: true, Remember: func(profiles.Selection) error { saves++; return nil }})
+	launch := c.sys.Launch
+	entered := make(chan struct{})
+	c.sys.Launch = func(ctx context.Context, s profiles.Selection) (Process, error) {
+		p, err := launch(ctx, s)
+		close(entered)
+		<-ctx.Done()
+		// Native startup may have succeeded before noticing cancellation.
+		return p, err
+	}
+	begin(t, c, request("start"))
+	wait(t, entered)
+	if err := c.Close(); err != nil || saves != 0 || e.last.running() {
+		t.Fatalf("close during launch: err=%v saves=%d running=%v", err, saves, e.last.running())
+	}
+}

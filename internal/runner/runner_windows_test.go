@@ -17,7 +17,11 @@ func TestEngineHelper(t *testing.T) {
 	if os.Args[len(os.Args)-1] != sentinel {
 		os.Exit(23)
 	}
-	if os.Getenv("VOLNA_TEST_DLL_RETRY") == "1" {
+	if os.Getenv("VOLNA_TEST_PRIVATE") != "" || os.Getenv("LUA_PATH") != "" ||
+		os.Getenv("HTTPS_PROXY") != "" || os.Getenv("SystemRoot") == "" || os.Getenv("PATH") == "" {
+		os.Exit(26)
+	}
+	if _, err := os.Stat("retry"); err == nil {
 		if _, err := os.Stat("failed"); os.IsNotExist(err) {
 			if err := os.WriteFile("failed", nil, 0600); err != nil {
 				os.Exit(25)
@@ -34,10 +38,7 @@ func TestEngineHelper(t *testing.T) {
 
 func TestWindowsProcess(t *testing.T) {
 	t.Run("normal", func(t *testing.T) { checkWindowsStart(t, 1) })
-	t.Run("retry", func(t *testing.T) {
-		t.Setenv("VOLNA_TEST_DLL_RETRY", "1")
-		checkWindowsStart(t, 2)
-	})
+	t.Run("retry", func(t *testing.T) { checkWindowsStart(t, 2) })
 }
 
 func checkWindowsStart(t *testing.T, wantAttempts int) {
@@ -56,6 +57,14 @@ func checkWindowsStart(t *testing.T, wantAttempts int) {
 	if err := os.WriteFile(filepath.Join(dir, "winws2.exe"), bin, 0700); err != nil {
 		t.Fatal(err)
 	}
+	if wantAttempts == 2 {
+		if err := os.WriteFile(filepath.Join(dir, "retry"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("VOLNA_TEST_PRIVATE", "must-not-inherit")
+	t.Setenv("LUA_PATH", "must-not-inherit")
+	t.Setenv("HTTPS_PROXY", "must-not-inherit")
 	var p *Process
 	calls := 0
 	err = WithInitRetry(t.Context(), func() error {

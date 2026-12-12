@@ -280,3 +280,43 @@ func TestWindowsApplyPendingRollback(t *testing.T) {
 		})
 	}
 }
+
+func TestEngineExitDoesNotHideDNSCleanupError(t *testing.T) {
+	for _, recover := range []bool{false, true} {
+		t.Run(map[bool]string{true: "restart", false: "exit"}[recover], func(t *testing.T) {
+			var e *engine
+			attempts := 0
+			sys := dnsSystem(func() error {
+				attempts++
+				if attempts == 1 {
+					e.last.exitErr = errors.New("engine crashed")
+					close(e.last.done)
+					return errors.New("DNS cleanup failed")
+				}
+				return nil
+			})
+			sys.Recover = recover
+			c, e := setup(t, sys)
+			startOriginal(t, c)
+			begin(t, c, dnsRequest("windows", "google"))
+			finish(t, c)
+			begin(t, c, Request{Action: "dns-off"})
+			c.mu.Lock()
+			done := c.done
+			c.mu.Unlock()
+			wait(t, done)
+			s := c.Snapshot()
+			if s.Busy == "recover" {
+				s = finish(t, c)
+			}
+			if !strings.Contains(s.Error, "DNS cleanup failed") || s.Message != "" ||
+				(s.Active != nil) != recover || s.Scope != "windows" || attempts != 1 {
+				t.Fatalf("cleanup failure lost during engine exit: %+v", s)
+			}
+			begin(t, c, Request{Action: "stop"})
+			if s = finish(t, c); s.Error != "" || s.Scope != "" || attempts != 2 {
+				t.Fatalf("cleanup retry failed: %+v", s)
+			}
+		})
+	}
+}

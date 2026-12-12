@@ -152,3 +152,40 @@ func TestOfficialArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRejectHardlinkedEngineFiles(t *testing.T) {
+	data, manifest := fixture(t)
+	tmp := t.TempDir()
+	dir := filepath.Join(tmp, "engine")
+	if err := install(data, dir, manifest); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(tmp, "elsewhere")
+	if err := os.Link(filepath.Join(dir, "winws2.exe"), outside); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	if err := verify(dir, manifest); err == nil || repairable(err) {
+		t.Fatalf("accepted shared engine file: %v", err)
+	}
+	if err := install(data, dir, manifest); err == nil {
+		t.Fatal("repair accepted an externally writable file")
+	}
+	if b, err := os.ReadFile(outside); err != nil || string(b) != "test" {
+		t.Fatalf("modified another hard link: %q, %v", b, err)
+	}
+}
+
+func TestImportRejectsSymlinkBeforeReading(t *testing.T) {
+	tmp := t.TempDir()
+	target := filepath.Join(tmp, "target.zip")
+	if err := os.WriteFile(target, []byte("not an archive"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(tmp, "linked.zip")
+	if err := os.Symlink(target, path); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := Import(path, filepath.Join(tmp, "engine")); err == nil || errors.Is(err, errIntegrity) {
+		t.Fatalf("read a linked archive: %v", err)
+	}
+}
