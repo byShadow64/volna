@@ -49,6 +49,15 @@ function Fake-GetRule { $script:rules }
 function Fake-Policy([switch]$Effective) {
     if (!$Effective) { throw 'Expected effective policy' }
     if ($env:VOLNA_TEST_MODE -eq 'ignored') { return }
+    if ($env:VOLNA_TEST_MODE -eq 'rename-active' -and $script:rules.Count -gt 1) {
+        $script:rules[-1].DisplayName = 'Renamed'
+    }
+    if ($env:VOLNA_TEST_MODE -eq 'replace-active' -and $script:rules.Count -gt 1) {
+        # Return the original effective policy, then change the local rule before EOF.
+        [PSCustomObject]@{ Namespace=$script:rules[-1].Namespace; NameServers=$script:rules[-1].NameServers }
+        $script:rules[-1].Namespace = @('other.net', '.other.net')
+        return
+    }
     if ($env:VOLNA_TEST_MODE -eq 'policy') { [PSCustomObject]@{ Namespace = '.example.org' } }
     if ($env:VOLNA_TEST_MODE -eq 'wrong-address') {
         foreach ($rule in $script:rules) {
@@ -60,8 +69,9 @@ function Fake-Policy([switch]$Effective) {
 }
 function Fake-AddRule($Namespace, $NameServers, $DisplayName, $Comment) {
     Record ('add ' + ($Namespace -join ',') + ' ' + $NameServers)
+    if ($Comment -cnotmatch '^github[.]com/byShadow64/volna/nrpt/v4/(127[.]0[.]0[.][1234]|::1)/[0-9a-f]{32}\z' -or
+        $Matches[1] -cne $NameServers -or $Comment.Length -gt 78) { throw 'Wrong v4 lease' }
     if ($NameServers -eq '::1') {
-        if ($Comment -cnotmatch '^github[.]com/byShadow64/volna/nrpt/v3/::1/[0-9a-f]{32}\z') { throw 'Wrong IPv6 lease' }
         if ($env:VOLNA_TEST_MODE -in @('expanded','partial')) { $NameServers = '0:0:0:0:0:0:0:1' }
     }
     $script:rules += [PSCustomObject]@{
@@ -78,7 +88,21 @@ $script:rules += [PSCustomObject]@{
     Name='{99999999-2222-3333-4444-555555555555}'; Namespace=$env:VOLNA_TEST_SCOPE
     NameServers='127.0.0.1'; DisplayName='Volna temporary DNS'; Comment='unrelated'
 }
-if ($env:VOLNA_TEST_MODE -in @('stale','fallback','changed-v1','changed-v2') -or $env:VOLNA_TEST_MODE -like 'v3-*') {
+if ($env:VOLNA_TEST_MODE -like 'v4-*') {
+    # First 8 bytes of SHA256("127.0.0.1|.example.org,.second.org,example.org,second.org").
+    $addr = if ($env:VOLNA_TEST_MODE -eq 'v4-moved') { '127.0.0.2' } else { '127.0.0.1' }
+    $script:rules += [PSCustomObject]@{
+        Name='{11111111-2222-3333-4444-555555555555}'
+        Namespace=@('SECOND.org', 'example.org', '.EXAMPLE.ORG', '.second.org')
+        NameServers=$addr; DisplayName='Volna temporary DNS'
+        Comment=('github.com/byShadow64/volna/nrpt/v4/' + $addr + '/aaaaaaaaaaaaaaaaa5a684b534fbc4ff')
+    }
+    if ($env:VOLNA_TEST_MODE -eq 'v4-changed') {
+        $script:rules[-1].Namespace = @('example.org', '.example.org', 'other.net', '.other.net')
+    }
+}
+if ($env:VOLNA_TEST_MODE -in @('stale','fallback','changed-v1','changed-v2') -or
+    $env:VOLNA_TEST_MODE -like 'v3-*' -or $env:VOLNA_TEST_MODE -like 'edited-*') {
     $addr = '127.0.0.1'
     $version = 'v1/'
     if ($env:VOLNA_TEST_MODE -in @('fallback','changed-v2')) {
@@ -95,9 +119,16 @@ if ($env:VOLNA_TEST_MODE -in @('stale','fallback','changed-v1','changed-v2') -or
         if ($env:VOLNA_TEST_MODE -eq 'v3-scoped') { $addr = '::1%1' }
     }
     $script:rules += [PSCustomObject]@{
-        Name='{11111111-2222-3333-4444-555555555555}'; Namespace='.example.org'
+        Name='{11111111-2222-3333-4444-555555555555}'; Namespace=@('example.org', '.example.org')
         NameServers=$addr; DisplayName='Volna temporary DNS'
         Comment=('github.com/byShadow64/volna/nrpt/' + $version + 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
+    }
+    switch ($env:VOLNA_TEST_MODE) {
+        'edited-name' { $script:rules[-1].DisplayName = 'Renamed' }
+        'edited-invisible' { $script:rules[-1].DisplayName += [char]0x200b }
+        'edited-guid' { $script:rules[-1].Name = '{11111111-2222-3333-4444-555555555555' }
+        'edited-root' { $script:rules[-1].Namespace = '.' }
+        'edited-pair' { $script:rules[-1].Namespace = @('example.org', '.other.org') }
     }
 }
 `
@@ -286,16 +317,45 @@ func TestRollbackNeverRetriesSuccessfulRelease(t *testing.T) {
 }
 
 func TestStaleOnly(t *testing.T) {
-	for _, mode := range []string{"stale", "fallback", "v3-stale", "v3-expanded"} {
+	for _, mode := range []string{"stale", "fallback", "v3-stale", "v3-expanded", "v4-reordered"} {
 		f, log := mockShell(t, mode, ".other.org")
 		if err := cleanup(f); err != nil || log() != remove {
 			t.Fatalf("%s: %v %q", mode, err, log())
 		}
 	}
-	for _, mode := range []string{"changed-v1", "changed-v2", "v3-changed", "v3-mixed", "v3-scoped"} {
+	for _, mode := range []string{"changed-v1", "changed-v2", "v3-changed", "v3-mixed", "v3-scoped", "v4-moved", "v4-changed"} {
 		f, log := mockShell(t, mode, ".other.org")
 		if err := cleanup(f); err == nil || log() != "" {
-			t.Fatalf("changed address %s: %v %q", mode, err, log())
+			t.Fatalf("changed rule %s: %v %q", mode, err, log())
+		}
+	}
+}
+
+func TestGuardRejectsRepurposedRules(t *testing.T) {
+	for _, mode := range []string{"edited-name", "edited-invisible", "edited-guid", "edited-root", "edited-pair"} {
+		t.Run(mode, func(t *testing.T) {
+			f, log := mockShell(t, mode, ".other.org")
+			if err := cleanup(f); err == nil || log() != "" {
+				t.Fatalf("changed rule treated as owned or already clean: %v %q", err, log())
+			}
+		})
+	}
+}
+
+func TestGuardRejectsEditedActiveLeaseAtEOF(t *testing.T) {
+	for _, mode := range []string{"rename-active", "replace-active"} {
+		f, log := mockShell(t, mode, ".other.org")
+		cmd, err := f("example.org")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd.Env = append(cmd.Env, "VOLNA_NRPT_SERVER=127.0.0.1")
+		stop, err := run(cmd, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := stop(); !IsCleanupError(err) || log() != add {
+			t.Fatalf("%s: guard incorrectly confirmed removal: %v %q", mode, err, log())
 		}
 	}
 }

@@ -19,14 +19,20 @@ from playwright.sync_api import Error as BrowserError, sync_playwright
 class Results:
     def __init__(self):
         self.items = []
+        self.version = "unknown"
 
     def record(self, test, passed, details):
         self.items.append((test, passed, details))
         print(test, "OK" if passed else "UNAVAILABLE", details, flush=True)
 
-    def publish(self):
+    def publish(self, completed):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
             print("### Volna on Windows — independent network observations\n", file=out)
+            unavailable = sum(not ok for _, ok, _ in self.items)
+            source = "workflow checkout" if os.environ.get("VOLNA_TEST_SOURCE") == "true" else "public release"
+            print(f"Core {self.version} ({source}). {unavailable} of {len(self.items)} observations unavailable.\n", file=out)
+            if not completed:
+                print("**The test stopped early. The following observations are incomplete.**\n", file=out)
             print("An unavailable result may be specific to the runner or provider. "
                   "No voice call or user login is involved. The system engine is tested only on explicit request.\n", file=out)
             print("| Check | Result | Details |\n|---|---|---|", file=out)
@@ -503,8 +509,8 @@ $ipv6Names = @()
 $foreign = @(
     foreach ($rule in Get-DnsClientNrptRule) {
         if ($rule.DisplayName -ceq 'Volna temporary DNS' -and
-            $rule.Comment -cmatch '^github[.]com/byShadow64/volna/nrpt/(?:v1|v2/(127[.]0[.]0[.][234])|v3/(::1))/[0-9a-f]{32}\z') {
-            $server = if ($Matches[2]) { '::1' } elseif ($Matches[1]) { $Matches[1] } else { '127.0.0.1' }
+            $rule.Comment -cmatch '^github[.]com/byShadow64/volna/nrpt/(?:v1|v2/(127[.]0[.]0[.][234])|v3/(::1)|v4/(127[.]0[.]0[.][1234]|::1))/[0-9a-f]{32}\z') {
+            $server = if ($Matches[3]) { $Matches[3] } elseif ($Matches[2]) { '::1' } elseif ($Matches[1]) { $Matches[1] } else { '127.0.0.1' }
             if ((Get-Server $rule) -ne $server) { throw 'Unexpected lease target' }
             if ($server -eq '::1') { $ipv6Names = @($rule.Namespace) }
             $owned++
@@ -1035,12 +1041,15 @@ def run():
     before_windows = windows_settings()
     if before_windows["owned"]:
         raise RuntimeError("Unexpected preexisting Volna rules")
-    quit_with_dns = False
+    completed = quit_with_dns = False
     path = Path("dist/app/Volna.Core.exe").resolve()
     session = Session(path)
     try:
         initial = session.perform("state")
-        print("Core version", initial["version"])
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", initial["version"]):
+            raise RuntimeError("Unexpected core version")
+        results.version = initial["version"]
+        print("Core version", results.version)
         # A workflow run can also download the previous public release.
         full_stop = initial["version"] not in ("0.1.0", "0.2.0", "0.2.1")
         version = tuple(map(int, initial["version"].split(".")))
@@ -1131,7 +1140,9 @@ def run():
         if initial["supported"]:
             windows_dns(session, results, before_windows, full_stop)
             quit_with_dns = True
+        completed = True
     finally:
+        cleanup = False
         try:
             try:
                 session.close()
@@ -1139,8 +1150,9 @@ def run():
                 verify_windows(before_windows, "after core exit")
             if quit_with_dns:
                 results.record("Exit with Windows DNS", True, "Adapter DNS, proxy and NRPT restored after quit")
+            cleanup = True
         finally:
-            results.publish()
+            results.publish(completed and cleanup)
     if any(not passed for _, passed, _ in results.items):
         print("::warning::Some public endpoints were unavailable. See the individual network results.")
 

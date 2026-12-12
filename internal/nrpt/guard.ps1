@@ -19,22 +19,61 @@ function Get-Server($values) {
 
 $loopback = Get-Server $env:VOLNA_NRPT_SERVER
 
+function Test-OwnedNames($values) {
+    # All lease versions create both an exact name and its suffix rule.
+    # A root, wildcard or unpaired namespace indicates an edited policy.
+    $names = @($values)
+    if ($names.Count -lt 2 -or $names.Count -gt 512) { return $false }
+    $seen = @{}
+    foreach ($ns in $names) {
+        if ($ns -cnotmatch '^[.]?([a-zA-Z0-9-]+[.])+[a-zA-Z0-9-]+\z' -or
+            $seen.ContainsKey($ns)) { return $false }
+        $seen[$ns] = $true
+    }
+    foreach ($ns in $names) {
+        $other = if ($ns[0] -eq '.') { $ns.Substring(1) } else { '.' + $ns }
+        if (!$seen.ContainsKey($other)) { return $false }
+    }
+    return $true
+}
+
+# v4 binds the lease to its original address and complete set of namespaces.
+# Both delimiters are excluded by validation. Case and order are immaterial.
+function Get-ZoneHash([string]$server, $values) {
+    [string[]]$sorted = @(foreach ($ns in $values) { $ns.ToLowerInvariant() })
+    [Array]::Sort($sorted, [StringComparer]::Ordinal)
+    $bytes = [Text.Encoding]::ASCII.GetBytes($server + '|' + ($sorted -join ','))
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($bytes), 0, 8).Replace('-', '').ToLowerInvariant() }
+    finally { $sha.Dispose() }
+}
+
 function Find-Owned([string]$lease) {
     foreach ($r in Get-DnsClientNrptRule) {
-        if ($r.DisplayName -cne $display -or ($lease -and $r.Comment -cne $lease)) { continue }
+        if ($lease -and ![string]::Equals($r.Comment, $lease, [StringComparison]::Ordinal)) { continue }
         # A v1 lease was only ever valid for .1. New fallback leases record
         # their exact address so a changed rule is never mistaken for ours.
+        $digest = ''
         if ($r.Comment -cmatch '^github[.]com/byShadow64/volna/nrpt/v1/[0-9a-f]{32}\z') {
             $expected = '127.0.0.1'
         } elseif ($r.Comment -cmatch '^github[.]com/byShadow64/volna/nrpt/v2/(127[.]0[.]0[.][234])/[0-9a-f]{32}\z') {
             $expected = $Matches[1]
         } elseif ($r.Comment -cmatch '^github[.]com/byShadow64/volna/nrpt/v3/::1/[0-9a-f]{32}\z') {
             $expected = '::1'
+        } elseif ($r.Comment -cmatch '^github[.]com/byShadow64/volna/nrpt/v4/(127[.]0[.]0[.][1234]|::1)/[0-9a-f]{16}([0-9a-f]{16})\z') {
+            $expected = $Matches[1]
+            $digest = $Matches[2]
         } else { continue }
-        # Do not delete a rule which someone has since repurposed.
-        if ($r.Name -notmatch '^[{]?[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}[}]?$' -or
+        # A recognized lease with changed metadata is neither safe to
+        # delete nor proof that cleanup succeeded. Keep the listener.
+        $id = [string]$r.Name
+        if ($id.StartsWith('{') -and $id.EndsWith('}')) { $id = $id.Substring(1, $id.Length - 2) }
+        if (![string]::Equals($r.DisplayName, $display, [StringComparison]::Ordinal) -or
+            $id -cnotmatch '^[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}\z' -or
+            !(Test-OwnedNames $r.Namespace) -or
             (Get-Server $r.NameServers) -ne $expected -or
             $r.DirectAccessEnabled -eq $true -or $r.DnsSecEnabled -eq $true) { throw 'Changed rule' }
+        if ($digest -and $digest -cne (Get-ZoneHash $expected $r.Namespace)) { throw 'Changed rule' }
         $r
     }
 }
@@ -96,10 +135,10 @@ try {
             throw 'Conflicting policy'
         }
         $names = @(foreach ($d in $domains) { $d; '.' + $d })
-        $tag = if ($loopback -eq '127.0.0.1') { 'v1/' }
-               elseif ($loopback -eq '::1') { 'v3/::1/' }
-               else { 'v2/' + $loopback + '/' }
-        $lease = $prefix + $tag + [Guid]::NewGuid().ToString('N')
+        # Match the proven v2 comment length (at most 78 ASCII characters).
+        # Random lease ID plus a 64-bit checksum against accidental edits.
+        $nonce = [Guid]::NewGuid().ToString('N').Substring(16)
+        $lease = $prefix + 'v4/' + $loopback + '/' + $nonce + (Get-ZoneHash $loopback $names)
         $null = Add-DnsClientNrptRule -Namespace $names -NameServers $loopback -DisplayName $display -Comment $lease
         if (@(Find-Owned $lease).Count -ne 1) { throw 'Unexpected local rule' }
         # A domain policy can silently supersede locally created rules.

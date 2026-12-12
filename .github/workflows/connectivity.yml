@@ -63,6 +63,7 @@ jobs:
         # the built-in Microsoft.PowerShell.Security Authenticode cmdlet.
         shell: powershell
         env:
+          VOLNA_TEST_SOURCE: ${{ inputs.source }}
           VOLNA_LIVE_SYSTEM: ${{ inputs.system }}
           VOLNA_TEST_CLIENTS: ${{ inputs.system && inputs.clients }}
         run: python -X utf8 scripts/check-live.py
