@@ -60,7 +60,7 @@ type factory func(string) (*exec.Cmd, error)
 
 func apply(list string, server netip.AddrPort, build factory) (func() error, error) {
 	switch server.String() {
-	case "127.0.0.1:53", "127.0.0.2:53", "127.0.0.3:53", "127.0.0.4:53":
+	case "127.0.0.1:53", "127.0.0.2:53", "127.0.0.3:53", "127.0.0.4:53", "[::1]:53":
 	default:
 		return nil, errGuard
 	}

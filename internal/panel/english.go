@@ -29,6 +29,10 @@ func englishLine(s string, depth int) string {
 		return s
 	}
 
+	// The socket table provides only protocol labels, error codes and PIDs.
+	if label, detail, ok := strings.Cut(s, " ("); ok && label == "DNS Windows не запущен. Порт 53 недоступен. Выберите «Браузер»." {
+		return englishText[label] + " (" + detail
+	}
 	// Preserve untrusted filenames verbatim, even when they match a label.
 	if path, ok := strings.CutPrefix(s, "посторонний файл или ссылка в папке движка: "); ok {
 		return "Unexpected file or link in the engine folder: " + path
@@ -222,10 +226,10 @@ var englishText = map[string]string{
 	"не удалось подключиться к сервису по HTTPS":                                                                 "Could not connect to the service over HTTPS.",
 
 	// Windows DNS and rule ownership.
-	"не удалось получить корректный ответ DNS": "Could not get a valid DNS response.",
-	"недопустимый запрос DNS":                  "Invalid DNS request",
-	"неизвестный провайдер DNS":                "Unknown DNS provider",
-	"Не удалось запустить DNS Windows. Порт 53 занят или доступ к нему запрещён. Выберите режим «Браузер».":                "Could not start Windows DNS. Port 53 is in use or access was denied. Select Browser mode.",
+	"не удалось получить корректный ответ DNS":                                                                             "Could not get a valid DNS response.",
+	"недопустимый запрос DNS":                                                                                              "Invalid DNS request",
+	"неизвестный провайдер DNS":                                                                                            "Unknown DNS provider",
+	"DNS Windows не запущен. Порт 53 недоступен. Выберите «Браузер».":                                                      "Could not start Windows DNS. Port 53 is unavailable. Select Browser.",
 	"Обнаружен конфликт с действующими правилами DNS или запущена другая копия Волны":                                      "Existing DNS rules conflict with Volna, or another instance of Volna is running.",
 	"Windows не применила локальные правила DNS. Проверьте групповые политики":                                             "Windows did not apply the local DNS rules. Check Group Policy.",
 	"Не удалось подтвердить удаление временных правил DNS. Повторно запустите Волну от имени администратора":               "Could not confirm removal of temporary DNS rules. Restart Volna as administrator.",

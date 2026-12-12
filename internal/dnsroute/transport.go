@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
+	"sync"
 	"time"
 )
 
@@ -51,6 +53,7 @@ func newProviderTransport() *providerTransport {
 type requestContextKey struct{}
 
 func directTransport(dial tlsConnect) *http.Transport {
+	recent := &tlsHistory{last: make(map[string]tlsWinner)}
 	return &http.Transport{
 		ForceAttemptHTTP2:      true,
 		MaxConnsPerHost:        4,
@@ -65,7 +68,7 @@ func directTransport(dial tlsConnect) *http.Transport {
 			defer cancel()
 			stop := context.AfterFunc(ctx, cancel)
 			defer stop()
-			return dialProvider(pending, addr, dial)
+			return recent.connect(pending, addr, dial)
 		},
 	}
 }
@@ -102,18 +105,54 @@ func connectTLS(ctx context.Context, host string, ip netip.Addr) (net.Conn, erro
 
 type tlsConnect func(context.Context, string, netip.Addr) (net.Conn, error)
 
+type tlsWinner struct {
+	ip      netip.Addr
+	expires time.Time
+}
+
+// Each direct transport remembers at most one handshake winner per pinned
+// provider. It changes only the order of the original bootstrap candidates.
+type tlsHistory struct {
+	mu   sync.Mutex
+	last map[string]tlsWinner
+}
+
+func (h *tlsHistory) candidates(host string) []netip.Addr {
+	ips := bootstrap[host]
+	h.mu.Lock()
+	winner := h.last[host]
+	h.mu.Unlock()
+	if time.Now().Before(winner.expires) {
+		if i := slices.Index(ips, winner.ip); i > 0 {
+			ips = slices.Clone(ips)
+			copy(ips[1:i+1], ips[:i])
+			ips[0] = winner.ip
+		}
+	}
+	return ips
+}
+
+// A standalone dial starts in bootstrap order without retaining preferences.
+func dialProvider(ctx context.Context, addr string, dial tlsConnect) (net.Conn, error) {
+	return new(tlsHistory).connect(ctx, addr, dial)
+}
+
 // Race complete, verified TLS handshakes. A successful TCP handshake alone is
 // insufficient to select an endpoint. Only the winner receives the DNS query.
-func dialProvider(ctx context.Context, addr string, dial tlsConnect) (net.Conn, error) {
+func (h *tlsHistory) connect(ctx context.Context, addr string, dial tlsConnect) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
-	ips := bootstrap[host]
+	ips := h.candidates(host)
 	if err != nil || port != "443" || len(ips) == 0 {
 		return nil, errProvider
 	}
 	// Keep all candidates under one deadline, including callers without a deadline.
 	ctx, cancel := context.WithTimeout(ctx, exchangeTimeout)
 	defer cancel()
-	results := make(chan net.Conn)
+	type result struct {
+		conn net.Conn
+		ip   netip.Addr
+	}
+	results := make(chan result)
 	active := 0
 	for len(ips) > 0 || active > 0 {
 		if err := ctx.Err(); err != nil {
@@ -129,7 +168,7 @@ func dialProvider(ctx context.Context, addr string, dial tlsConnect) (net.Conn, 
 					conn = nil
 				}
 				select {
-				case results <- conn:
+				case results <- result{conn, ip}:
 				case <-ctx.Done():
 					if conn != nil {
 						conn.Close()
@@ -145,12 +184,17 @@ func dialProvider(ctx context.Context, addr string, dial tlsConnect) (net.Conn, 
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-next:
-		case conn := <-results:
+		case winner := <-results:
 			active--
-			if conn != nil {
+			if conn := winner.conn; conn != nil {
 				if err := ctx.Err(); err != nil {
 					conn.Close()
 					return nil, err
+				}
+				if h.last != nil {
+					h.mu.Lock()
+					h.last[host] = tlsWinner{winner.ip, time.Now().Add(time.Minute)}
+					h.mu.Unlock()
 				}
 				return conn, nil
 			}

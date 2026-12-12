@@ -4,18 +4,21 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/netip"
 	"strconv"
+	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	dns "golang.org/x/net/dns/dnsmessage"
 )
 
-var errListen = errors.New("Не удалось запустить DNS Windows. Порт 53 занят или доступ к нему запрещён. Выберите режим «Браузер».")
+var errListen = errors.New("DNS Windows не запущен. Порт 53 недоступен. Выберите «Браузер».")
 
 type Server struct {
 	ctx         context.Context
@@ -29,7 +32,7 @@ type Server struct {
 	workers     chan struct{}
 }
 
-// Listen binds both transports on IPv4 loopback or leaves neither running.
+// Listen binds both transports on one loopback address or leaves neither running.
 // selectRoute is called concurrently with a lowercase hostname
 // without its trailing dot. Returning an empty route refuses the request without DNS I/O.
 func Listen(selectRoute func(host string) Route) (*Server, error) {
@@ -41,16 +44,35 @@ func listen(port int, c *http.Client, choose func(string) Route) (*Server, error
 		return nil, errProvider
 	}
 	config := dnsListenConfig()
-	for _, host := range [...]string{"127.0.0.1", "127.0.0.2", "127.0.0.3", "127.0.0.4"} {
-		tcp, err := config.Listen(context.Background(), "tcp4", net.JoinHostPort(host, strconv.Itoa(port)))
+	var failures []string
+	record := func(network string, err error) {
+		var code syscall.Errno
+		if errors.As(err, &code) {
+			network += " " + strconv.FormatUint(uint64(code), 10)
+		}
+		if len(failures) == 0 || failures[len(failures)-1] != network {
+			failures = append(failures, network)
+		}
+	}
+	// A single wildcard IPv4 listener can reserve every 127.x endpoint.
+	// NRPT also accepts ::1. Bind IPv6-only sockets, never a dual-stack
+	// wildcard or a shared port, even when only one protocol is blocked.
+	for _, host := range [...]string{"127.0.0.1", "127.0.0.2", "127.0.0.3", "127.0.0.4", "::1"} {
+		family := "4"
+		if host == "::1" {
+			family = "6"
+		}
+		tcp, err := config.Listen(context.Background(), "tcp"+family, net.JoinHostPort(host, strconv.Itoa(port)))
 		if err != nil {
+			record("TCP"+family, err)
 			continue
 		}
 		// NRPT sends both protocols to one address. Hold TCP while acquiring
 		// UDP and release it before trying the next loopback address.
-		udp, err := config.ListenPacket(context.Background(), "udp4", tcp.Addr().String())
+		udp, err := config.ListenPacket(context.Background(), "udp"+family, tcp.Addr().String())
 		if err != nil {
 			tcp.Close()
+			record("UDP"+family, err)
 			continue
 		}
 		ctx, cancel := context.WithCancel(context.Background())
@@ -60,10 +82,16 @@ func listen(port int, c *http.Client, choose func(string) Route) (*Server, error
 		go s.serveTCP()
 		return s, nil
 	}
-	return nil, errListen
+	// Inspect the socket table only on failure. Never infer ownership
+	// from WSAEACCES alone. A policy or port exclusion can also cause it.
+	detail := portOwners(port)
+	if detail == "" {
+		detail = strings.Join(failures, ", ")
+	}
+	return nil, fmt.Errorf("%w (%s)", errListen, detail)
 }
 
-// Addr is the IPv4 loopback endpoint held by both TCP and UDP.
+// Addr is the loopback endpoint held by both TCP and UDP.
 func (s *Server) Addr() netip.AddrPort {
 	addr := s.tcp.Addr().(*net.TCPAddr).AddrPort()
 	return netip.AddrPortFrom(addr.Addr().Unmap(), addr.Port())

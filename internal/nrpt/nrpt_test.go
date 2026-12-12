@@ -13,9 +13,13 @@ import (
 )
 
 var primary = netip.MustParseAddrPort("127.0.0.1:53")
+var ipv6 = netip.MustParseAddrPort("[::1]:53")
 
 func TestRejectInvalidEndpoint(t *testing.T) {
-	for _, value := range []string{"127.0.0.1:5353", "127.0.0.5:53", "0.0.0.0:53", "192.168.1.1:53", "[::1]:53", "[::ffff:127.0.0.1]:53"} {
+	for _, value := range []string{
+		"127.0.0.1:5353", "127.0.0.5:53", "0.0.0.0:53", "192.168.1.1:53",
+		"[::1]:5353", "[::]:53", "[::2]:53", "[::1%1]:53", "[::ffff:127.0.0.1]:53", "[2001:db8::1]:53",
+	} {
 		if _, err := apply("example.org", netip.MustParseAddrPort(value), nil); !errors.Is(err, errGuard) {
 			t.Fatal(value, err)
 		}
@@ -56,6 +60,10 @@ function Fake-Policy([switch]$Effective) {
 }
 function Fake-AddRule($Namespace, $NameServers, $DisplayName, $Comment) {
     Record ('add ' + ($Namespace -join ',') + ' ' + $NameServers)
+    if ($NameServers -eq '::1') {
+        if ($Comment -cnotmatch '^github[.]com/byShadow64/volna/nrpt/v3/::1/[0-9a-f]{32}\z') { throw 'Wrong IPv6 lease' }
+        if ($env:VOLNA_TEST_MODE -in @('expanded','partial')) { $NameServers = '0:0:0:0:0:0:0:1' }
+    }
     $script:rules += [PSCustomObject]@{
         Name='{11111111-2222-3333-4444-555555555555}'; Namespace=$Namespace; NameServers=$NameServers
         DisplayName=$DisplayName; Comment=$Comment
@@ -70,7 +78,7 @@ $script:rules += [PSCustomObject]@{
     Name='{99999999-2222-3333-4444-555555555555}'; Namespace=$env:VOLNA_TEST_SCOPE
     NameServers='127.0.0.1'; DisplayName='Volna temporary DNS'; Comment='unrelated'
 }
-if ($env:VOLNA_TEST_MODE -in @('stale','fallback','changed-v1','changed-v2')) {
+if ($env:VOLNA_TEST_MODE -in @('stale','fallback','changed-v1','changed-v2') -or $env:VOLNA_TEST_MODE -like 'v3-*') {
     $addr = '127.0.0.1'
     $version = 'v1/'
     if ($env:VOLNA_TEST_MODE -in @('fallback','changed-v2')) {
@@ -78,6 +86,14 @@ if ($env:VOLNA_TEST_MODE -in @('stale','fallback','changed-v1','changed-v2')) {
         $addr = '127.0.0.3'
     }
     if ($env:VOLNA_TEST_MODE -like 'changed-*') { $addr = '127.0.0.2' }
+    if ($env:VOLNA_TEST_MODE -like 'v3-*') {
+        $version = 'v3/::1/'
+        $addr = '::1'
+        if ($env:VOLNA_TEST_MODE -eq 'v3-expanded') { $addr = '0:0:0:0:0:0:0:1' }
+        if ($env:VOLNA_TEST_MODE -eq 'v3-changed') { $addr = '127.0.0.1' }
+        if ($env:VOLNA_TEST_MODE -eq 'v3-mixed') { $addr = @('::1', '127.0.0.1') }
+        if ($env:VOLNA_TEST_MODE -eq 'v3-scoped') { $addr = '::1%1' }
+    }
     $script:rules += [PSCustomObject]@{
         Name='{11111111-2222-3333-4444-555555555555}'; Namespace='.example.org'
         NameServers=$addr; DisplayName='Volna temporary DNS'
@@ -145,26 +161,52 @@ func TestGuard(t *testing.T) {
 }
 
 func TestGuardUsesBoundAddress(t *testing.T) {
-	for _, server := range []string{"127.0.0.2", "127.0.0.3", "127.0.0.4"} {
-		f, log := mockShell(t, "", ".other.org")
-		stop, err := apply("example.org", netip.MustParseAddrPort(server+":53"), f)
+	for _, server := range []string{"127.0.0.2", "127.0.0.3", "127.0.0.4", "::1", "0:0:0:0:0:0:0:1"} {
+		mode := ""
+		if server == "0:0:0:0:0:0:0:1" {
+			mode = "expanded"
+		}
+		f, log := mockShell(t, mode, ".other.org")
+		addr := netip.MustParseAddr(server)
+		stop, err := apply("example.org", netip.AddrPortFrom(addr, 53), f)
 		if err != nil {
 			t.Fatal(server, err)
 		}
-		if err := stop(); err != nil || log() != strings.Replace(add, "127.0.0.1", server, 1)+remove {
+		if err := stop(); err != nil || log() != strings.Replace(add, "127.0.0.1", addr.String(), 1)+remove {
 			t.Fatal(server, log(), err)
 		}
 	}
 }
 
-func TestGuardRejectsWrongEffectiveServer(t *testing.T) {
-	f, log := mockShell(t, "wrong-address", ".other.org")
-	stop, err := apply("example.org", netip.MustParseAddrPort("127.0.0.2:53"), f)
-	if stop != nil {
-		defer stop()
+func TestGuardRejectsInvalidServerIndependently(t *testing.T) {
+	// Bypass Go validation to exercise the embedded script's own allowlist.
+	for _, server := range []string{"127.0.0.5", "::2", "::1%1", "::ffff:127.0.0.1", "[::1]:53", "::1,127.0.0.1", "::1\u200b"} {
+		f, log := mockShell(t, "", ".other.org")
+		cmd, err := f("example.org")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd.Env = append(cmd.Env, "VOLNA_NRPT_SERVER="+server)
+		stop, err := run(cmd, true)
+		if stop != nil {
+			_ = stop()
+		}
+		if !errors.Is(err, errGuard) || log() != "" {
+			t.Fatalf("server %q: %v, %q", server, err, log())
+		}
 	}
-	if !errors.Is(err, errIgnored) || log() != strings.Replace(add, "127.0.0.1", "127.0.0.2", 1)+remove {
-		t.Fatal(err, log())
+}
+
+func TestGuardRejectsWrongEffectiveServer(t *testing.T) {
+	for _, endpoint := range []netip.AddrPort{netip.MustParseAddrPort("127.0.0.2:53"), ipv6} {
+		f, log := mockShell(t, "wrong-address", ".other.org")
+		stop, err := apply("example.org", endpoint, f)
+		if stop != nil {
+			_ = stop()
+		}
+		if !errors.Is(err, errIgnored) || log() != strings.Replace(add, "127.0.0.1", endpoint.Addr().String(), 1)+remove {
+			t.Fatal(endpoint, err, log())
+		}
 	}
 }
 
@@ -182,10 +224,13 @@ func TestRefuseConflicts(t *testing.T) {
 }
 
 func TestRollback(t *testing.T) {
-	for _, mode := range []string{"partial", "ignored"} {
-		f, log := mockShell(t, mode, ".other.org")
-		if _, err := apply("example.org", primary, f); err == nil || log() != add+remove {
-			t.Fatalf("%s: %v, %q", mode, err, log())
+	for _, endpoint := range []netip.AddrPort{primary, ipv6} {
+		for _, mode := range []string{"partial", "ignored"} {
+			f, log := mockShell(t, mode, ".other.org")
+			want := strings.Replace(add, "127.0.0.1", endpoint.Addr().String(), 1) + remove
+			if _, err := apply("example.org", endpoint, f); err == nil || log() != want {
+				t.Fatalf("%s %s: %v, %q", endpoint, mode, err, log())
+			}
 		}
 	}
 }
@@ -241,13 +286,13 @@ func TestRollbackNeverRetriesSuccessfulRelease(t *testing.T) {
 }
 
 func TestStaleOnly(t *testing.T) {
-	for _, mode := range []string{"stale", "fallback"} {
+	for _, mode := range []string{"stale", "fallback", "v3-stale", "v3-expanded"} {
 		f, log := mockShell(t, mode, ".other.org")
 		if err := cleanup(f); err != nil || log() != remove {
 			t.Fatalf("%s: %v %q", mode, err, log())
 		}
 	}
-	for _, mode := range []string{"changed-v1", "changed-v2"} {
+	for _, mode := range []string{"changed-v1", "changed-v2", "v3-changed", "v3-mixed", "v3-scoped"} {
 		f, log := mockShell(t, mode, ".other.org")
 		if err := cleanup(f); err == nil || log() != "" {
 			t.Fatalf("changed address %s: %v %q", mode, err, log())
