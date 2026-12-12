@@ -14,11 +14,12 @@ $pins = @{
     '0.2.4' = '18e6a1ee1fe1cdc495e734e160ef9b3fb5ae11d21eb9884e62e05b9ce1e8e05b'
     '0.2.5' = 'a1b43a8c83adda0ae2e2d5dff989868a0073b7995c7da9887438a06c82110b51'
 }
-$root = Join-Path $env:RUNNER_TEMP ('volna-upgrade-' + [Guid]::NewGuid().ToString('N'))
+$root = Join-Path $env:LOCALAPPDATA ('volna-upgrade-' + [Guid]::NewGuid().ToString('N'))
 $folder = Join-Path $root 'install'
 $exe = Join-Path $folder 'Volna.exe'
 $core = Join-Path $folder 'app\Volna.Core.exe'
 $launcher = Join-Path $root 'launch.ps1'
+$diagnosis = Join-Path $root 'preflight.txt'
 $ack = Join-Path $root 'started.txt'
 $archive = Join-Path $root 'old.zip'
 $old = $null
@@ -58,7 +59,7 @@ function Show-UpgradeState {
             $controls = $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
             foreach ($c in $controls) {
                 $id = $c.Current.AutomationId
-                if ($id -notin @('Version','UpdateStatus','CheckUpdate','UpdateNow','65535','Message','ContentText','Status') -and
+                if ($id -notin @('Version','UpdateStatus','CheckUpdate','UpdateNow','65535','Message','ContentText','Status','65534','-1') -and
                     !$c.Current.Name.Contains('Volna') -and $c.Current.Name -notmatch '([Ww]indows|[Uu]pdat|GitHub|[Ee]rror|[Kk]ernel|[Cc]ore|[Aa]ccess|[Ss]tart)') { continue }
                 $label = $c.Current.Name
                 if ($label -and $label -notmatch '[/\\:]' -and $label.Length -lt 240) { Write-Host "Control $id | $label" }
@@ -123,6 +124,31 @@ try {
     if ($user.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Still elevated.' }
     if ($OfferKey -cnotmatch '\A[a-f0-9]{64}\z') { throw 'Invalid key.' }
     $folder = Join-Path $PSScriptRoot 'install'
+    $diagnosis = Join-Path $PSScriptRoot 'preflight.txt'
+    $images = @('Volna.exe','app\Volna.Core.exe')
+    foreach ($name in $images) {
+        try {
+            $item = Join-Path $folder $name
+            $reader = [IO.File]::OpenRead($item)
+            $reader.Dispose()
+            $probe = "$item.test"
+            $file = [IO.File]::Open($probe,'CreateNew','Write','None')
+            $file.Dispose()
+            [IO.File]::Delete($probe)
+            [IO.File]::AppendAllText($diagnosis, "Read and stage $name OK. ")
+        } catch { [IO.File]::AppendAllText($diagnosis, "Cannot stage $name. ") }
+    }
+    if ($Nonce -ne 'legacy') {
+        $build = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Join-Path $folder 'Volna.exe')))
+        try {
+            $build.GetType('Volna.UpdateFiles',$true).GetMethod('CheckDestination').Invoke($null,@([IO.Path]::Combine($folder,'Volna.exe')))
+            [IO.File]::AppendAllText($diagnosis, 'Destination verified before startup.')
+        } catch {
+            $ex = $_.Exception.GetBaseException()
+            $frames = [Regex]::Matches([string]$_.Exception.ToString(), 'Volna.UpdateFiles[.+a-zA-Z0-9_]+') | ForEach-Object {$_.Value}
+            [IO.File]::AppendAllText($diagnosis, "Destination: $($ex.GetType().Name) $($ex.HResult) $frames.")
+        }
+    }
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = Join-Path $folder 'Volna.exe'
     $start.WorkingDirectory = $folder
@@ -149,6 +175,7 @@ try {
         $result = if ([IO.File]::Exists($ack)) { [IO.File]::ReadAllText($ack) }
     } until ($result)
     if ($result -notmatch '^[1-9][0-9]*$') { throw 'Ordinary launch refused.' }
+    if (Test-Path -LiteralPath $diagnosis) { Write-Host ([IO.File]::ReadAllText($diagnosis)) }
     $stage = 'observe the original WPF process'
     $old = [Diagnostics.Process]::GetProcessById([int]$result)
     $null = $old.Handle
