@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 
 	"github.com/byShadow64/volna/internal/catalog"
 	"github.com/byShadow64/volna/internal/probe"
@@ -22,7 +23,7 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 	}
 	runProfiles := func(note string) (string, error) {
 		c.update(func(s *State) { s.Tested = r.Services })
-		msg, err := c.optimize(ctx, r.Selection, original)
+		msg, err := c.optimize(ctx, r.Selection, original, nil)
 		if err != nil {
 			return "", err
 		}
@@ -67,8 +68,18 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 	// A public DNS answer need not be usable for HTTPS. Compare the same
 	// profile on both sides of the DNS change, before testing new profiles.
 	var baseline probe.Report
-	check := next["video"].Provider != "" && before.DNS["video"].Provider == "" ||
-		next["chat"].Provider != "" && before.DNS["chat"].Provider == ""
+	// A category outside the selected services cannot change their routes.
+	// Use a single pair of concurrent HTTPS checks even for all three.
+	check := slices.ContainsFunc(r.Services, func(service string) bool {
+		category := service
+		switch service {
+		case "youtube":
+			category = "video"
+		case "discord":
+			category = "chat"
+		}
+		return next[category].Provider != "" && before.DNS[category].Provider == ""
+	})
 	if check {
 		c.progress("DNS · проверяем HTTPS с исходными настройками…")
 		baseline, err = c.probe(ctx, r.Services, 3)
@@ -114,11 +125,20 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 		}
 		return runProfiles("DNS без изменений. " + err.Error())
 	}
+	var direct *probe.Report
 	if check {
 		c.progress("DNS · проверяем HTTPS после смены серверов…")
-		after, problem := c.probe(ctx, r.Services, 3)
-		if problem != nil {
-			return "", errors.Join(problem, restoreDNS())
+		var after probe.Report
+		if original == nil {
+			// With no running profile this is also the first screening
+			// pass. Keep the two fresh five-round confirmations separate.
+			after, err = c.directBaseline(ctx, r.Services)
+			direct = &after
+		} else {
+			after, err = c.probe(ctx, r.Services, 3)
+		}
+		if err != nil {
+			return "", errors.Join(err, restoreDNS())
 		}
 		if !tune.NoRegression(after, baseline, r.Services) {
 			if err = restoreDNS(); err != nil {
@@ -131,7 +151,7 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 		return "", errors.Join(ctx.Err(), restoreDNS())
 	}
 	c.update(func(s *State) { s.Tested = r.Services })
-	msg, err := c.optimize(ctx, r.Selection, original)
+	msg, err := c.optimize(ctx, r.Selection, original, direct)
 	// optimize commits an improved profile under the same mutex. A DNS-only
 	// improvement needs its own commit point so cancellation cannot keep it.
 	c.mu.Lock()

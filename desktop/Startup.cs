@@ -72,14 +72,14 @@ namespace Volna
                 if (!Remember("AskAdmin", admin.IsChecked == true))
                 {
                     admin.IsChecked = Preference("AskAdmin");
-                    Text("ElevationHint", "Не удалось сохранить настройку.");
+                    Text("ElevationHint", English.T("Не удалось сохранить настройку."));
                 }
                 else Text("ElevationHint", admin.IsChecked == true
-                    ? "Для обычного запуска удерживайте Shift при открытии Волны."
-                    : "Запросить права можно вручную в режиме «Система».");
+                    ? English.T("Для обычного запуска удерживайте Shift при открытии Волны.")
+                    : English.T("Запросить права можно вручную в режиме «Система»."));
             };
             var control = Get<CheckBox>("Startup");
-            const string detail = "После входа в Windows Волна откроется в трее.";
+            string detail = English.T("После входа в Windows Волна откроется в трее.");
             void Read()
             {
                 try
@@ -90,7 +90,7 @@ namespace Volna
                 catch (Exception)
                 {
                     control.IsEnabled = false;
-                    Text("StartupHint", "Не удалось прочитать параметры автозапуска Windows.");
+                    Text("StartupHint", English.T("Не удалось прочитать параметры автозапуска Windows."));
                 }
             }
             Read();
@@ -102,9 +102,9 @@ namespace Volna
                     using (var key = Registry.CurrentUser.CreateSubKey(RunKey))
                         Register(key, control.IsChecked == true);
                 }
-                catch (PathTooLongException) { message = "Для автозапуска перенесите Волну в папку с более коротким путём."; }
-                catch (InvalidOperationException) { message = "Запись автозапуска занята другой копией Волны."; }
-                catch (Exception) { message = "Windows не разрешила изменить автозапуск."; }
+                catch (PathTooLongException) { message = English.T("Для автозапуска перенесите Волну в папку с более коротким путём."); }
+                catch (InvalidOperationException) { message = English.T("Запись автозапуска занята другой копией Волны."); }
+                catch (Exception) { message = English.T("Windows не разрешила изменить автозапуск."); }
                 Text("StartupHint", message);
                 Read();
             };

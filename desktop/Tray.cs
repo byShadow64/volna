@@ -18,7 +18,7 @@ namespace Volna
         {
             Window dialog;
             using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("CloseDialog.xaml"))
-                dialog = (Window)XamlReader.Load(stream);
+                dialog = (Window)English.Read(stream, false);
             dialog.Owner = Window;
             foreach (var key in new object[] { "Surface", "Line", "Soft", "Ink", "Muted", "Accent",
                                                "Brand", "Tint", typeof(Button), "Primary" })
@@ -51,8 +51,8 @@ namespace Volna
                     try
                     {
                         if (!closing && !finished && !HideToTray())
-                            MessageBox.Show(Window, "Область уведомлений Windows недоступна. Окно останется открытым.",
-                                "Волна", MessageBoxButton.OK, MessageBoxImage.Information);
+                            MessageBox.Show(Window, English.T("Область уведомлений Windows недоступна. Окно останется открытым."),
+                                English.T("Волна"), MessageBoxButton.OK, MessageBoxImage.Information);
                     }
                     finally { decidingClose = false; }
                 });
@@ -132,7 +132,7 @@ namespace Volna
                 if (source == null || image == null) return false;
                 data = new IconData {
                     Size = Marshal.SizeOf(typeof(IconData)), Window = handle, Id = 1,
-                    Flags = 1 | 2 | 4, Callback = Message, Icon = image.Handle, Tip = "Волна"
+                    Flags = 1 | 2 | 4, Callback = Message, Icon = image.Handle, Tip = English.T("Волна")
                 };
                 hook = (IntPtr hwnd, int msg, IntPtr id, IntPtr code, ref bool handled) =>
                 {
@@ -176,8 +176,8 @@ namespace Volna
                 if (menu == IntPtr.Zero) return 1;
                 try
                 {
-                    if (!AppendMenu(menu, 0, new UIntPtr(1), "Открыть Волну") ||
-                        !AppendMenu(menu, 0, new UIntPtr(2), "Остановить и закрыть")) return 1;
+                    if (!AppendMenu(menu, 0, new UIntPtr(1), English.T("Открыть Волну")) ||
+                        !AppendMenu(menu, 0, new UIntPtr(2), English.T("Остановить и закрыть"))) return 1;
                     SetForegroundWindow(owner);
                     // TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON
                     return TrackPopupMenuEx(menu, 0x182, cursor.X, cursor.Y, owner, IntPtr.Zero);

@@ -81,8 +81,10 @@ func TestNetworkTuneJointSuccess(t *testing.T) {
 				!maps.Equal(s.DNS, want) || !maps.Equal(active, want) {
 				t.Fatalf("joint result: %+v, saved=%v, DNS=%v", s, saved, active)
 			}
-			if len(passes) != len(s.Measurements)+2 || len(passes) < 3 || passes[0] != 3 || passes[1] != 3 {
-				t.Fatalf("expected two separate DNS checks, got %v and %d profile measurements", passes, len(s.Measurements))
+			if len(passes) != len(s.Measurements)+1 || len(passes) < 4 || passes[0] != 3 || passes[1] != 3 ||
+				s.Measurements[0].Profile != Direct || s.Measurements[0].MedianMs != 270 ||
+				!slices.Equal(passes[len(passes)-2:], []int{5, 5}) {
+				t.Fatalf("unexpected DNS checks, baseline or verification: %v and %v", passes, s.Measurements)
 			}
 			begin(t, c, request("stop"))
 			if s := finish(t, c); s.Error != "" || s.Active != nil || s.DNS != nil || active != nil || e.last.running() {

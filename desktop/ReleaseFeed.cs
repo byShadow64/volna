@@ -56,7 +56,7 @@ namespace Volna
             {
                 token.ThrowIfCancellationRequested();
                 if (offered == null || offered.Version != expected)
-                    throw new InvalidOperationException("Выпуск изменился. Проверьте обновления заново.");
+                    throw new InvalidOperationException(English.T("Выпуск изменился. Проверьте обновления заново."));
                 original = offered;
                 offered = null;
             }
@@ -95,12 +95,12 @@ namespace Volna
                     // to propagate to callers, including via InnerException.
                     token.ThrowIfCancellationRequested();
                     if (deadline.IsCancellationRequested)
-                        throw new TimeoutException("GitHub не ответил вовремя. Повторите попытку позже.");
+                        throw new TimeoutException(English.T("GitHub не ответил вовремя. Повторите попытку позже."));
                     if (ex is ResponseError)
                         throw new InvalidOperationException(ex.Message);
                     if (ex is HttpRequestException || ex is WebException || ex is IOException)
-                        throw new InvalidOperationException("Не удалось получить обновление с GitHub. Повторите попытку позже.");
-                    throw new InvalidOperationException("Не удалось подтвердить версию или целостность выпуска. Проверьте обновления заново.");
+                        throw new InvalidOperationException(English.T("Не удалось получить обновление с GitHub. Повторите попытку позже."));
+                    throw new InvalidOperationException(English.T("Не удалось подтвердить версию или целостность выпуска. Проверьте обновления заново."));
                 }
             }
         }
@@ -125,8 +125,8 @@ namespace Volna
             bool limited = status == 429 || (status == 403 && (retry != null || depleted));
             string code = " (HTTP " + status + "). ";
             string message = limited
-                ? "GitHub ограничил число запросов" + code + "Проверьте обновления позже."
-                : "Ошибка ответа GitHub" + code + "Повторите попытку позже.";
+                ? English.T("GitHub ограничил число запросов") + code + English.T("Проверьте обновления позже.")
+                : English.T("Ошибка ответа GitHub") + code + English.T("Повторите попытку позже.");
             bool transient = status == 408 || status == 500 || status == 502 || status == 503 || status == 504;
             // Never ignore Retry-After or poll a depleted API quota.
             if (depleted || (!transient && !limited)) return new ResponseError(message);
@@ -205,7 +205,7 @@ namespace Volna
 
         private static void Require(bool condition)
         {
-            if (!condition) throw new InvalidDataException("Проверка выпуска не пройдена.");
+            if (!condition) throw new InvalidDataException(English.T("Проверка выпуска не пройдена."));
         }
 
         private static Version NumericVersion(string text)

@@ -1,0 +1,146 @@
+package app
+
+import (
+	"context"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/byShadow64/volna/internal/catalog"
+	"github.com/byShadow64/volna/internal/probe"
+	"github.com/byShadow64/volna/internal/profiles"
+)
+
+// Both endpoints of each selected service participate in all passes.
+func threeServices(rounds, video, chat, ai int) probe.Report {
+	var report probe.Report
+	var times []int
+	for _, site := range []struct {
+		id, host string
+		ms       int
+	}{
+		{"youtube", "www.youtube.com", video}, {"youtube", "i.ytimg.com", video},
+		{"discord", "discord.com", chat}, {"discord", "cdn.discordapp.com", chat},
+		{"ai", "chatgpt.com", ai}, {"ai", "claude.ai", ai},
+	} {
+		row := probe.Result{Service: site.id, Host: site.host, Attempts: rounds, OK: site.ms > 0}
+		if row.OK {
+			row.Successes, row.Ms, row.TailMs = rounds, site.ms, site.ms+10
+			times = append(times, site.ms)
+		}
+		report.Results = append(report.Results, row)
+	}
+	report.Total, report.Passed = len(report.Results), len(times)
+	if report.Passed > 0 {
+		slices.Sort(times)
+		report.MedianMs = (times[(len(times)-1)/2] + times[len(times)/2]) / 2
+	}
+	return report
+}
+
+func TestTuneAndCheckThreeServices(t *testing.T) {
+	for _, tc := range []struct{ profile, smart, video, ai string }{
+		{"local", profiles.SmartBrowser, "local", "secure"},
+		{"split", profiles.SmartSystem, "split", "combined"},
+	} {
+		t.Run(tc.smart, func(t *testing.T) {
+			req := Request{Action: "tune", Selection: profiles.Selection{Profile: tc.profile, Services: []string{"ai", "discord", "youtube"}}}
+			want := map[string]string{"youtube": tc.video, "discord": Direct, "ai": tc.ai}
+			var e *engine
+			var saved []profiles.Selection
+			var passes []int
+			c, e := setup(t, System{
+				Supported: tc.smart == profiles.SmartSystem,
+				Remember:  func(s profiles.Selection) error { saved = append(saved, s); return nil },
+				Probe: func(_ context.Context, services []string, rounds int) probe.Report {
+					if !slices.Equal(services, req.Services) {
+						t.Errorf("selected services changed: %v", services)
+					}
+					passes = append(passes, rounds)
+					switch current(e) {
+					case tc.video:
+						return threeServices(rounds, 100, 120, 0)
+					case tc.ai:
+						return threeServices(rounds, 0, 120, 115)
+					case tc.smart:
+						return threeServices(rounds, 100, 120, 115)
+					default:
+						return threeServices(rounds, 0, 120, 0)
+					}
+				},
+			})
+			begin(t, c, req)
+			s := finish(t, c)
+			if s.Error != "" || s.Best != tc.smart || s.Active == nil || !maps.Equal(s.Active.Routes, want) ||
+				len(saved) != 1 || !maps.Equal(saved[0].Routes, want) || !slices.Equal(saved[0].Services, req.Services) {
+				t.Fatalf("active=%v saved=%v error=%s", s.Active, saved, s.Error)
+			}
+			if len(passes) != 3+len(profiles.For(tc.profile)) || !slices.Equal(passes[len(passes)-2:], []int{5, 5}) {
+				t.Fatalf("unexpected screening/verification passes %v", passes)
+			}
+			// A check follows the active selection even if the UI has a pending edit.
+			begin(t, c, request("check"))
+			s = finish(t, c)
+			if s.Error != "" || len(s.Measurements) != 1 || s.Measurements[0].Passed != 6 ||
+				!slices.Equal(s.Tested, req.Services) || passes[len(passes)-1] != 1 {
+				t.Fatalf("incomplete active profile check: %+v", s)
+			}
+		})
+	}
+}
+
+func TestAIHTTPSProxyGuard(t *testing.T) {
+	c, e := setup(t, System{Proxy: true})
+	for _, sel := range []profiles.Selection{
+		{Profile: "secure", Services: []string{"ai"}},
+		{Profile: profiles.SmartBrowser, Services: []string{"youtube", "discord", "ai"},
+			Routes: map[string]string{"youtube": "local", "discord": Direct, "ai": "secure"}},
+	} {
+		err := c.Start(Request{Action: "start", Selection: sel})
+		if err == nil || !strings.Contains(err.Error(), "HTTPS_PROXY") || len(e.launches) != 0 {
+			t.Fatalf("secure AI route was not rejected before launch: %v", err)
+		}
+	}
+	begin(t, c, Request{Action: "start", Selection: profiles.Selection{Profile: "local", Services: []string{"ai"}}})
+	if s := finish(t, c); s.Error != "" || s.Active == nil || s.Active.Route("ai") != "local" {
+		t.Fatalf("ordinary AI route rejected: %+v", s)
+	}
+}
+
+func TestNetworkTuneAIRegression(t *testing.T) {
+	for _, scope := range []string{"browser", "windows"} {
+		t.Run(scope, func(t *testing.T) {
+			req := networkRequest(scope, "ai")
+			req.Services = append(req.Services, "ai")
+			var enabled bool
+			var probes, trial int
+			c, _ := setup(t, System{
+				Supported: scope == "windows", OptimizeDNS: networkPlan,
+				EnableDNS: func(p catalog.Plan, target string) (func() error, error) {
+					if probes != 1 || target != scope || p["ai"].Provider == "" {
+						t.Errorf("missing baseline or AI route: %d %v %s", probes, p, target)
+					}
+					enabled = true
+					return func() error { enabled = false; return nil }, nil
+				},
+				Probe: func(_ context.Context, services []string, rounds int) probe.Report {
+					probes++
+					if !slices.Equal(services, req.Services) || rounds != 3 {
+						t.Errorf("wrong probe %v x%d", services, rounds)
+					}
+					if enabled {
+						trial++
+						return threeServices(rounds, 50, 50, 0)
+					}
+					return threeServices(rounds, 220, 220, 220)
+				},
+			})
+			begin(t, c, req)
+			s := finish(t, c)
+			if s.Error != "" || trial != 1 || enabled || len(s.DNS) != 0 || s.Active != nil || probes != len(s.Measurements)+2 {
+				t.Fatalf("failed to restore after AI regression: %v trials=%d probes=%d", s, trial, probes)
+			}
+		})
+	}
+}

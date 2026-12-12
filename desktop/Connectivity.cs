@@ -134,13 +134,13 @@ namespace Volna
             var report = networkChanged ? null : lastCheck;
             foreach (var id in services)
             {
-                var field = Get<TextBlock>(id == "youtube" ? "YoutubeHealth" : "DiscordHealth");
+                var field = Get<TextBlock>(ServiceKey(id) + "Health");
                 var items = report?.results.Where(r => r.service == id).ToList();
                 bool showing = items != null && items.Count > 0;
                 bool active = state.active?.services.Contains(id) == true;
                 field.Text = showing ? items.Count(r => r.ok) + "/" + items.Count + " HTTPS" :
-                    active && !Busy ? "Нет замера" : "";
-                field.ToolTip = showing ? "Последняя проверка в " + checkedAt + " · " + NameOf(profile) : null;
+                    active && !Busy ? English.T("Нет замера") : "";
+                field.ToolTip = showing ? English.T("Последняя проверка в ") + checkedAt + " · " + NameOf(profile) : null;
                 field.SetResourceReference(TextBlock.ForegroundProperty, !showing ? "Muted" :
                     items.All(r => r.ok) ? "Good" : "Bad");
             }
@@ -150,45 +150,49 @@ namespace Volna
                 foreach (var group in report.results.Where(r => !r.ok).GroupBy(r => r.problem))
                 {
                     var names = group.Select(r => Label(r.service)).Distinct();
-                    advice.Add(String.Join(" и ", names) + " · " + NextStep(group.Key));
+                    advice.Add(String.Join(English.T(" и "), names) + " · " + NextStep(group.Key));
                 }
             }
             Text("Advice", String.Join(Environment.NewLine, advice));
             Show("AdviceBox", advice.Count > 0);
             if (state.measurements?.Length == 1 && !Busy && report != null)
-                Text("Caption", "HTTPS в " + checkedAt + "   ·   " + NameOf(profile));
+                Text("Caption", English.T("HTTPS в ") + checkedAt + "   ·   " + NameOf(profile));
         }
 
         private static string ShortProblem(Result result)
         {
             var code = result.problem ?? "";
-            if (code.StartsWith("proxy_", StringComparison.Ordinal)) return "Прокси " + code.Substring(6);
-            if (code == "tls") return "Ошибка TLS";
-            if (code == "portal") return "Вход в сеть";
-            if (code == "blocked") return "Ограничение";
-            if (code == "timeout") return "Нет ответа";
-            if (code == "network") return "Нет связи";
-            return result.detail?.Split('·').Last().Trim() ?? "Ошибка";
+            if (code.StartsWith("proxy_", StringComparison.Ordinal)) return English.T("Прокси ") + code.Substring(6);
+            if (code == "login") return English.T("Требуется вход");
+            if (code == "challenge") return English.T("Проверка в браузере");
+            if (code == "tls") return English.T("Ошибка TLS");
+            if (code == "portal") return English.T("Вход в сеть");
+            if (code == "blocked") return English.T("Ограничение");
+            if (code == "timeout") return English.T("Нет ответа");
+            if (code == "network") return English.T("Нет связи");
+            return result.detail?.Split('·').Last().Trim() ?? English.T("Ошибка");
         }
 
         private static string NextStep(string code)
         {
             switch (code)
             {
-                case "proxyAuth": return "Уберите учётные данные из адреса HTTPS_PROXY. Прокси с авторизацией не поддерживается.";
-                case "proxyConfig": return "Проверьте адрес прокси в HTTPS_PROXY.";
-                case "proxy_403": return "Прокси отклонил запрос. Уточните политику доступа у администратора сети.";
-                case "proxy_407": return "Прокси требует входа. Волна не отправляет логины и пароли прокси.";
-                case "proxy_502": return "Прокси не смог подключиться к сайту. Проверьте DNS и повторите замер.";
-                case "dns": return "Имя сайта не разрешилось. В разделе DNS выберите нужную категорию и нажмите «Только проверить».";
-                case "tls": return "Сертификат не прошёл проверку. Сверьте дату и время Windows.";
-                case "portal": return "Возможно, требуется вход в сеть. Пройдите его в браузере и повторите замер.";
-                case "blocked": return "Страница похожа на уведомление об ограничении доступа. Проверьте сайт в браузере.";
-                case "http_403": return "Сервер отклонил запрос. Проверьте, открывается ли сайт в браузере.";
-                case "http_429": return "Слишком много запросов. Повторите проверку позже.";
-                case "content": case "empty": return "Сайт вернул неожиданные данные. Откройте его в браузере для проверки.";
-                case "timeout": return "Истекло время ожидания. Повторите замер и сравните профили.";
-                default: return "Проверьте доступ к сайту и повторите замер. Если ошибка сохраняется, сравните профили.";
+                case "login": return English.T("Откройте сайт в браузере и войдите в аккаунт.");
+                case "challenge": return English.T("Сайт запрашивает подтверждение в браузере.");
+                case "proxyAuth": return English.T("Уберите учётные данные из адреса HTTPS_PROXY. Прокси с авторизацией не поддерживается.");
+                case "proxyConfig": return English.T("Проверьте адрес прокси в HTTPS_PROXY.");
+                case "proxy_403": return English.T("Прокси отклонил запрос. Уточните политику доступа у администратора сети.");
+                case "proxy_407": return English.T("Прокси требует входа. Волна не отправляет логины и пароли прокси.");
+                case "proxy_502": return English.T("Прокси не смог подключиться к сайту. Проверьте DNS и повторите замер.");
+                case "dns": return English.T("Имя сайта не разрешилось. В разделе DNS выберите нужную категорию и нажмите «Только проверить».");
+                case "tls": return English.T("Сертификат не прошёл проверку. Сверьте дату и время Windows.");
+                case "portal": return English.T("Возможно, требуется вход в сеть. Пройдите его в браузере и повторите замер.");
+                case "blocked": return English.T("Страница похожа на уведомление об ограничении доступа. Проверьте сайт в браузере.");
+                case "http_403": return English.T("Сервер отклонил запрос. Проверьте, открывается ли сайт в браузере.");
+                case "http_429": return English.T("Слишком много запросов. Повторите проверку позже.");
+                case "content": case "empty": return English.T("Сайт вернул неожиданные данные. Откройте его в браузере для проверки.");
+                case "timeout": return English.T("Истекло время ожидания. Повторите замер и сравните профили.");
+                default: return English.T("Проверьте доступ к сайту и повторите замер. Если ошибка сохраняется, сравните профили.");
             }
         }
     }

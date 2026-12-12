@@ -16,8 +16,8 @@ namespace Volna
     internal sealed class CoreClient : IDisposable
     {
         private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
-        private const string Unavailable = "Нет связи с ядром Волны. Перезапустите приложение.";
-        private const string Stalled = "Ядро Волны не ответило вовремя. Проверьте состояние DNS после перезапуска.";
+        private static string Unavailable => English.T("Нет связи с ядром Волны. Перезапустите приложение.");
+        private static string Stalled => English.T("Ядро Волны не ответило вовремя. Проверьте состояние DNS после перезапуска.");
         private readonly SemaphoreSlim serial = new SemaphoreSlim(1, 1);
         private readonly object closeLock = new object();
         private readonly Process child;
@@ -32,7 +32,7 @@ namespace Volna
             string root = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
             string dir = Path.Combine(root, "app");
             string exe = Path.Combine(dir, "Volna.Core.exe");
-            const string damaged = "Не удалось проверить app\\Volna.Core.exe. Распакуйте все файлы одного выпуска Волны в новую папку.";
+            string damaged = English.T("Не удалось проверить app\\Volna.Core.exe. Распакуйте все файлы одного выпуска Волны в новую папку.");
             try
             {
                 if (((File.GetAttributes(dir) | File.GetAttributes(exe)) & FileAttributes.ReparsePoint) != 0)
@@ -68,7 +68,7 @@ namespace Volna
             }
             catch (Win32Exception ex)
             {
-                throw new InvalidOperationException("Windows не удалось запустить ядро Волны. Код " + ex.NativeErrorCode + ".", ex);
+                throw new InvalidOperationException(English.T("Windows не удалось запустить ядро Волны. Код ") + ex.NativeErrorCode + ".", ex);
             }
 
             if (child == null)
@@ -112,7 +112,7 @@ namespace Volna
         {
             if (String.IsNullOrWhiteSpace(json) || json.Contains("\n") || json.Contains("\r") ||
                 Utf8.GetByteCount(json) > 1024)
-                throw new ArgumentException("Ожидалась одна команда JSON длиной до 1024 байт.");
+                throw new ArgumentException(English.T("Ожидалась одна команда JSON длиной до 1024 байт."));
             if (closing != null) throw new ObjectDisposedException(nameof(CoreClient));
             await serial.WaitAsync().ConfigureAwait(false);
             try
@@ -188,7 +188,7 @@ namespace Volna
                     try { reply = new JavaScriptSerializer().Deserialize<Reply>(raw); }
                     catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException)
                     {
-                        throw new InvalidOperationException(exitProblem ?? "Не удалось проверить завершение работы Волны.", ex);
+                        throw new InvalidOperationException(exitProblem ?? English.T("Не удалось проверить завершение работы Волны."), ex);
                     }
                 }
                 return ConfirmedQuit(failure, reply, exitProblem);
@@ -203,7 +203,7 @@ namespace Volna
                 throw new InvalidOperationException(reply.error.Trim());
             if (exitProblem != null) throw new InvalidOperationException(exitProblem);
             if (reply == null || !reply.quit)
-                throw new InvalidOperationException("Ядро не подтвердило завершение работы Волны.");
+                throw new InvalidOperationException(English.T("Ядро не подтвердило завершение работы Волны."));
             return true;
         }
 
@@ -226,7 +226,7 @@ namespace Volna
                     string detail = diagnostic.Wait(1000) ? diagnostic.Result : "";
                     return String.IsNullOrWhiteSpace(detail) ? Unavailable : detail;
                 }
-                catch (Win32Exception) { return "Windows не подтвердила остановку ядра Волны."; }
+                catch (Win32Exception) { return English.T("Windows не подтвердила остановку ядра Волны."); }
                 finally
                 {
                     output.Dispose();

@@ -37,6 +37,7 @@ namespace Volna
             try
             {
                 if (TryElevatedStartup(args)) return 0;
+                English.LoadPreference();
                 var app = new Application();
                 var ui = new Desktop { startInTray = args.Length == 1 && args[0] == "--startup" };
                 app.MainWindow = ui.Window;
@@ -47,7 +48,7 @@ namespace Volna
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.GetBaseException().Message, "Волна", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(ex.GetBaseException().Message, English.T("Волна"), MessageBoxButton.OK, MessageBoxImage.Error);
                 return 1;
             }
         }
@@ -55,7 +56,11 @@ namespace Volna
         public Desktop()
         {
             using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("MainWindow.xaml"))
-                Window = (Window)XamlReader.Load(stream);
+                Window = (Window)English.Read(stream, true);
+            English.Apply(Window);
+            MarkLanguage();
+            On("Russian", async () => await SetLanguage(false, true));
+            On("EnglishUI", async () => await SetLanguage(true, true));
             Window.Width = Math.Min(Window.Width, SystemParameters.WorkArea.Width);
             Window.Height = Math.Min(Window.Height, SystemParameters.WorkArea.Height);
             Window.Closing += Closing;
@@ -90,7 +95,7 @@ namespace Volna
             Command("DnsPing", "dns-ping");
             Command("DnsTest", "dns-test");
             Command("DnsOff", "dns-off");
-            foreach (string id in new [] { "Youtube", "Discord" })
+            foreach (string id in new [] { "Youtube", "Discord", "Ai" })
                 Get<CheckBox>(id).Click += (_, args) => Choose(browser, Current?.id);
             Get<ComboBox>("Profile").SelectionChanged += (_, args) =>
             {
@@ -115,11 +120,11 @@ namespace Volna
             starting = Task.Run(() => new CoreClient());
             client = await starting;
             if (closing) return;
-            var reply = await Send("state");
+            var reply = await Send(English.Enabled ? "state-en" : "state-ru");
             if (closing) return;
             state = reply.state;
             if (state.version != BuildInfo.Version || !String.IsNullOrEmpty(reply.error))
-                throw new InvalidDataException("Проверьте версию файлов приложения и распакуйте архив целиком.");
+                throw new InvalidDataException(English.T("Проверьте версию файлов приложения и распакуйте архив целиком."));
             Show("Rights", state.supported);
             MakeDns();
             var initial = state.active ?? state.Initial;
@@ -171,7 +176,7 @@ namespace Volna
             if (skipUnchanged && line == lastSnapshot) return null;
             lastSnapshot = line;
             var reply = json.Deserialize<Reply>(line);
-            if (reply?.state == null) throw new InvalidDataException("Не удалось прочитать ответ ядра.");
+            if (reply?.state == null) throw new InvalidDataException(English.T("Не удалось прочитать ответ ядра."));
             return reply;
         }
 
@@ -235,8 +240,8 @@ namespace Volna
                 if (!Window.IsVisible) RestoreFromTray();
                 UpdateWaves();
                 Enable("Pages", false);
-                Text("Status", "Нет связи");
-                Text("Subtitle", "Перезапустите Волну");
+                Text("Status", English.T("Нет связи"));
+                Text("Subtitle", English.T("Перезапустите Волну"));
                 Notice(ex.Message, true, false);
             }
         }
@@ -255,7 +260,7 @@ namespace Volna
             StopUpdateCheck();
             timer.Stop();
             Enable("Root", false);
-            Window.Title = "Волна · Завершение работы…";
+            Window.Title = English.T("Волна · Завершение работы…");
             await Task.Yield(); // Let WPF cancel the first Close before closing again.
             try
             {
@@ -264,14 +269,14 @@ namespace Volna
                     client = await starting;
                     bool confirmed = await client.CloseAsync();
                     if (!confirmed && !disconnected)
-                        throw new InvalidOperationException("Ядро не подтвердило завершение работы Волны. Проверьте состояние DNS после перезапуска.");
+                        throw new InvalidOperationException(English.T("Ядро не подтвердило завершение работы Волны. Проверьте состояние DNS после перезапуска."));
                     if (confirmed && !disconnected) await InstallOnExit();
                 }
             }
             catch (Exception ex)
             {
                 Environment.ExitCode = 1;
-                MessageBox.Show(Window, ex.Message, "Завершение работы Волны", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(Window, ex.Message, English.T("Завершение работы Волны"), MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             finally
             {
@@ -296,7 +301,7 @@ namespace Volna
             }
             catch (Win32Exception ex)
             {
-                error = ex.NativeErrorCode == 1223 ? "Перезапуск отменён." : ex.Message;
+                error = ex.NativeErrorCode == 1223 ? English.T("Перезапуск отменён.") : ex.Message;
                 Render();
             }
         }
@@ -306,9 +311,9 @@ namespace Volna
             try
             {
                 Clipboard.SetText(state.pac);
-                Get<Button>("CopyPac").Content = "Скопировано";
+                Get<Button>("CopyPac").Content = English.T("Скопировано");
                 await Task.Delay(1800);
-                Get<Button>("CopyPac").Content = "Копировать PAC";
+                Get<Button>("CopyPac").Content = English.T("Копировать PAC");
             }
             catch (System.Runtime.InteropServices.COMException)
             {
@@ -317,7 +322,7 @@ namespace Volna
                 var field = Get<TextBox>("Pac");
                 field.Focus();
                 field.SelectAll();
-                Notice("Адрес выделен. Нажмите Ctrl+C для копирования.", false, false);
+                Notice(English.T("Адрес выделен. Нажмите Ctrl+C для копирования."), false, false);
             }
         }
     }

@@ -37,7 +37,7 @@ namespace Volna
                 label.Children.Add(new TextBlock { Text = ProviderName(item.provider), FontWeight = FontWeights.SemiBold,
                     TextWrapping = TextWrapping.Wrap, FontSize = 14 });
                 var latency = new TextBlock {
-                    Text = item.passed == 0 ? "Нет ответа" : item.ms + " мс" + (full ? "" : " · потери"),
+                    Text = item.passed == 0 ? English.T("Нет ответа") : item.ms + English.T(" мс") + (full ? "" : English.T(" · потери")),
                     FontSize = 13, Margin = new Thickness(0,2,0,0)
                 };
                 latency.SetResourceReference(TextBlock.ForegroundProperty, full ? "Muted" : color);
@@ -45,7 +45,7 @@ namespace Volna
                 tile.Children.Add(label);
                 var frame = new Border {
                     Child = tile, CornerRadius = new CornerRadius(11), Margin = new Thickness(4),
-                    Padding = new Thickness(13,9,13,9), ToolTip = "Медиана успешных запросов DNS через HTTPS к example.com"
+                    Padding = new Thickness(13,9,13,9), ToolTip = English.T("Медиана успешных запросов DNS через HTTPS к example.com")
                 };
                 frame.SetResourceReference(Border.BackgroundProperty, "Soft");
                 grid.Children.Add(frame);
@@ -63,7 +63,7 @@ namespace Volna
             bool testing = observation == "dns-ping" && Busy;
             Show("PingPanel", measured && !testing);
             Show("PingGrid", !stale);
-            if (measured && stale) Text("PingTime", "Сеть изменилась. Повторите пинг.");
+            if (measured && stale) Text("PingTime", English.T("Сеть изменилась. Повторите пинг."));
         }
     }
 }

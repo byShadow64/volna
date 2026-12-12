@@ -1,4 +1,5 @@
 """Opt-in live checks on a disposable GitHub Windows runner. No account. The system driver requires explicit opt-in."""
+import http.client
 import ipaddress
 import json
 import os
@@ -70,14 +71,71 @@ class Session:
                 self.core.wait(5)
 
 
-def capture(results, label, state):
+HTTPS_HOSTS = {
+    "youtube": ("www.youtube.com", "i.ytimg.com"),
+    "discord": ("discord.com", "cdn.discordapp.com"),
+    "ai": ("chatgpt.com", "claude.ai"),
+}
+
+
+def capture(results, label, state, services=("youtube", "discord")):
     report = state["measurements"][-1]
-    hosts = [row["host"] for row in report["results"]]
-    if hosts != ["www.youtube.com", "i.ytimg.com", "discord.com", "cdn.discordapp.com"]:
+    targets = [(key, host) for key, hosts in HTTPS_HOSTS.items() if key in services for host in hosts]
+    if [(row["service"], row["host"]) for row in report["results"]] != targets:
         raise RuntimeError("Unexpected targets")
     for row in report["results"]:
         results.record(f"{label} / {row['host']}", row["ok"],
                        f"{row['successes']}/{row['attempts']} · {row['ms']} ms · {row['detail']}")
+
+
+def check_ai_pac(pac):
+    # Fetch only the core's local PAC, without redirects or environment proxies.
+    match = re.fullmatch(r"http://127[.]0[.]0[.]1:([1-9][0-9]{0,4})/volna[.]pac", pac)
+    if not match or int(match[1]) > 65535:
+        raise RuntimeError("Invalid browser PAC address")
+    conn = http.client.HTTPConnection("127.0.0.1", int(match[1]), timeout=5)
+    try:
+        conn.request("GET", "/volna.pac")
+        response = conn.getresponse()
+        if response.status != 200 or response.headers.get_content_type() != "application/x-ns-proxy-autoconfig":
+            raise RuntimeError("Browser profile did not serve a PAC")
+        script = response.read(65537)
+        if len(script) > 65536:
+            raise RuntimeError("Oversized PAC")
+    finally:
+        conn.close()
+    # Evaluate the real routing function in an isolated offline renderer.
+    # No navigation, credentials, DNS queries or AI conversations are needed.
+    routed = HTTPS_HOSTS["ai"] + HTTPS_HOSTS["discord"]
+    direct = HTTPS_HOSTS["youtube"] + ("chatgpt.com.invalid", "notclaude.ai")
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="msedge", headless=True, chromium_sandbox=True)
+        try:
+            page = browser.new_context(offline=True).new_page()
+            page.add_script_tag(content="function dnsDomainIs(h,s) { return h.endsWith(s); }\n" + script.decode())
+            actual = page.evaluate('hosts => hosts.map(h => FindProxyForURL("https://" + h + "/", h))',
+                                   list(routed + direct))
+        finally:
+            browser.close()
+    if actual != [f"PROXY 127.0.0.1:{match[1]}"] * len(routed) + ["DIRECT"] * len(direct):
+        raise RuntimeError("Incorrect AI and Discord PAC routes")
+
+
+def ai_discord(session, results):
+    params = dict(profile="local", services=["ai", "discord"])
+    try:
+        started = session.perform("start", **params)
+        if started["active"] != params or started["dns"]:
+            raise RuntimeError("Unexpected AI and Discord profile")
+        check_ai_pac(started["pac"])
+        results.record("Browser / AI and Discord PAC", True, "Selected sites routed, YouTube stays direct")
+        checked = session.perform("check", **params)
+        if (checked["active"] != params or checked["pac"] != started["pac"] or
+                checked["measurements"][-1]["profile"] != params["profile"]):
+            raise RuntimeError("AI and Discord selection changed during diagnostics")
+        capture(results, "Browser / AI and Discord", checked, params["services"])
+    finally:
+        verify_stopped(session.perform("stop"))
 
 
 def playback(context, results, pac=None):
@@ -650,6 +708,8 @@ def run():
         full_stop = initial["version"] not in ("0.1.0", "0.2.0", "0.2.1")
         params = dict(profile="local", services=["youtube", "discord"])
         capture(results, "Baseline", session.perform("check", **params))
+        if tuple(map(int, initial["version"].split("."))) >= (0, 2, 3):
+            ai_discord(session, results)
         active = session.perform("start", **params)
         if active["active"] != params:
             raise RuntimeError("Local profile did not start")

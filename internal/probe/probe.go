@@ -44,6 +44,17 @@ var targets = []endpoint{
 	{"youtube", "i.ytimg.com", "/vi/M7lc1UVf-VE/default.jpg", "image/jpeg"},
 	{"discord", "discord.com", "/", "text/html"},
 	{"discord", "cdn.discordapp.com", "/embed/avatars/0.png", "image/png"},
+	{"ai", "chatgpt.com", "/", "text/html"},
+	{"ai", "claude.ai", "/", "text/html"},
+}
+
+// Hosts returns a copy in report order for the environment proxy check.
+func Hosts() []string {
+	hosts := make([]string, len(targets))
+	for i, target := range targets {
+		hosts[i] = target.host
+	}
+	return hosts
 }
 
 // Run checks each selected host concurrently, with 1–5 attempts per host.
@@ -196,6 +207,14 @@ func check(ctx context.Context, client *http.Client, target endpoint) issue {
 		return describe(err)
 	}
 	defer resp.Body.Close()
+	if target.service == "ai" {
+		if strings.EqualFold(resp.Header.Get("Cf-Mitigated"), "challenge") {
+			return challenge
+		}
+		if resp.StatusCode == http.StatusUnauthorized || loginRedirect(req.URL, resp) {
+			return login
+		}
+	}
 	if resp.StatusCode != http.StatusOK {
 		return issue{fmt.Sprintf("http_%d", resp.StatusCode), fmt.Sprintf("HTTP %d", resp.StatusCode)}
 	}
@@ -212,7 +231,7 @@ func check(ctx context.Context, client *http.Client, target endpoint) issue {
 		return issue{"empty", "Пустой ответ"}
 	}
 	if kind == "text/html" {
-		return checkPage(prefix)
+		return checkPage(prefix, target.service == "ai")
 	}
 	if http.DetectContentType(prefix) != kind {
 		return issue{"content", "Неожиданный формат изображения"}

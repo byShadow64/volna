@@ -12,32 +12,34 @@ namespace Volna
     internal sealed partial class Desktop
     {
         private bool dark;
-        private static readonly string[] services = { "youtube", "discord" };
-        private static string Label(string id) => id == "youtube" ? "YouTube" : "Discord";
-        private string[] Selected() => services.Where(id => Get<CheckBox>(id == "youtube" ? "Youtube" : "Discord").IsChecked == true).ToArray();
+        private static readonly string[] services = { "youtube", "discord", "ai" };
+        private static string ServiceKey(string id) => id == "youtube" ? "Youtube" : id == "discord" ? "Discord" : "Ai";
+        private static string Label(string id) => id == "youtube" ? "YouTube" : id == "discord" ? "Discord" : English.T("ИИ");
+        private string[] Selected() => services.Where(id => Get<CheckBox>(ServiceKey(id)).IsChecked == true).ToArray();
 
         private void SelectServices(string[] selected)
         {
             Get<CheckBox>("Youtube").IsChecked = selected.Contains("youtube");
             Get<CheckBox>("Discord").IsChecked = selected.Contains("discord");
+            Get<CheckBox>("Ai").IsChecked = selected.Contains("ai");
         }
 
         private string NameOf(string id)
         {
             switch (id)
             {
-                case "direct": return "Без профиля";
-                case "verify-direct": return "Повтор без профиля";
-                case "verify-previous": return "Прежний профиль";
-                case "smart-system": case "smart-browser": return "Автонастройка";
+                case "direct": return English.T("Без профиля");
+                case "verify-direct": return English.T("Повтор без профиля");
+                case "verify-previous": return English.T("Прежний профиль");
+                case "smart-system": case "smart-browser": return English.T("Автонастройка");
             }
             return state.Native.Concat(state.System).FirstOrDefault(c => c.id == id)?.name ?? id;
         }
 
         private string Describe(Selection s) => s.routes == null
-            ? NameOf(s.profile) + "   ·   " + String.Join(" и ", s.services.Select(Label))
+            ? NameOf(s.profile) + "   ·   " + String.Join(English.T(" и "), s.services.Select(Label))
             : String.Join("     /     ", s.services.Select(id => Label(id) + " · " +
-                (s.routes[id] == "direct" ? "напрямую" : NameOf(s.routes[id]))));
+                (s.routes[id] == "direct" ? English.T("напрямую") : NameOf(s.routes[id]))));
 
         private void ChangeMode(bool useBrowser)
         {
@@ -53,7 +55,7 @@ namespace Volna
             if (plan != null && IsBrowser(plan.profile) == browser &&
                 new HashSet<string>(plan.services).SetEquals(Selected()) &&
                 (!state.proxy || !plan.routes.ContainsValue("secure")))
-                options.Add(new Choice { id = plan.profile, name = "Автонастройка", description = Describe(plan) });
+                options.Add(new Choice { id = plan.profile, name = English.T("Автонастройка"), description = Describe(plan) });
             var profile = Get<ComboBox>("Profile");
             profile.ItemsSource = options;
             profile.SelectedItem = options.FirstOrDefault(c => c.id == requested) ?? options[0];
@@ -95,11 +97,11 @@ namespace Volna
             bool connected = running || state.dns != null;
             StatusMotion(connected);
             Get<Border>("Led").Background = ColorBrush(connected ? "#72FFDC" : "#B2CFFF");
-            string dnsMode = state.scope == "windows" ? "DNS Windows" : "DNS браузера";
-            string mode = isBrowser ? "Браузер" : "Система";
+            string dnsMode = state.scope == "windows" ? English.T("DNS Windows") : English.T("DNS браузера");
+            string mode = isBrowser ? English.T("Браузер") : English.T("Система");
             Text("Mode", state.dns == null ? mode : running ? mode + "  ·  " + dnsMode : dnsMode);
-            Text("Status", state.busy == "tune" ? "Автонастройка" : state.busy == "compare" ? "Сравнение" :
-                running ? "Профиль активен" : state.dns != null ? "DNS активен" : "Отключено");
+            Text("Status", state.busy == "tune" ? English.T("Автонастройка") : state.busy == "compare" ? English.T("Сравнение") :
+                running ? English.T("Профиль активен") : state.dns != null ? English.T("DNS активен") : English.T("Отключено"));
             Show("Subtitle", running);
             Text("Subtitle", running ? Describe(active) : "");
 
@@ -109,11 +111,11 @@ namespace Volna
             bool apply = connected && (running ? changed && available : available || state.supported);
             Show("ApplyProfile", apply);
             Enable("ApplyProfile", apply && !Busy && (valid || !available));
-            Get<Button>("ApplyProfile").Content = !available ? "Установить" : running ? "Применить" : "Включить";
+            Get<Button>("ApplyProfile").Content = !available ? English.T("Установить") : running ? English.T("Применить") : English.T("Включить");
             Get<Button>("Power").ToolTip = state.dns != null
-                ? (running ? "Остановить профиль и отключить DNS Волны" : "Отключить DNS Волны") : null;
-            string label = powerAction == "stop" ? "Остановить" : powerAction == "install" ? "Установить" :
-                powerAction == "elevate" ? "Перезапустить" : "Включить";
+                ? (running ? English.T("Остановить профиль и отключить DNS Волны") : English.T("Отключить DNS Волны")) : null;
+            string label = powerAction == "stop" ? English.T("Остановить") : powerAction == "install" ? English.T("Установить") :
+                powerAction == "elevate" ? English.T("Перезапустить") : English.T("Включить");
             Text("PowerLabel", label);
             AutomationProperties.SetName(Get<Button>("Power"), label);
             Get<Path>("PowerGlyph").Stroke = ColorBrush(connected ? "#00887B" : "#235DF5");
@@ -124,24 +126,25 @@ namespace Volna
             Get<ComboBox>("Profile").ToolTip = Current.description;
             string hint = Smart(Current.id) ? Current.description : "";
             if (!browser && !state.supported)
-                hint = state.dns != null || running ? "Отключите профиль и DNS Волны перед перезапуском от администратора." :
-                    "Нажмите «Перезапустить», чтобы открыть Волну от имени администратора.";
+                hint = state.dns != null || running ? English.T("Отключите профиль и DNS Волны перед перезапуском от администратора.") :
+                    English.T("Нажмите «Перезапустить», чтобы открыть Волну от имени администратора.");
             else if (!browser && !state.ready)
-                hint = running ? "Остановите профиль перед установкой zapret2." :
-                    "Установите zapret2 " + state.engine + " с GitHub или из ZIP рядом с Volna.exe.";
+                hint = running ? English.T("Остановите профиль перед установкой zapret2.") :
+                    English.T("Установите zapret2 ") + state.engine + English.T(" с GitHub или из ZIP рядом с Volna.exe.");
             else if (browser && state.proxy)
-                hint = "Используется HTTPS_PROXY. Профиль «Защищённый DNS» недоступен.";
+                hint = English.T("Используется HTTPS_PROXY. Профиль «Защищённый DNS» недоступен.");
             Text("Hint", hint);
             Show("Hint", hint.Length != 0);
-            foreach (var id in new [] { "BrowserMode", "SystemMode", "Profile", "Youtube", "Discord" }) Enable(id, !Busy);
+            foreach (var id in new [] { "BrowserMode", "SystemMode", "Profile", "Youtube", "Discord", "Ai" }) Enable(id, !Busy);
             Enable("Power", !Busy && (powerAction != "start" || valid) && (powerAction != "elevate" || state.dns == null));
             Enable("Tune", !Busy && valid && available);
             Enable("Compare", !Busy && valid && available);
             Enable("AutoCheck", !Busy);
+            Enable("Languages", !Busy);
             Enable("Check", !Busy && valid);
             Enable("Reference", !Busy && valid && !running && state.dns == null);
-            Get<Button>("Reference").ToolTip = running || state.dns != null ? "Сначала отключите профиль и DNS Волны" :
-                "Измерить доступность и время отклика без Волны";
+            Get<Button>("Reference").ToolTip = running || state.dns != null ? English.T("Сначала отключите профиль и DNS Волны") :
+                English.T("Измерить доступность и время отклика без Волны");
             Enable("Export", !Busy && (state.measurements?.Length > 0 || state.reference != null || state.preview != null || state.pings?.Length > 0));
 
             Show("Running", page != "Help" && !String.IsNullOrEmpty(state.pac));
@@ -150,15 +153,15 @@ namespace Volna
             Enable("Open", !Busy);
             Enable("CopyPac", !Busy);
             Get<TextBox>("Pac").Text = state.pac ?? "";
-            Get<Button>("Open").Content = running && isBrowser ? "Открыть сайты" : "Открыть браузер";
-            Text("RunningTitle", state.supported ? "Адрес PAC" : "Edge или Chrome");
+            Get<Button>("Open").Content = running && isBrowser ? English.T("Открыть сайты") : English.T("Открыть браузер");
+            Text("RunningTitle", state.supported ? English.T("Адрес PAC") : English.T("Edge или Chrome"));
             string problem = String.IsNullOrEmpty(error) ? state.error : error;
             string message = !String.IsNullOrEmpty(problem) ? problem : !String.IsNullOrEmpty(state.progress) ? state.progress :
-                page == "Overview" && !valid ? "Выберите хотя бы один сервис." :
-                page == "Overview" && changed && apply ? "Нажмите «Применить» в разделе «Подключение», чтобы сменить настройки." :
+                page == "Overview" && !valid ? English.T("Выберите хотя бы один сервис.") :
+                page == "Overview" && changed && apply ? English.T("Нажмите «Применить» в разделе «Подключение», чтобы сменить настройки.") :
                 state.message == completedCheckMessage ? "" : state.message;
             if (networkChanged && page == "Overview" && !Busy && String.IsNullOrEmpty(problem))
-                message = "Изменилось сетевое подключение. Нажмите «Проверить сейчас», чтобы обновить результаты.";
+                message = English.T("Изменилось сетевое подключение. Нажмите «Проверить сейчас», чтобы обновить результаты.");
             Notice(message, !String.IsNullOrEmpty(problem), Busy);
             RenderDns();
             RenderTuneDns();
@@ -170,7 +173,7 @@ namespace Volna
         private void Notice(string message, bool problem, bool busy)
         {
             Show("Notice", !String.IsNullOrWhiteSpace(message) || busy);
-            Text("Message", busy && String.IsNullOrWhiteSpace(message) ? "Подготовка…" : message);
+            Text("Message", busy && String.IsNullOrWhiteSpace(message) ? English.T("Подготовка…") : message);
             Get<TextBlock>("Message").SetResourceReference(TextBlock.ForegroundProperty, problem ? "Bad" : "Ink");
             Show("Progress", busy);
             Get<ProgressBar>("Progress").IsIndeterminate = busy && motion;
@@ -223,15 +226,15 @@ namespace Volna
                 paragraph.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
                 box.Children.Add(paragraph);
             }
-            Block("Быстрый старт", "На вкладке «Обзор» выберите нужные сервисы. Нажмите «Автонастройка» или выберите профиль вручную и нажмите «Включить». Кнопка «Остановить» и выход из программы отключают профиль и правила DNS Волны. В трее подключение остаётся активным.");
-            Block("В браузере", "При открытии Волны удерживайте Shift или отклоните запрос прав администратора. После включения нажмите «Открыть сайты». Сайты откроются в отдельном окне Edge или Chrome. При смене сервисов, категорий DNS или перезапуске Волны закройте все такие окна и откройте их заново. Для ручной настройки можно скопировать адрес PAC.");
-            Block("В приложениях Windows", "Для настольных приложений и голосовой связи Discord выберите «Система». При необходимости перезапустите Волну от имени администратора и установите zapret2. Если загрузка недоступна, заранее положите официальный ZIP рядом с Volna.exe. Волна проверяет контрольные суммы.");
-            Block("Автонастройка", "Сначала Волна сравнивает DNS системы и провайдеров для пяти категорий. На вкладке DNS можно выбрать отдельные категории и операторов. Действующие правила сохраняются. Чтобы проверить только профили, отключите «DNS при автонастройке». Затем Волна подбирает профиль отдельно для YouTube и Discord. Если новая серия из пяти попыток подтверждает выигрыш без ухудшения стабильности, стратегия включается и сохраняется. Во время подбора возможны краткие разрывы соединений.");
-            Block("DNS по категориям", "Выберите браузер или Windows и укажите нужные категории. В режиме «Авто» девять операторов получают по два тестовых имени из каждой выбранной категории. Волна выбирает основной DNS и, если возможно, резервный. При сбое запрос может получить резервный сервер. Смена DNS не меняет ваш IP-адрес. При выборе вручную запросы получает только один оператор. Для AdGuard, Mullvad и Control D используются варианты без фильтрации. Для Windows нужны права администратора. Чтобы отключить только DNS, нажмите «Отключить DNS Волны».");
-            Block("Пинг DNS", "В разделе DNS нажмите «Пинг DNS». Волна отправит каждому серверу три запроса для example.com и покажет число успешных ответов и медиану задержки. Профиль и правила DNS не изменятся.");
-            Block("Проверка соединения", "«Профиль активен» означает, что движок запущен. Для проверки сайтов нажмите «Проверить сейчас». Счётчик рядом с сервисом показывает число доступных адресов по HTTPS на момент замера. Чтобы запускать проверку после каждого ручного включения или смены профиля, включите «Автопроверку». Выбор действует до закрытия окна. При смене сети Волна предложит повторить замер.");
-            Block("Обновления", "При запуске без повышения прав Волна проверяет стабильные выпуски на GitHub. После проверки SHA-256 новая версия установится при выходе. Кнопка «Отменить» снимает запланированную установку. С правами администратора доступна только ручная проверка.");
-            Block("Сравнение и отчёты", "Отключите профиль и DNS Волны. Выполните контрольный замер с другой программой, остановите её и нажмите «Сравнить профили». Строки результатов раскрываются по нажатию. Значок загрузки в разделе проверки сохраняет отчёт JSON. Тест HTTPS не оценивает качество видео и голосовой связи.");
+            Block(English.T("Быстрый старт"), English.T("На вкладке «Обзор» выберите нужные сервисы. Нажмите «Автонастройка» или выберите профиль вручную и нажмите «Включить». Кнопка «Остановить» и выход из программы отключают профиль и правила DNS Волны. В трее подключение остаётся активным."));
+            Block(English.T("В браузере"), English.T("При открытии Волны удерживайте Shift или отклоните запрос прав администратора. После включения нажмите «Открыть сайты». Сайты откроются в отдельном окне Edge или Chrome. При смене сервисов, категорий DNS или перезапуске Волны закройте все такие окна и откройте их заново. Для ручной настройки можно скопировать адрес PAC."));
+            Block(English.T("В приложениях Windows"), English.T("Для настольных приложений и голосовой связи Discord выберите «Система». При необходимости перезапустите Волну от имени администратора и установите zapret2. Если загрузка недоступна, заранее положите официальный ZIP рядом с Volna.exe. Волна проверяет контрольные суммы."));
+            Block(English.T("Автонастройка"), English.T("Сначала Волна сравнивает DNS системы и провайдеров для пяти категорий. На вкладке DNS можно выбрать отдельные категории и операторов. Действующие правила сохраняются. Чтобы проверить только профили, отключите «DNS при автонастройке». Затем Волна подбирает профиль для каждого выбранного сервиса. Если новая серия из пяти попыток подтверждает выигрыш без ухудшения стабильности, стратегия включается и сохраняется. Во время подбора возможны краткие разрывы соединений."));
+            Block(English.T("DNS по категориям"), English.T("Выберите браузер или Windows и укажите нужные категории. В режиме «Авто» девять операторов получают по два тестовых имени из каждой выбранной категории. Волна выбирает основной DNS и, если возможно, резервный. При сбое запрос может получить резервный сервер. Смена DNS не меняет ваш IP-адрес. При выборе вручную запросы получает только один оператор. Для AdGuard, Mullvad и Control D используются варианты без фильтрации. Для Windows нужны права администратора. Чтобы отключить только DNS, нажмите «Отключить DNS Волны»."));
+            Block(English.T("Пинг DNS"), English.T("В разделе DNS нажмите «Пинг DNS». Волна отправит каждому серверу три запроса для example.com и покажет число успешных ответов и медиану задержки. Профиль и правила DNS не изменятся."));
+            Block(English.T("Проверка соединения"), English.T("«Профиль активен» означает, что движок запущен. Для проверки сайтов нажмите «Проверить сейчас». Счётчик рядом с сервисом показывает число доступных адресов по HTTPS на момент замера. Чтобы запускать проверку после каждого ручного включения или смены профиля, включите «Автопроверку». Выбор действует до закрытия окна. При смене сети Волна предложит повторить замер."));
+            Block(English.T("Обновления"), English.T("При запуске без повышения прав Волна проверяет стабильные выпуски на GitHub. После проверки SHA-256 новая версия установится при выходе. Кнопка «Отменить» снимает запланированную установку. С правами администратора доступна только ручная проверка."));
+            Block(English.T("Сравнение и отчёты"), English.T("Отключите профиль и DNS Волны. Выполните контрольный замер с другой программой, остановите её и нажмите «Сравнить профили». Строки результатов раскрываются по нажатию. Значок загрузки в разделе проверки сохраняет отчёт JSON. Тест HTTPS не оценивает качество видео и голосовой связи."));
         }
     }
 }

@@ -19,13 +19,18 @@ namespace Volna
         private void StartTraffic()
         {
             var rates = Get<FrameworkElement>("Rates");
-            rates.ToolTip = "Загрузка и отдача всех приложений Windows через основной интерфейс.\n" +
-                "Показана текущая активность. Тест пропускной способности не запускается.";
+            SetTrafficTip();
             rates.IsVisibleChanged += TrafficVisibilityChanged;
             Window.StateChanged += TrafficWindowChanged;
             trafficTimer.Interval = TimeSpan.FromSeconds(1);
             trafficTimer.Tick += TrafficTick;
             UpdateTraffic();
+        }
+
+        private void SetTrafficTip()
+        {
+            Get<FrameworkElement>("Rates").ToolTip = English.T("Загрузка и отдача всех приложений Windows через основной интерфейс.\n") +
+                English.T("Показана текущая активность. Тест пропускной способности не запускается.");
         }
 
         private void StopTraffic()
@@ -80,11 +85,11 @@ namespace Volna
             // Drop intervals spanning a disconnect, counter reset or system sleep.
             if (link == 0 || link != oldLink || after < before || !(seconds > 0 && seconds <= 5)) return "—";
             double rate = (after - before) / seconds;
-            string unit = " Б/с";
-            if (rate >= 1024) { rate /= 1024; unit = " КБ/с"; }
-            if (rate >= 1024) { rate /= 1024; unit = " МБ/с"; }
-            if (rate >= 1024) { rate /= 1024; unit = " ГБ/с"; }
-            return rate.ToString(rate < 100 ? "0.#" : "0", CultureInfo.GetCultureInfo("ru-RU")) + unit;
+            string unit = English.T(" Б/с");
+            if (rate >= 1024) { rate /= 1024; unit = English.T(" КБ/с"); }
+            if (rate >= 1024) { rate /= 1024; unit = English.T(" МБ/с"); }
+            if (rate >= 1024) { rate /= 1024; unit = English.T(" ГБ/с"); }
+            return rate.ToString(rate < 100 ? "0.#" : "0", CultureInfo.GetCultureInfo(English.Enabled ? "en-US" : "ru-RU")) + unit;
         }
 
         private struct TrafficSample

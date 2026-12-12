@@ -28,12 +28,8 @@ var Categories = []Category{
 	{
 		ID: "ai", Name: "Искусственный интеллект",
 		Examples: "ChatGPT, OpenAI, Claude, Gemini, Perplexity",
-		Domains: []string{
-			"chatgpt.com", "openai.com", "oaistatic.com", "oaiusercontent.com",
-			"claude.ai", "anthropic.com", "gemini.google.com", "aistudio.google.com",
-			"generativelanguage.googleapis.com", "perplexity.ai",
-		},
-		samples: [2]string{"chatgpt.com", "claude.ai"},
+		Domains:  (profiles.Selection{Services: []string{"ai"}}).Domains(),
+		samples:  [2]string{"chatgpt.com", "claude.ai"},
 	},
 	{
 		ID: "video", Name: "Видео", Examples: "YouTube, YouTube Music",

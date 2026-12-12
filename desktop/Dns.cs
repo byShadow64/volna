@@ -16,7 +16,7 @@ namespace Volna
         private int previewNetwork;
         private readonly Dictionary<string, DnsRow> dnsRows = new Dictionary<string, DnsRow>();
         private static readonly Dictionary<string, string> providers = new Dictionary<string, string> {
-            ["off"] = "Не менять", ["auto"] = "Авто", ["google"] = "Google",
+            ["off"] = English.T("Не менять"), ["auto"] = English.T("Авто"), ["google"] = "Google",
             ["cloudflare"] = "Cloudflare", ["quad9"] = "Quad9",
             ["adguard"] = "AdGuard", ["mullvad"] = "Mullvad", ["controld"] = "Control D",
             ["digiges"] = "DigiGes", ["libredns"] = "LibreDNS", ["uncensored"] = "UncensoredDNS"
@@ -104,7 +104,7 @@ namespace Volna
         // Depending on the WPF host, SelectionChanged can fire before
         // SelectedValue is committed. Read the actual items and coalesce a
         // batch of changes (such as AutoAll) before updating the buttons.
-        private bool dnsUpdatePending, dnsEdited;
+        private bool dnsUpdatePending, dnsEdited, dnsListener;
 
         private Dictionary<string,string> Zones()
         {
@@ -132,14 +132,14 @@ namespace Volna
             var control = Get<CheckBox>("TuneDns");
             var zones = TuneZones();
             control.IsEnabled = !Busy && zones.Count > 0;
-            string scope = browser ? "Браузер" : "Windows";
-            Text("TuneDnsHint", browser && state.proxy ? "DNS определяет внешний прокси" :
-                zones.Count == 0 ? "Правила останутся без изменений" :
-                control.IsChecked != true ? "Только профили подключения" :
-                (zones.Count == dnsRows.Count ? "Все категории" : "Категории · " + zones.Count + " из " + dnsRows.Count) +
+            string scope = browser ? English.T("Браузер") : "Windows";
+            Text("TuneDnsHint", browser && state.proxy ? English.T("DNS определяет внешний прокси") :
+                zones.Count == 0 ? English.T("Правила останутся без изменений") :
+                control.IsChecked != true ? English.T("Только профили подключения") :
+                (zones.Count == dnsRows.Count ? English.T("Все категории") : English.T("Категории · ") + zones.Count + English.T(" из ") + dnsRows.Count) +
                 "  ·  " + scope);
-            control.ToolTip = "В режиме «Авто» Волна сравнит DNS системы и девяти провайдеров на двух именах каждой категории. " +
-                "Изменить выбор можно на вкладке «DNS по категориям». Действующие правила сохранятся.";
+            control.ToolTip = English.T("В режиме «Авто» Волна сравнит DNS системы и девяти провайдеров на двух именах каждой категории. ") +
+                English.T("Изменить выбор можно на вкладке «DNS по категориям». Действующие правила сохранятся.");
         }
 
         private void DnsSelectionChanged(DnsRow row)
@@ -166,13 +166,14 @@ namespace Volna
         {
             windowsDns = state.scope == "windows" || (state.supported && String.IsNullOrEmpty(state.scope));
             var items = Get<StackPanel>("Zones");
-            Text("DnsProviders", "Автовыбор DNS   ·   " + String.Join(", ", providers
+            Text("DnsProviders", English.T("Автовыбор DNS   ·   ") + String.Join(", ", providers
                 .Where(entry => entry.Key != "off" && entry.Key != "auto").Select(entry => entry.Value)));
-            On("DnsTest", () =>
+            if (dnsRows.Count == 0 && !dnsListener) On("DnsTest", () =>
             {
                 previewNetwork = networkVersion;
                 foreach (var line in dnsRows.Values) line.Stale = false;
             });
+            dnsListener = true;
             foreach (var category in state.categories)
             {
                 var row = new DockPanel();
@@ -195,7 +196,7 @@ namespace Volna
                 var domains = new TextBlock { Text = String.Join(", ", category.domains), TextWrapping = TextWrapping.Wrap,
                     FontSize = 13, Margin = new Thickness(0,6,0,3) };
                 domains.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-                var expand = new Expander { Header = title, Content = domains, ToolTip = "Показать домены", BorderThickness = new Thickness(0) };
+                var expand = new Expander { Header = title, Content = domains, ToolTip = English.T("Показать домены"), BorderThickness = new Thickness(0) };
                 expand.SetResourceReference(Control.ForegroundProperty, "Ink");
                 AutomationProperties.SetName(expand, category.name);
                 detail.Children.Add(expand);
@@ -211,7 +212,7 @@ namespace Volna
         }
 
         private static string ProviderName(string id) =>
-            id != null && providers.TryGetValue(id, out var name) ? name : "Неизвестный DNS";
+            id != null && providers.TryGetValue(id, out var name) ? name : English.T("Неизвестный DNS");
 
         private void ShowDnsAnswer(TextBlock line, string label, Answer result)
         {
@@ -226,12 +227,12 @@ namespace Volna
             var primary = new Run(ProviderName(result.provider)) { FontWeight = FontWeights.SemiBold };
             primary.SetResourceReference(TextElement.ForegroundProperty, "Ink");
             line.Inlines.Add(primary);
-            if (result.ms > 0) line.Inlines.Add("  ·  " + result.ms + " мс");
+            if (result.ms > 0) line.Inlines.Add("  ·  " + result.ms + English.T(" мс"));
             line.Inlines.Add("  ·  ");
 
             bool complete = result.total > 0 && result.passed == result.total;
-            string count = result.passed + " из " + result.total;
-            var health = new Run(result.passed == 0 ? "Нет ответа" : complete ? count : "Частично · " + count)
+            string count = result.passed + English.T(" из ") + result.total;
+            var health = new Run(result.passed == 0 ? English.T("Нет ответа") : complete ? count : English.T("Частично · ") + count)
                 { FontWeight = FontWeights.SemiBold };
             if (result.passed > 0 && !complete)
                 health.Foreground = ColorBrush(dark ? "#FFD185" : "#935100");
@@ -239,7 +240,7 @@ namespace Volna
                 health.SetResourceReference(TextElement.ForegroundProperty, complete ? "Good" : "Bad");
             line.Inlines.Add(health);
             if (!String.IsNullOrEmpty(result.backup))
-                line.Inlines.Add("  ·  Резерв " + ProviderName(result.backup));
+                line.Inlines.Add(English.T("  ·  Резерв ") + ProviderName(result.backup));
         }
 
         private void RenderDns()
@@ -250,8 +251,8 @@ namespace Volna
             bool adminNeeded = windowsDns && !state.supported;
             bool reopen = !windowsDns && state.scope == "browser";
             Show("ScopeHint", adminNeeded || reopen);
-            Text("ScopeHint", adminNeeded ? "Для Windows нужны права администратора." :
-                "После смены категорий откройте браузер Волны заново.");
+            Text("ScopeHint", adminNeeded ? English.T("Для Windows нужны права администратора.") :
+                English.T("После смены категорий откройте браузер Волны заново."));
             Show("DnsProviders", Zones().ContainsValue("auto"));
             foreach (var row in dnsRows)
             {
@@ -262,8 +263,8 @@ namespace Volna
                 state.dns?.TryGetValue(row.Key, out active);
                 if (!card.Stale && networkVersion == previewNetwork && observation != "dns-test")
                     state.preview?.TryGetValue(row.Key, out preview);
-                ShowDnsAnswer(card.Applied, state.scope == "windows" ? "В Windows" : "В браузере", active);
-                ShowDnsAnswer(card.Preview, "Проверка", preview);
+                ShowDnsAnswer(card.Applied, state.scope == "windows" ? English.T("В Windows") : English.T("В браузере"), active);
+                ShowDnsAnswer(card.Preview, English.T("Проверка"), preview);
             }
             bool valid = !Busy && Zones().Count != 0;
             Enable("DnsBrowser", !Busy);

@@ -14,7 +14,8 @@ namespace Volna
         private string reportKey;
         private static readonly Dictionary<string,string[]> endpoints = new Dictionary<string,string[]> {
             ["youtube"] = new [] { "www.youtube.com", "i.ytimg.com" },
-            ["discord"] = new [] { "discord.com", "cdn.discordapp.com" }
+            ["discord"] = new [] { "discord.com", "cdn.discordapp.com" },
+            ["ai"] = new [] { "chatgpt.com", "claude.ai" }
         };
 
         // Preserve expanded rows, keyboard focus and scroll position across polls.
@@ -35,25 +36,25 @@ namespace Volna
             var baseline = state.reference;
             Show("Baseline", baseline != null);
             if (baseline != null)
-                Text("Baseline", outdatedReference ? "Контрольный замер выполнен до смены сети" : baseline.results.Select(r => r.host).SequenceEqual(hosts) ?
-                    "Контрольный замер   ·   " + Score(baseline) : "Контрольный замер выполнен для других сервисов");
+                Text("Baseline", outdatedReference ? English.T("Контрольный замер выполнен до смены сети") : baseline.results.Select(r => r.host).SequenceEqual(hosts) ?
+                    English.T("Контрольный замер   ·   ") + Score(baseline) : English.T("Контрольный замер выполнен для других сервисов"));
             bool compare = set.Length > 1 || state.busy == "compare" || state.busy == "tune";
             Show("Metrics", !compare);
             Show("Caption", set.Length > 0);
-            Get<Border>("Metrics").ToolTip = "Доступность по HTTPS. Видео и голосовая связь проверяются отдельно.";
+            Get<Border>("Metrics").ToolTip = English.T("Доступность по HTTPS. Видео и голосовая связь проверяются отдельно.");
             Show("Recommend", false);
             if (!compare)
             {
                 var m = set.FirstOrDefault();
                 Coverage(m);
-                Text("Passed", (m == null ? "—" : m.passed.ToString()) + " из " + hosts.Length);
-                Text("Median", m?.passed > 0 ? m.medianMs + " мс" : "— мс");
+                Text("Passed", (m == null ? "—" : m.passed.ToString()) + English.T(" из ") + hosts.Length);
+                Text("Median", m?.passed > 0 ? m.medianMs + English.T(" мс") : English.T("— мс"));
                 if (m == null)
                     foreach (string host in hosts) rows.Children.Add(ResultRow(host, null));
                 else
                     foreach (var r in m.results) rows.Children.Add(ResultRow(r.host, r));
                 Text("Caption", m == null ? "" :
-                    "Последняя проверка HTTPS   ·   " + NameOf(m.profile));
+                    English.T("Последняя проверка HTTPS   ·   ") + NameOf(m.profile));
                 return;
             }
             foreach (var report in set)
@@ -83,22 +84,22 @@ namespace Volna
             else
             {
                 string best = state.best;
-                Text("Caption", String.IsNullOrEmpty(best) ? "Раскройте строку для просмотра ответов и времени каждого адреса." :
-                    best == "none" ? "Нет стабильного ответа. Проверьте подключение и DNS." :
-                    best == "direct" ? "Профили не дали устойчивого преимущества." :
-                    "Рекомендуем профиль «" + NameOf(best) + "».");
+                Text("Caption", String.IsNullOrEmpty(best) ? English.T("Раскройте строку для просмотра ответов и времени каждого адреса.") :
+                    best == "none" ? English.T("Нет стабильного ответа. Проверьте подключение и DNS.") :
+                    best == "direct" ? English.T("Профили не дали устойчивого преимущества.") :
+                    English.T("Рекомендуем профиль «") + NameOf(best) + English.T("»."));
                 Show("Recommend", !Smart(best) && state.Native.Concat(state.System).Any(c => c.id == best));
             }
         }
 
-        private string Score(Report m) => m.passed + " из " + m.total + (m.passed > 0 ? "   ·   " + m.medianMs + " мс" : "");
+        private string Score(Report m) => m.passed + English.T(" из ") + m.total + (m.passed > 0 ? "   ·   " + m.medianMs + English.T(" мс") : "");
 
         private string ServiceScore(Report m, string id)
         {
             var rows = m.results.Where(r => r.service == id).ToList();
             var successful = rows.Where(r => r.ok).ToList();
             return rows.Sum(r => r.successes) + "/" + rows.Sum(r => r.attempts) +
-                (successful.Count == 0 ? "" : " · " + Math.Round(successful.Average(r => r.ms)) + " мс");
+                (successful.Count == 0 ? "" : " · " + Math.Round(successful.Average(r => r.ms)) + English.T(" мс"));
         }
 
         private Border ResultRow(string host, Result r)
@@ -112,7 +113,7 @@ namespace Volna
                 Child = symbol, Margin = new Thickness(0,0,9,0) };
             mark.SetResourceReference(Border.BackgroundProperty, "Soft");
             panel.Children.Add(mark);
-            string label = r == null ? "—" : r.ok ? r.ms + " мс" : ShortProblem(r);
+            string label = r == null ? "—" : r.ok ? r.ms + English.T(" мс") : ShortProblem(r);
             var result = new TextBlock { Text = label, FontSize = 13, MaxWidth = 115, TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right };
             DockPanel.SetDock(result, Dock.Right);
@@ -122,8 +123,8 @@ namespace Volna
             title.Children.Add(new TextBlock { Text = host, TextWrapping = TextWrapping.Wrap });
             if (r?.attempts > 1)
             {
-                var detail = new TextBlock { FontSize = 12, Text = r.successes + " из " + r.attempts +
-                    " успешно" + (r.tailMs > 0 ? " · до " + r.tailMs + " мс" : "") };
+                var detail = new TextBlock { FontSize = 12, Text = r.successes + English.T(" из ") + r.attempts +
+                    English.T(" успешно") + (r.tailMs > 0 ? English.T(" · до ") + r.tailMs + English.T(" мс") : "") };
                 detail.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
                 title.Children.Add(detail);
             }
@@ -149,12 +150,12 @@ namespace Volna
             var report = new { state.version, state.engine, state.tested, state.measurements, state.best,
                 state.reference, state.plan, state.dns, state.scope, state.preview, state.pings, pingsOutdated = pingNetwork != networkVersion, networkChanged, outdatedReference };
             var dialog = new SaveFileDialog { Filter = "JSON (*.json)|*.json", DefaultExt = ".json",
-                FileName = "volna-report.json", Title = "Сохранить отчёт" };
+                FileName = "volna-report.json", Title = English.T("Сохранить отчёт") };
             if (dialog.ShowDialog(Window) != true) return;
             try { File.WriteAllText(dialog.FileName, json.Serialize(report), new UTF8Encoding(false)); }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
-                MessageBox.Show(Window, ex.Message, "Не удалось сохранить отчёт", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(Window, ex.Message, English.T("Не удалось сохранить отчёт"), MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
     }

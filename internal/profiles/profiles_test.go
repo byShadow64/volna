@@ -1,6 +1,7 @@
 package profiles
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,9 @@ func TestRejected(t *testing.T) {
 	for _, s := range []Selection{
 		{Profile: "split"},
 		{Profile: "split", Services: []string{"youtube", "youtube"}},
+		{Profile: "local", Services: []string{"ai", "youtube", "ai"}},
+		{Profile: "split", Services: []string{"ai", "youtube", "discord", "ai"}},
+		{Profile: "secure", Services: []string{"ai", "youtube", "other"}},
 		{Profile: "--new", Services: []string{"discord"}},
 		{Profile: "split", Services: []string{"discord,foo"}},
 		{Profile: "split", Services: []string{"--lua-init=foo"}},
@@ -32,6 +36,8 @@ func TestRejected(t *testing.T) {
 		{Profile: SmartSystem, Services: one, Routes: map[string]string{"youtube": "--new"}},
 		{Profile: SmartSystem, Services: one, Routes: map[string]string{"youtube": "direct"}},
 		{Profile: SmartBrowser, Services: both, Routes: map[string]string{"youtube": "direct", "discord": "direct"}},
+		{Profile: SmartSystem, Services: []string{"youtube", "discord", "ai"}, Routes: map[string]string{"youtube": "split", "discord": "direct"}},
+		{Profile: SmartBrowser, Services: []string{"ai"}, Routes: map[string]string{"ai": "reverse"}},
 	} {
 		if s.Validate() == nil {
 			t.Errorf("validated %+v", s)
@@ -47,30 +53,36 @@ func TestRejected(t *testing.T) {
 func selections(t *testing.T, family string, run func(*testing.T, Selection)) {
 	t.Helper()
 	routes := []string{"direct"}
-	both := []string{"youtube", "discord"}
 	for _, option := range For(family) {
 		routes = append(routes, option.ID)
-		for _, services := range [][]string{{"youtube"}, {"discord"}, both} {
-			name := option.ID + "-" + strings.Join(services, "-")
-			t.Run(name, func(t *testing.T) {
+	}
+	for _, services := range [][]string{
+		{"youtube"}, {"discord"}, {"ai"}, {"youtube", "discord"},
+		{"ai", "youtube"}, {"discord", "ai"}, {"ai", "discord", "youtube"},
+	} {
+		name := strings.Join(services, "-")
+		for _, option := range For(family) {
+			t.Run(option.ID+"-"+name, func(t *testing.T) {
 				run(t, Selection{Profile: option.ID, Services: services})
 			})
-			if len(services) == 1 {
-				t.Run(family+"-"+name, func(t *testing.T) {
-					run(t, Selection{Profile: family, Services: services, Routes: map[string]string{services[0]: option.ID}})
-				})
+		}
+		selected := make(map[string]string)
+		var visit func(int, string, bool)
+		visit = func(i int, label string, active bool) {
+			if i == len(services) {
+				if active {
+					t.Run(label, func(t *testing.T) {
+						run(t, Selection{Profile: family, Services: services, Routes: maps.Clone(selected)})
+					})
+				}
+				return
+			}
+			for _, route := range routes {
+				selected[services[i]] = route
+				visit(i+1, label+"-"+route, active || route != "direct")
 			}
 		}
-	}
-	for _, yt := range routes {
-		for _, dc := range routes {
-			if yt == "direct" && dc == "direct" {
-				continue
-			}
-			t.Run(family+"-"+yt+"-"+dc, func(t *testing.T) {
-				run(t, Selection{Profile: family, Services: both, Routes: map[string]string{"youtube": yt, "discord": dc}})
-			})
-		}
+		visit(0, family+"-"+name, false)
 	}
 }
 
@@ -85,7 +97,7 @@ func TestBrowserRoutes(t *testing.T) {
 		if _, err := s.Args(); err == nil {
 			t.Fatal("browser mode cannot start winws2")
 		}
-		for service, host := range map[string]string{"youtube": "youtube.com", "discord": "discord.com"} {
+		for service, host := range map[string]string{"youtube": "youtube.com", "discord": "discord.com", "ai": "chatgpt.com"} {
 			want := "direct"
 			if slices.Contains(s.Services, service) {
 				want = s.Profile
@@ -111,6 +123,11 @@ func TestDomainScope(t *testing.T) {
 	if incomplete.Route("discord") != "direct" || !slices.Equal(incomplete.Domains(), bare.Domains()) {
 		t.Fatal("a missing route expanded the domain list")
 	}
+	want := []string{"chatgpt.com", "openai.com", "oaistatic.com", "oaiusercontent.com", "claude.ai", "anthropic.com",
+		"gemini.google.com", "aistudio.google.com", "generativelanguage.googleapis.com", "perplexity.ai"}
+	if domains := (Selection{Services: []string{"ai"}}).Domains(); !slices.Equal(domains, want) {
+		t.Fatal("unexpected AI domain scope", domains)
+	}
 }
 
 func TestProfiles(t *testing.T) {
@@ -120,17 +137,29 @@ func TestProfiles(t *testing.T) {
 			t.Fatal(err)
 		}
 		joined := strings.Join(args, " ")
-		yt, dc := s.Route("youtube"), s.Route("discord")
+		yt, dc, assistant := s.Route("youtube"), s.Route("discord"), s.Route("ai")
 		if yt == "direct" && strings.Contains(joined, "youtube") {
 			t.Fatal(joined)
 		}
 		if dc == "direct" && (strings.Contains(joined, "discord") || strings.Contains(joined, "50000") || strings.Contains(joined, "2053")) {
 			t.Fatal(joined)
 		}
+		for _, host := range strings.Split(ai, ",") {
+			if strings.Contains(joined, host) != (assistant != "direct") {
+				t.Fatal(host, joined)
+			}
+		}
 
 		// Global selectors and shared actions must never be duplicated.
 		tlsCount := 1
-		if s.Generated() && yt != "direct" && dc != "direct" {
+		if s.Generated() {
+			tlsCount = 0
+			for _, route := range s.Routes {
+				if route != "direct" {
+					tlsCount++
+				}
+			}
+		} else if dc != "direct" && assistant != "direct" {
 			tlsCount++
 		}
 		if strings.Count(joined, "--wf-") != 2 || strings.Count(joined, "--lua-init=") != 2 ||
@@ -140,10 +169,15 @@ func TestProfiles(t *testing.T) {
 			(dc != "direct" && strings.Count(joined, "discord_ip_discovery") != 1) {
 			t.Fatal(joined)
 		}
+		blocks := strings.Split(strings.Join(args[4:], " "), " --new ")
+		for _, block := range blocks[:tlsCount] {
+			if strings.Contains(block, "chatgpt.com") && !strings.HasPrefix(block, "--filter-tcp=443 ") {
+				t.Fatal("unexpected additional AI ports", block)
+			}
+		}
 		if s.Generated() {
 			// Each service's TLS block must match its standalone profile
 			// exactly, including its own port set, domains and actions.
-			blocks := strings.Split(strings.Join(args[4:], " "), " --new ")
 			for service, route := range s.Routes {
 				if route == "direct" {
 					continue

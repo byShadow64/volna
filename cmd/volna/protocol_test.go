@@ -47,7 +47,7 @@ func TestCoreProcess(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, exe, "-test.run=^TestCoreProcess$")
-			in := `{"action":"state"}` + "\r\n" + `{"action":"start","profile":"local","services":["discord"]}` + "\r\n"
+			in := `{"action":"state"}` + "\r\n" + `{"action":"start","profile":"local","services":["discord","ai","youtube"]}` + "\r\n"
 			if finish == "quit" {
 				in += `{"action":"quit"}` + "\r\n" + `{"action":"state"}` + "\r\n"
 			}

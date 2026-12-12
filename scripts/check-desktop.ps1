@@ -163,6 +163,8 @@ try {
     . "$PSScriptRoot/check-tray.ps1"
     . "$PSScriptRoot/check-waves.ps1"
     Test-Tray $desktop
+    . "$PSScriptRoot/check-language.ps1"
+    Test-EnglishLayout
     Invoke-UiButton 'DnsTab'
     Assert-UiButton 'DnsPing'
     Save-UiView 'dns'
@@ -368,6 +370,7 @@ try {
             Assert-LocalPac $pac $true
             Test-ConnectedWaves
             Test-ActiveTray $desktop
+            Test-AIProfile
             Assert-LocalPac $pac $true
 
             # Raising Click alone does not toggle a CheckBox. Change its value
@@ -584,7 +587,7 @@ try {
         Start-Sleep -Milliseconds 150
         $gui.Refresh()
         if ($null -eq $core) { $core = Find-VolnaCore $gui.Id }
-    } until ($null -ne $core -and $gui.MainWindowHandle -ne [IntPtr]::Zero -and $gui.MainWindowTitle -eq $mainTitle)
+    } until ($null -ne $core -and $gui.MainWindowHandle -ne [IntPtr]::Zero -and $gui.MainWindowTitle -in @($mainTitle, 'Volna'))
     $null = $gui.WaitForInputIdle(5000)
     Start-Sleep -Milliseconds 700
     if ($core.HasExited) { throw 'Volna.Core.exe exited before the window closed.' }

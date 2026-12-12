@@ -15,6 +15,8 @@ func TestBrowserArgs(t *testing.T) {
 	}{
 		{[]string{"youtube"}, []string{"https://www.youtube.com/"}},
 		{[]string{"discord"}, []string{"https://discord.com/app"}},
+		{[]string{"ai"}, []string{"https://chatgpt.com/"}},
+		{[]string{"ai", "discord", "youtube"}, []string{"https://chatgpt.com/", "https://discord.com/app", "https://www.youtube.com/"}},
 		{[]string{"discord", "youtube"}, []string{"https://discord.com/app", "https://www.youtube.com/"}},
 	} {
 		got, err := browserArgs(pac, tt.services)
@@ -56,7 +58,8 @@ func TestRejectInvalidInputs(t *testing.T) {
 			t.Errorf("accepted PAC %q", raw)
 		}
 	}
-	for _, services := range [][]string{nil, {"unknown"}, {"--foo"}, {"youtube", "youtube"}, {"discord", "discord", "youtube"}} {
+	for _, services := range [][]string{nil, {"unknown"}, {"--foo"}, {"youtube", "youtube"}, {"discord", "discord", "youtube"},
+		{"ai", "discord", "ai"}, {"youtube", "ai", "other"}, {"ai", "ai"}, {"ai", "discord", "youtube", "ai"}} {
 		if _, err := browserArgs(pac, services); err == nil {
 			t.Errorf("accepted services %v", services)
 		}

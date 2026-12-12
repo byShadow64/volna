@@ -177,11 +177,12 @@ for (const [url, expected] of [
 }
 
 func TestSmartBrowserRoutes(t *testing.T) {
-	for _, tc := range []struct{ youtube, discord string }{
-		{"local", "secure"}, {"secure", "local"}, {"local", "local"},
-		{"direct", "local"}, {"secure", "direct"},
+	for _, tc := range []struct{ youtube, discord, ai string }{
+		{"local", "secure", ""}, {"secure", "local", ""}, {"local", "local", ""},
+		{"direct", "local", ""}, {"secure", "direct", ""},
+		{"local", "direct", "secure"}, {"secure", "local", "direct"}, {"secure", "secure", "secure"},
 	} {
-		t.Run(tc.youtube+"-"+tc.discord, func(t *testing.T) {
+		t.Run(strings.TrimSuffix(tc.youtube+"-"+tc.discord+"-"+tc.ai, "-"), func(t *testing.T) {
 			h := testHub(t, nil)
 			var called string
 			created := make(map[string]int)
@@ -200,6 +201,10 @@ func TestSmartBrowserRoutes(t *testing.T) {
 				Profile: profiles.SmartBrowser, Services: []string{"discord", "youtube"},
 				Routes: map[string]string{"youtube": tc.youtube, "discord": tc.discord},
 			}
+			if tc.ai != "" {
+				sel.Services = append(sel.Services, "ai")
+				sel.Routes["ai"] = tc.ai
+			}
 			s, err := h.Start(sel)
 			if err != nil {
 				t.Fatal(err)
@@ -207,7 +212,10 @@ func TestSmartBrowserRoutes(t *testing.T) {
 			// A running session must not retain caller-owned route maps.
 			clear(sel.Routes)
 			var wantDirect []string
-			for service, mode := range map[string]string{"youtube": tc.youtube, "discord": tc.discord} {
+			for service, mode := range map[string]string{"youtube": tc.youtube, "discord": tc.discord, "ai": tc.ai} {
+				if mode == "" {
+					continue
+				}
 				domains := profiles.Selection{Services: []string{service}}.Domains()
 				wantCode, wantCall := http.StatusBadGateway, mode
 				if mode == "direct" {
@@ -233,7 +241,11 @@ func TestSmartBrowserRoutes(t *testing.T) {
 			}
 			if len(got) > 0 {
 				got[0] = "changed"
-				if !slices.Equal(h.DirectHosts(), wantDirect) || len(created) != 1 {
+				wantResolvers := 1
+				if tc.ai != "" {
+					wantResolvers = 2
+				}
+				if !slices.Equal(h.DirectHosts(), wantDirect) || len(created) != wantResolvers {
 					t.Fatal("direct routes must be isolated and use no resolver")
 				}
 			}

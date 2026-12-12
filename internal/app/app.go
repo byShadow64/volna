@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -220,7 +221,7 @@ func (c *Controller) Start(req Request) error {
 		if err := req.Selection.Validate(); err != nil {
 			return err
 		}
-		if c.sys.Proxy && req.Action == "start" && (req.Route("youtube") == "secure" || req.Route("discord") == "secure") {
+		if c.sys.Proxy && req.Action == "start" && slices.ContainsFunc(req.Services, func(id string) bool { return req.Route(id) == "secure" }) {
 			return errors.New("Защищённый DNS несовместим с прокси из переменной HTTPS_PROXY. Выберите стандартный профиль")
 		}
 		if req.Action != "check" && !profiles.Native(req.Profile) && (!c.state.Supported || !c.state.Ready) {
@@ -327,7 +328,7 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 		if r.DNS != nil {
 			msg, err = c.optimizeNetwork(ctx, r, original)
 		} else {
-			msg, err = c.optimize(ctx, r.Selection, original)
+			msg, err = c.optimize(ctx, r.Selection, original, nil)
 		}
 	case "compare":
 		best, err = c.compare(ctx, r.Services, original, c.candidates(r.Profile))
@@ -475,6 +476,10 @@ func (c *Controller) measure(ctx context.Context, profile string, services []str
 	if err != nil {
 		return probe.Report{}, err
 	}
+	return c.record(profile, report)
+}
+
+func (c *Controller) record(profile string, report probe.Report) (probe.Report, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.proc != nil {
@@ -497,7 +502,7 @@ func (c *Controller) compare(ctx context.Context, services []string, original *p
 			err = errors.Join(err, problem)
 		}
 	}()
-	baseline, reports, err := c.screen(ctx, services, options)
+	baseline, reports, err := c.screen(ctx, services, options, nil)
 	if err != nil {
 		return "", err
 	}

@@ -1,0 +1,60 @@
+namespace Volna
+{
+    internal static partial class English
+    {
+        private static void AddUpdates(System.Collections.Generic.Dictionary<string, string> map)
+        {
+            // Update controls and status messages
+            map["Обновление отменено"] = "Update canceled";
+            map["Версия "] = "Version ";
+            map["Настройка действует до закрытия окна"] = "This setting applies until you close the window";
+            map["Для установки откройте Волну, удерживая Shift"] = "Hold Shift while opening Volna to install updates";
+            map["Отменить"] = "Cancel";
+            map["Проверить"] = "Check";
+            map["Загрузить"] = "Download";
+            map["Проверка выпуска…"] = "Checking for updates…";
+            map["Установлена последняя версия · "] = "Up to date · ";
+            map["Доступна "] = "New version ";
+            map[". Для установки откройте Волну, удерживая Shift."] = ". Hold Shift while opening Volna to install it.";
+            map[". После загрузки установится при выходе."] = ". Download now to install on exit.";
+            map["Загрузка "] = "Downloading ";
+            map[" установится при выходе"] = " will install on exit";
+            map["GitHub не ответил вовремя"] = "GitHub timed out";
+            map["Не удалось проверить обновление"] = "Could not check for updates";
+            map["Волна · Установка "] = "Volna · Installing ";
+            map["Не удалось установить обновление. Закройте другие копии Волны и проверьте доступ к папке приложения. При необходимости распакуйте последний выпуск целиком."] = "Could not install the update. Close other copies of Volna and check write access to the app folder. If needed, extract all files from the latest release.";
+            map["Обновление Волны"] = "Volna update";
+
+            // Release checks and file replacement
+            map["Выпуск изменился. Проверьте обновления заново."] = "The release changed. Check for updates again.";
+            map["GitHub не ответил вовремя. Повторите попытку позже."] = "GitHub timed out. Try again later.";
+            map["Не удалось получить обновление с GitHub. Повторите попытку позже."] = "Could not get the update from GitHub. Try again later.";
+            map["Не удалось подтвердить версию или целостность выпуска. Проверьте обновления заново."] = "Could not verify the release version or integrity. Check for updates again.";
+            map["GitHub ограничил число запросов"] = "GitHub rate limit reached";
+            map["Проверьте обновления позже."] = "Check for updates later.";
+            map["Ошибка ответа GitHub"] = "GitHub returned an error";
+            map["Повторите попытку позже."] = "Try again later.";
+            map["Проверка выпуска не пройдена."] = "Release verification failed.";
+            map["Не удалось подтвердить путь или целостность файлов Волны."] = "Could not verify the location or integrity of Volna files.";
+            map["Windows не удалось открыть файл обновления."] = "Windows could not open the update file.";
+            map["Не удалось вернуть предыдущую версию. Сохраните файлы .bak и распакуйте выпуск в новую папку."] = "Could not restore the previous version. Keep the .bak files and extract the release to a new folder.";
+
+            // Core startup and shutdown
+            map["Нет связи с ядром Волны. Перезапустите приложение."] = "Lost contact with the Volna core. Restart the app.";
+            map["Ядро Волны не ответило вовремя. Проверьте состояние DNS после перезапуска."] = "The Volna core timed out. Check DNS after restarting.";
+            map["Не удалось проверить app\\Volna.Core.exe. Распакуйте все файлы одного выпуска Волны в новую папку."] = "Could not verify app\\Volna.Core.exe. Extract all files from the same Volna release to a new folder.";
+            map["Windows не удалось запустить ядро Волны. Код "] = "Windows could not start the Volna core. Error code ";
+            map["Ожидалась одна команда JSON длиной до 1024 байт."] = "Expected one JSON command of up to 1024 bytes.";
+            map["Не удалось проверить завершение работы Волны."] = "Could not confirm that Volna shut down.";
+            map["Ядро не подтвердило завершение работы Волны."] = "The core did not confirm that Volna shut down.";
+            map["Windows не подтвердила остановку ядра Волны."] = "Windows did not confirm that the Volna core stopped.";
+
+            // DNS test tiles
+            map["Нет ответа"] = "No response";
+            map[" мс"] = " ms";
+            map[" · потери"] = " · loss";
+            map["Медиана успешных запросов DNS через HTTPS к example.com"] = "Median time for successful DNS over HTTPS queries for example.com";
+            map["Сеть изменилась. Повторите пинг."] = "Network changed. Test DNS again.";
+        }
+    }
+}

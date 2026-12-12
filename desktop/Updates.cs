@@ -36,7 +36,7 @@ namespace Volna
                 if (updateRequest != null || pendingUpdate != null)
                 {
                     StopUpdateCheck();
-                    UpdateState("Обновление отменено");
+                    UpdateState(English.T("Обновление отменено"));
                 }
                 else _ = CheckUpdates(manualOffer);
             });
@@ -70,11 +70,11 @@ namespace Volna
                     saved = true;
                 }
                 catch (Exception) { /* Current window still honors this choice. */ }
-                UpdateState(saved ? "Версия " + BuildInfo.Version : "Настройка действует до закрытия окна");
+                UpdateState(saved ? English.T("Версия ") + BuildInfo.Version : English.T("Настройка действует до закрытия окна"));
                 if (enabled && !closing) ScheduleUpdateCheck(1);
             };
-            UpdateState(updateRestricted ? "Для установки откройте Волну, удерживая Shift" :
-                "Версия " + BuildInfo.Version);
+            UpdateState(updateRestricted ? English.T("Для установки откройте Волну, удерживая Shift") :
+                English.T("Версия ") + BuildInfo.Version);
             if (!updateRestricted)
             {
                 _ = Task.Run(() => { try { UpdateFiles.Cleanup(InstallFolder); } catch (Exception) { } });
@@ -86,7 +86,7 @@ namespace Volna
         {
             Text("UpdateStatus", message);
             Show("UpdateDot", available || pendingUpdate != null);
-            Get<Button>("CheckUpdate").Content = updateRequest != null || pendingUpdate != null ? "Отменить" : manualOffer == null ? "Проверить" : "Загрузить";
+            Get<Button>("CheckUpdate").Content = updateRequest != null || pendingUpdate != null ? English.T("Отменить") : manualOffer == null ? English.T("Проверить") : English.T("Загрузить");
         }
 
         private void ScheduleUpdateCheck(double seconds)
@@ -105,7 +105,7 @@ namespace Volna
             using (var request = new CancellationTokenSource())
             {
                 updateRequest = request;
-                UpdateState("Проверка выпуска…");
+                UpdateState(English.T("Проверка выпуска…"));
                 string message = null;
                 bool available = false;
                 try
@@ -115,31 +115,31 @@ namespace Volna
                     var next = approved ?? await Task.Run(() => ReleaseFeed.LatestAsync(BuildInfo.Version, request.Token));
                     if (request != updateRequest || closing) return;
                     if (next == null)
-                        message = "Установлена последняя версия · " + BuildInfo.Version;
+                        message = English.T("Установлена последняя версия · ") + BuildInfo.Version;
                     else if (updateRestricted)
                     {
                         available = true;
-                        message = "Доступна " + next + ". Для установки откройте Волну, удерживая Shift.";
+                        message = English.T("Доступна ") + next + English.T(". Для установки откройте Волну, удерживая Shift.");
                     }
                     else if (approved == null && Get<CheckBox>("AutoUpdate").IsChecked != true)
                     {
                         available = true;
                         manualOffer = next;
-                        message = "Доступна " + next + ". После загрузки установится при выходе.";
+                        message = English.T("Доступна ") + next + English.T(". После загрузки установится при выходе.");
                     }
                     else
                     {
-                        UpdateState("Загрузка " + next + "…", true);
+                        UpdateState(English.T("Загрузка ") + next + "…", true);
                         var payload = await Task.Run(() => ReleaseFeed.DownloadAsync(BuildInfo.Version, next, request.Token));
                         if (request != updateRequest || closing) return;
                         pendingUpdate = payload;
-                        message = "Версия " + next + " установится при выходе";
+                        message = English.T("Версия ") + next + English.T(" установится при выходе");
                     }
                 }
-                catch (OperationCanceledException) { message = "Обновление отменено"; }
-                catch (TimeoutException) { message = "GitHub не ответил вовремя"; }
+                catch (OperationCanceledException) { message = English.T("Обновление отменено"); }
+                catch (TimeoutException) { message = English.T("GitHub не ответил вовремя"); }
                 catch (InvalidOperationException ex) { message = ex.Message; }
-                catch (Exception) { message = "Не удалось проверить обновление"; }
+                catch (Exception) { message = English.T("Не удалось проверить обновление"); }
                 finally
                 {
                     if (request == updateRequest)
@@ -169,7 +169,7 @@ namespace Volna
         {
             var package = pendingUpdate;
             if (package == null || preparingElevation || updateRestricted || state == null || state.supported) return;
-            Window.Title = "Волна · Установка " + package.Version;
+            Window.Title = English.T("Волна · Установка ") + package.Version;
             try
             {
                 await Task.Run(() =>
@@ -180,8 +180,8 @@ namespace Volna
             }
             catch (Exception)
             {
-                MessageBox.Show(Window, "Не удалось установить обновление. Закройте другие копии Волны и проверьте доступ к папке приложения. При необходимости распакуйте последний выпуск целиком.",
-                    "Обновление Волны", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(Window, English.T("Не удалось установить обновление. Закройте другие копии Волны и проверьте доступ к папке приложения. При необходимости распакуйте последний выпуск целиком."),
+                    English.T("Обновление Волны"), MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
     }

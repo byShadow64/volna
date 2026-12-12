@@ -538,7 +538,7 @@
             </StackPanel>
           </DockPanel>
         </Border>
-        <Grid Name="Cards" Margin="0,16,0,0">
+        <Grid Name="Cards" Margin="0,14,0,0">
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/>
           </Grid.ColumnDefinitions>
@@ -573,7 +573,7 @@
                     </Button>
                   </UniformGrid>
                 </Border>
-                <CheckBox Name="Youtube" IsChecked="True" AutomationProperties.Name="YouTube">
+                <CheckBox Name="Youtube" Height="39" IsChecked="True" AutomationProperties.Name="YouTube">
                   <StackPanel Orientation="Horizontal">
                     <Border Width="26" Height="18" CornerRadius="5" Background="#FF0033" Margin="0,0,12,0">
                       <Path Fill="White" Data="M10 5 L17 9 10 13 Z"/>
@@ -584,7 +584,7 @@
                   </StackPanel>
                 </CheckBox>
                 <Border Background="{DynamicResource Line}" Height="1"/>
-                <CheckBox Name="Discord" IsChecked="True" AutomationProperties.Name="Discord">
+                <CheckBox Name="Discord" Height="39" IsChecked="True" AutomationProperties.Name="Discord">
                   <StackPanel Orientation="Horizontal">
                     <Viewbox Width="26" Height="20" Margin="0,0,12,0">
                       <Canvas Width="32" Height="25">
@@ -595,6 +595,19 @@
                     </Viewbox>
                     <TextBlock Text="Discord"/>
                     <TextBlock Name="DiscordHealth" Margin="12,0,0,0" VerticalAlignment="Center" FontSize="12"
+                               Foreground="{DynamicResource Muted}" AutomationProperties.LiveSetting="Polite"/>
+                  </StackPanel>
+                </CheckBox>
+                <Border Background="{DynamicResource Line}" Height="1"/>
+                <CheckBox Name="Ai" Height="39" AutomationProperties.Name="ИИ" ToolTip="ChatGPT, Claude, Gemini, Perplexity">
+                  <StackPanel Orientation="Horizontal">
+                    <Grid Width="26" Height="22" Margin="0,0,12,0">
+                      <Path Width="21" Height="21" Stretch="Uniform" Stroke="#9464F0" StrokeLineJoin="Round"
+                            Fill="#2D9464F0" StrokeThickness="1.7" StrokeStartLineCap="Round"
+                            Data="M10 3 Q11 11 18 12 Q11 13 10 21 Q9 13 2 12 Q9 11 10 3 Z M18 2 V8 M15 5 H21 M19 16 V20 M17 18 H21"/>
+                    </Grid>
+                    <TextBlock Text="ИИ"/>
+                    <TextBlock Name="AiHealth" Margin="12,0,0,0" VerticalAlignment="Center" FontSize="12"
                                Foreground="{DynamicResource Muted}" AutomationProperties.LiveSetting="Polite"/>
                   </StackPanel>
                 </CheckBox>
@@ -684,6 +697,17 @@
         </Grid>
         <StackPanel Name="Help" Visibility="Collapsed">
           <TextBlock Text="Настройки и справка" FontWeight="Bold" FontSize="27" Margin="2,0,0,16"/>
+          <Border Style="{StaticResource Card}" Padding="22,12" Margin="0,0,0,14">
+            <DockPanel>
+              <Border DockPanel.Dock="Right" Width="242" Background="{DynamicResource Line}" CornerRadius="11" Padding="4">
+                <UniformGrid Name="Languages" Rows="1">
+                  <Button Name="Russian" Content="Русский" Style="{StaticResource Mode}"/>
+                  <Button Name="EnglishUI" Content="English" Style="{StaticResource Mode}"/>
+                </UniformGrid>
+              </Border>
+              <TextBlock Text="Язык интерфейса" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            </DockPanel>
+          </Border>
           <Border Style="{StaticResource Card}" Padding="22,16" Margin="0,0,0,14">
             <DockPanel>
               <CheckBox Name="AutoUpdate" Content="Автообновление" Width="175" DockPanel.Dock="Right" VerticalAlignment="Center"

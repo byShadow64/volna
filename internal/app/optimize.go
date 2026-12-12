@@ -18,17 +18,29 @@ func (c *Controller) candidates(profile string) []profiles.Option {
 	return profiles.For(profile)
 }
 
-// Each pass tests every requested service concurrently, with one active
-// engine at a time. Return without leaving a candidate enabled on success.
-func (c *Controller) screen(ctx context.Context, services []string, options []profiles.Option) (probe.Report, []probe.Report, error) {
+// A direct baseline requires a conflict check before sending any probes.
+func (c *Controller) directBaseline(ctx context.Context, services []string) (probe.Report, error) {
 	if c.sys.Preflight != nil {
 		if err := c.sys.Preflight(); err != nil {
-			return probe.Report{}, nil, err
+			return probe.Report{}, err
 		}
 	}
+	return c.probe(ctx, services, 3)
+}
+
+// Each pass tests every requested service concurrently, with one active
+// engine at a time. Return without leaving a candidate enabled on success.
+func (c *Controller) screen(ctx context.Context, services []string, options []profiles.Option, direct *probe.Report) (probe.Report, []probe.Report, error) {
 	total := len(options) + 1
 	c.progress(fmt.Sprintf("1 из %d · Без профиля", total))
-	baseline, err := c.measure(ctx, Direct, services, 3)
+	if direct == nil {
+		report, err := c.directBaseline(ctx, services)
+		if err != nil {
+			return probe.Report{}, nil, err
+		}
+		direct = &report
+	}
+	baseline, err := c.record(Direct, *direct)
 	if err != nil {
 		return baseline, nil, err
 	}
@@ -55,7 +67,7 @@ func (c *Controller) screen(ctx context.Context, services []string, options []pr
 
 // Optimize first discovers a route per service. The fresh confirmation pass
 // tests the combined plan, not an extrapolation from separate winners.
-func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, original *profiles.Selection) (msg string, err error) {
+func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, original *profiles.Selection, direct *probe.Report) (msg string, err error) {
 	services := wanted.Services
 	if err = c.stop(); err != nil {
 		return "", err
@@ -69,7 +81,7 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 		}
 	}()
 	opts := c.candidates(wanted.Profile)
-	baseline, reports, err := c.screen(ctx, services, opts)
+	baseline, reports, err := c.screen(ctx, services, opts, direct)
 	if err != nil {
 		return "", err
 	}

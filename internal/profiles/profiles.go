@@ -67,14 +67,26 @@ func (s Selection) Route(service string) string {
 	return "direct"
 }
 
-func (s Selection) Validate() error {
-	if len(s.Services) < 1 || len(s.Services) > 2 || (len(s.Services) == 2 && s.Services[0] == s.Services[1]) {
-		return errors.New("Выберите YouTube, Discord или оба сервиса")
+// ValidateServices checks the same fixed set for profiles and browser tabs.
+func ValidateServices(services []string) error {
+	const invalid = "Выберите от одного до трёх разных сервисов"
+	if len(services) == 0 || len(services) > len(serviceDomains) {
+		return errors.New(invalid)
 	}
-	for _, service := range s.Services {
-		if service != "youtube" && service != "discord" {
+	for i, service := range services {
+		if slices.Contains(services[:i], service) {
+			return errors.New(invalid)
+		}
+		if !slices.ContainsFunc(serviceDomains[:], func(s serviceGroup) bool { return s.id == service }) {
 			return errors.New("Неизвестный сервис")
 		}
+	}
+	return nil
+}
+
+func (s Selection) Validate() error {
+	if err := ValidateServices(s.Services); err != nil {
+		return err
 	}
 	valid := func(id string) bool {
 		return slices.ContainsFunc(For(s.Profile), func(o Option) bool { return o.ID == id })
@@ -112,14 +124,18 @@ func (s Selection) Validate() error {
 // domains like google.com or all of an entire CDN's IP addresses.
 const youtube = "youtube.com,youtube-nocookie.com,youtu.be,ytimg.com,googlevideo.com,youtubei.googleapis.com,youtube.googleapis.com,yt3.ggpht.com"
 const discord = "discord.com,discord.gg,discordapp.com,discordapp.net,discord.media,discordcdn.com,discordstatus.com,discord.gift,dis.gd"
+const ai = "chatgpt.com,openai.com,oaistatic.com,oaiusercontent.com,claude.ai,anthropic.com,gemini.google.com,aistudio.google.com,generativelanguage.googleapis.com,perplexity.ai"
+
+type serviceGroup struct{ id, domains string }
+
+var serviceDomains = [...]serviceGroup{{"youtube", youtube}, {"discord", discord}, {"ai", ai}}
 
 func (s Selection) Domains() []string {
 	var domains []string
-	if s.Route("youtube") != "direct" {
-		domains = append(domains, strings.Split(youtube, ",")...)
-	}
-	if s.Route("discord") != "direct" {
-		domains = append(domains, strings.Split(discord, ",")...)
+	for _, service := range serviceDomains {
+		if s.Route(service.id) != "direct" {
+			domains = append(domains, strings.Split(service.domains, ",")...)
+		}
 	}
 	return domains
 }
@@ -144,19 +160,34 @@ func (s Selection) Args() ([]string, error) {
 	}
 	// All presets share QUIC and voice rules. Only TLS processing differs.
 	// Emit disjoint TLS host lists in a stable order for generated profiles.
-	if !s.Generated() {
-		args = appendTLS(args, s.Profile, tcp, domains)
-	} else {
-		yt := s.Route("youtube")
-		if yt != "direct" {
-			args = appendTLS(args, yt, "443", youtube)
-		}
-		if voice {
-			if yt != "direct" {
+	if s.Generated() {
+		first := true
+		for _, service := range serviceDomains {
+			route := s.Route(service.id)
+			if route == "direct" {
+				continue
+			}
+			if !first {
 				args = append(args, "--new")
 			}
-			args = appendTLS(args, s.Route("discord"), tcp, discord)
+			first = false
+			ports := "443"
+			if service.id == "discord" {
+				ports = tcp
+			}
+			args = appendTLS(args, route, ports, service.domains)
 		}
+	} else if voice && s.Route("ai") != "direct" {
+		// Preserve the existing Discord rules without extending its extra
+		// TCP ports to the AI domains.
+		original := discord
+		if s.Route("youtube") != "direct" {
+			original = youtube + "," + discord
+		}
+		args = appendTLS(args, s.Profile, tcp, original)
+		args = appendTLS(append(args, "--new"), s.Profile, "443", ai)
+	} else {
+		args = appendTLS(args, s.Profile, tcp, domains)
 	}
 	args = append(args, "--new", "--filter-udp=443", "--filter-l7=quic", "--hostlist-domains="+domains,
 		"--payload=quic_initial", "--lua-desync=fake:blob=fake_default_quic:repeats=6")

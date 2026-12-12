@@ -25,7 +25,7 @@ namespace Volna
 
         public Intro()
         {
-            Title = "Волна · Запуск";
+            Title = English.T("Волна · Запуск");
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -35,7 +35,7 @@ namespace Volna
             Background = Brushes.Transparent;
             var assembly = Assembly.GetExecutingAssembly();
             using (var stream = assembly.GetManifestResourceStream("Intro.xaml"))
-                Content = root = (Border)XamlReader.Load(stream);
+                Content = root = (Border)English.Read(stream, false);
             using (var stream = assembly.GetManifestResourceStream("byShadow64.jpg"))
             {
                 var image = new BitmapImage();
@@ -199,7 +199,7 @@ namespace Volna
                 splash?.Skip();
                 if (closing) return;
                 if (!Window.IsVisible) Window.Show();
-                MessageBox.Show(Window, ex.Message, "Не удалось запустить Волну",
+                MessageBox.Show(Window, ex.Message, English.T("Не удалось запустить Волну"),
                     MessageBoxButton.OK, MessageBoxImage.Error);
                 Environment.ExitCode = 1;
                 disconnected = true;

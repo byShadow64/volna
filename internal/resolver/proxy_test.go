@@ -37,15 +37,17 @@ func testProxy(t *testing.T, addr string, secure bool) *Resolver {
 
 func TestProxy(t *testing.T) {
 	for _, tc := range []struct {
-		reply  string
-		status int
+		host, reply string
+		status      int
 	}{
-		{"200 OK\r\n\r\nhello", 0},
-		{"403 Forbidden\r\n\r\n", 403},
-		{"407 secret\r\nProxy-Authenticate: Basic realm=private\r\n\r\n", 407},
-		{"502 Bad Gateway\r\n\r\n", 502},
-		{"999 Invalid\r\n\r\n", 0},
-		{"200 OK\r\nX-Large: " + strings.Repeat("x", 20<<10) + "\r\n\r\n", 0},
+		{"Discord.COM", "200 OK\r\n\r\nhello", 0},
+		{"CHATGPT.com", "200 OK\r\n\r\nhello", 0},
+		{"api.openai.com", "200 OK\r\n\r\nhello", 0},
+		{"claude.ai", "403 Forbidden\r\n\r\n", 403},
+		{"discord.com", "407 secret\r\nProxy-Authenticate: Basic realm=private\r\n\r\n", 407},
+		{"www.youtube.com", "502 Bad Gateway\r\n\r\n", 502},
+		{"discord.com", "999 Invalid\r\n\r\n", 0},
+		{"discord.com", "200 OK\r\nX-Large: " + strings.Repeat("x", 20<<10) + "\r\n\r\n", 0},
 	} {
 		r := testProxy(t, "http://proxy.example:8080", false)
 		done := make(chan struct{})
@@ -60,7 +62,7 @@ func TestProxy(t *testing.T) {
 				defer close(done)
 				defer server.Close()
 				req, err := http.ReadRequest(bufio.NewReader(server))
-				if err != nil || req.Method != "CONNECT" || req.RequestURI != "discord.com:443" || req.Host != req.RequestURI || req.Header.Get("Proxy-Authorization") != "" {
+				if err != nil || req.Method != "CONNECT" || req.RequestURI != strings.ToLower(tc.host)+":443" || req.Host != req.RequestURI || req.Header.Get("Proxy-Authorization") != "" {
 					t.Errorf("%v %v", req, err)
 					return
 				}
@@ -69,7 +71,7 @@ func TestProxy(t *testing.T) {
 			}()
 			return client, nil
 		}
-		c, err := r.Dial(t.Context(), "Discord.COM")
+		c, err := r.Dial(t.Context(), tc.host)
 		if status := ProxyStatus(err); status != tc.status {
 			t.Fatalf("status %d, want %d", status, tc.status)
 		}
@@ -97,6 +99,10 @@ func TestRejectProxy(t *testing.T) {
 	}{
 		{"http://proxy.example", "discord.com", true, errSecureProxy},
 		{"http://proxy.example", "other.example", false, errProxy},
+		{"http://proxy.example", "fakechatgpt.com", false, errProxy},
+		{"http://proxy.example", "claude.ai.example", false, errProxy},
+		{"http://proxy.example", "google.com", false, errProxy},
+		{"http://proxy.example", "api.openai.com", true, errSecureProxy},
 		{"http://user:pw@proxy.example", "discord.com", false, errProxy},
 		{"socks5://proxy.example", "www.youtube.com", false, errProxy},
 	} {

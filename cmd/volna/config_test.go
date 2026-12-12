@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -91,5 +92,31 @@ func TestSaveFailureCleansTemporaryFile(t *testing.T) {
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 1 || !entries[0].IsDir() || entries[0].Name() != "selection.json" {
 		t.Fatalf("lost original or leaked temporary file: %v (%v)", entries, err)
+	}
+}
+
+func TestSaveThreeServices(t *testing.T) {
+	for _, tc := range []struct{ profile, video, ai string }{
+		{profiles.SmartBrowser, "local", "secure"},
+		{profiles.SmartSystem, "split", "combined"},
+	} {
+		t.Run(tc.profile, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "selection.json")
+			want := profiles.Selection{Profile: tc.profile, Services: []string{"ai", "youtube", "discord"},
+				Routes: map[string]string{"youtube": tc.video, "discord": "direct", "ai": tc.ai}}
+			if err := save(path, want); err != nil {
+				t.Fatal(err)
+			}
+			incomplete := want
+			incomplete.Routes = maps.Clone(want.Routes)
+			delete(incomplete.Routes, "ai")
+			if err := save(path, incomplete); err == nil {
+				t.Fatal("saved incomplete AI route")
+			}
+			got := load(path, tc.profile == profiles.SmartSystem)
+			if got.Profile != want.Profile || !slices.Equal(got.Services, want.Services) || !maps.Equal(got.Routes, want.Routes) {
+				t.Fatalf("after restart got %+v, want %+v", got, want)
+			}
+		})
 	}
 }

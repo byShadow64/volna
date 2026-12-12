@@ -72,7 +72,7 @@ func run() error {
 		OptimizeDNS: catalog.Optimize,
 		PingDNS:     catalog.Ping,
 		EnableDNS:   func(p catalog.Plan, scope string) (func() error, error) { return enableDNS(nativeHub, admin, p, scope) },
-		Proxy:       resolver.UsesProxy("www.youtube.com") || resolver.UsesProxy("discord.com"),
+		Proxy:       slices.ContainsFunc(probe.Hosts(), resolver.UsesProxy),
 		Preflight: func() error {
 			if runtime.GOOS == "windows" {
 				return checkConflict()

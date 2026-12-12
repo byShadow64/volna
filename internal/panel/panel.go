@@ -19,6 +19,7 @@ import (
 )
 
 type Panel struct {
+	english    bool
 	Controller *app.Controller
 	Address    func() string
 	Version    string
@@ -68,6 +69,9 @@ func (p *Panel) Serve(in io.Reader, out io.Writer, closeProxy func() error) erro
 	ack := farewell{Quit: true}
 	if err != nil {
 		ack.Error = err.Error()
+		if p.english {
+			ack.Error = English(ack.Error)
+		}
 	}
 	return errors.Join(err, enc.Encode(ack))
 }
@@ -107,6 +111,9 @@ func (p *Panel) read(in io.Reader, enc *json.Encoder) (bool, error) {
 		if problem != nil {
 			resp.Error = problem.Error()
 		}
+		if p.english {
+			resp.localize()
+		}
 		if err := enc.Encode(resp); err != nil {
 			return false, err
 		}
@@ -125,7 +132,10 @@ func decode(line []byte) (app.Request, error) {
 
 func (p *Panel) action(req app.Request) error {
 	switch req.Action {
-	case "state":
+	case "state", "state-en", "state-ru":
+		if req.Action != "state" {
+			p.english = req.Action == "state-en"
+		}
 		return nil
 	case "open":
 		// Browser destinations come only from the active, validated profile.

@@ -61,7 +61,7 @@ namespace Volna
         {
             Get<Canvas>("Ribbon").RenderTransform = ribbonMotion;
             Get<Canvas>("Surge").RenderTransform = surgeMotion;
-            foreach (var name in new[] { "Youtube", "Discord", "TuneDns", "AutoCheck", "Motion", "ShowIntro", "Startup", "AskAdmin", "AutoUpdate" })
+            foreach (var name in new[] { "Youtube", "Discord", "Ai", "TuneDns", "AutoCheck", "Motion", "ShowIntro", "Startup", "AskAdmin", "AutoUpdate" })
             {
                 var toggle = Get<CheckBox>(name);
                 toggle.Checked += MoveThumb;
@@ -73,14 +73,14 @@ namespace Volna
             intro.Click += (_, args) =>
             {
                 Text("IntroHint", Remember("ShowIntro", intro.IsChecked == true)
-                    ? "Пропустить заставку можно щелчком мыши или клавишей Esc."
-                    : "Не удалось сохранить настройку.");
+                    ? English.T("Пропустить заставку можно щелчком мыши или клавишей Esc.")
+                    : English.T("Не удалось сохранить настройку."));
             };
             Get<CheckBox>("Motion").Click += (s, e) =>
             {
                 wantsMotion = Get<CheckBox>("Motion").IsChecked == true;
                 ConfigureMotion(motionAvailable);
-                if (!Remember("Motion", wantsMotion)) Text("MotionHint", "Настройка действует до закрытия окна.");
+                if (!Remember("Motion", wantsMotion)) Text("MotionHint", English.T("Настройка действует до закрытия окна."));
             };
             Window.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((s,e) =>
             {
@@ -115,11 +115,11 @@ namespace Volna
             var control = Get<CheckBox>("Motion");
             control.IsEnabled = available;
             control.IsChecked = motion;
-            Text("MotionHint", !available ? "Эффекты отключены в параметрах Windows." :
-                "Переходы, движение волны и эффекты при запуске.");
+            Text("MotionHint", !available ? English.T("Эффекты отключены в параметрах Windows.") :
+                English.T("Переходы, движение волны и эффекты при запуске."));
             Get<CheckBox>("ShowIntro").IsEnabled = motion;
-            Text("IntroHint", motion ? "Пропустить заставку можно щелчком мыши или клавишей Esc." :
-                "Для заставки нужны анимации.");
+            Text("IntroHint", motion ? English.T("Пропустить заставку можно щелчком мыши или клавишей Esc.") :
+                English.T("Для заставки нужны анимации."));
             motionSetup = true;
             UpdateWaves();
             if (state != null) Get<ProgressBar>("Progress").IsIndeterminate = motion && Busy;

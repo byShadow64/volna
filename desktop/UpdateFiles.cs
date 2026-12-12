@@ -38,7 +38,7 @@ namespace Volna
 
         private static void Require(bool ok)
         {
-            if (!ok) throw new IOException("Не удалось подтвердить путь или целостность файлов Волны.");
+            if (!ok) throw new IOException(English.T("Не удалось подтвердить путь или целостность файлов Волны."));
         }
 
         // Open the entry itself. Reject junctions, symbolic links, hard links
@@ -51,7 +51,7 @@ namespace Volna
             int error = Marshal.GetLastWin32Error();
             handle.Dispose();
             if (error == 2 && !directory) return null;
-            throw new IOException("Windows не удалось открыть файл обновления.", new Win32Exception(error));
+            throw new IOException(English.T("Windows не удалось открыть файл обновления."), new Win32Exception(error));
         }
 
         private static string Identify(SafeFileHandle handle, bool directory = false)
@@ -196,7 +196,7 @@ namespace Volna
                         bool coreRestored = core.Restore();
                         bool desktopRestored = desktop.Restore();
                         if (!coreRestored || !desktopRestored)
-                            throw new IOException("Не удалось вернуть предыдущую версию. Сохраните файлы .bak и распакуйте выпуск в новую папку.", ex);
+                            throw new IOException(English.T("Не удалось вернуть предыдущую версию. Сохраните файлы .bak и распакуйте выпуск в новую папку."), ex);
                         throw;
                     }
                 }
