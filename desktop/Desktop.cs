@@ -26,7 +26,7 @@ namespace Volna
         private Task<CoreClient> starting;
         private Snapshot state;
         private Selection plan;
-        private bool browser, pending, closing, finished, disconnected, changing, tuning;
+        private bool browser, pending, closing, finished, disconnected, changing;
         private string page = "Overview", error = "", powerAction;
         private int generation;
         private string lastSnapshot;
@@ -214,7 +214,6 @@ namespace Volna
                 error = "";
                 BeginObservation(action);
                 pending = true;
-                if (action == "tune") tuning = true;
                 Render();
             }
             try
@@ -223,11 +222,11 @@ namespace Volna
                 if (ticket != generation || closing) return;
                 if (reply == null) { Schedule(); return; }
                 state = reply.state;
-                if (!String.IsNullOrEmpty(reply.error))
-                {
-                    error = reply.error;
-                    tuning = false;
-                }
+                // Only a new core snapshot confirms that the interrupted
+                // trial has been cleared and progress belongs to this run.
+                if (state.busy == "compare" || state.busy == "tune" || state.busy == "check")
+                    interruptedComparison = false;
+                if (!String.IsNullOrEmpty(reply.error)) error = reply.error;
                 pending = false;
                 // A network change can race with the acknowledgement of a
                 // comparison. Request rollback once the core is cancellable.
@@ -241,16 +240,6 @@ namespace Volna
                 {
                     await Exchange("check");
                     return;
-                }
-                if (!Busy && tuning)
-                {
-                    tuning = false;
-                    if (!state.quickCheck && !networkChanged && !observationCancelled && state.plan != null && Smart(state.best))
-                    {
-                        plan = state.plan;
-                        SelectServices(plan.services);
-                        Choose(IsBrowser(plan.profile), plan.profile);
-                    }
                 }
                 Render();
                 Schedule();
@@ -293,7 +282,11 @@ namespace Volna
                     bool confirmed = await client.CloseAsync();
                     if (!confirmed && !disconnected)
                         throw new InvalidOperationException(English.T("Ядро не подтвердило завершение работы Волны. Проверьте состояние DNS после перезапуска."));
-                    if (confirmed && !disconnected) await InstallOnExit();
+                    if (confirmed && !disconnected && HasPreparedUpdate && !preparingElevation)
+                    {
+                        await WaitForAiShutdown();
+                        await InstallOnExit();
+                    }
                 }
             }
             catch (Exception ex)
@@ -330,14 +323,20 @@ namespace Volna
             }
         }
 
+        private int pacCopy;
+
+        private void RefreshCopyLabel() => Get<Button>("CopyPac").Content =
+            pacCopy != 0 ? English.T("Скопировано") : English.T("Копировать PAC");
+
         private async void CopyPac()
         {
             try
             {
                 Clipboard.SetText(state.pac);
-                Get<Button>("CopyPac").Content = English.T("Скопировано");
+                ++pacCopy;
+                RefreshCopyLabel();
                 await Task.Delay(1800);
-                Get<Button>("CopyPac").Content = English.T("Копировать PAC");
+                if (--pacCopy == 0 && !closing) RefreshCopyLabel();
             }
             catch (System.Runtime.InteropServices.COMException)
             {

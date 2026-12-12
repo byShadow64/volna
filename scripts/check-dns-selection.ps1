@@ -56,6 +56,17 @@ function Test-DnsSelection {
             Assert-DnsCounter $rows['video'].$line 4 4
             Assert-DnsCounter $rows['ai'].$line 10 10
         }
+        # A DNS-only preview can be stale even with no previous HTTPS check.
+        $report = $type.GetMethod('ReportPayload', $flags)
+        $version = $type.GetField('networkVersion', $flags).GetValue($desktop)
+        $type.GetField('previewNetwork', $flags).SetValue($desktop, [int]($version - 1))
+        $renderDns.Invoke($desktop, $null)
+        $payload = $report.Invoke($desktop, $null)
+        if ($rows['ai'].Preview.IsVisible -or -not $payload.previewOutdated -or $payload.pingsOutdated) {
+            throw 'The report did not distinguish an old DNS preview from absent ping data.'
+        }
+        $type.GetField('previewNetwork', $flags).SetValue($desktop, $version)
+        if ($report.Invoke($desktop, $null).previewOutdated) { throw 'A current DNS preview was flagged as old.' }
 
         # Pinning the automatic winner is an edit even without a backup.
         # A failed apply must leave the visible prompt in place.

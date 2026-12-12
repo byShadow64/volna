@@ -7,10 +7,13 @@ function Test-QuickCheck {
     $begin = $type.GetMethod('BeginObservation', $flags)
     $finish = $type.GetMethod('CompleteObservation', $flags)
     $render = $type.GetMethod('Render', $flags)
+    $choose = $type.GetMethod('Choose', $flags)
+    $savedProfile = (Get-UiElement 'Profile').SelectedItem.id
     $json = [System.Web.Script.Serialization.JavaScriptSerializer]::new()
     $saved = @{}
     foreach ($name in 'state','error','lastCheck','checkedAt','observation','observationVersion',
-                      'observationCancelled','completedCheckMessage','dnsFeedback','networkChanged','outdatedReference') {
+                      'observationCancelled','completedCheckMessage','dnsFeedback','networkChanged','outdatedReference',
+                      'interruptedComparison','plan','browser') {
         $saved[$name] = $type.GetField($name, $flags).GetValue($desktop)
     }
     $checked = @{}
@@ -106,11 +109,56 @@ function Test-QuickCheck {
             if ($case -eq 'active') { Save-UiView 'quick-check' }
             if ($case -eq 'all') { Save-UiView 'quick-check-ai' }
         }
+
+        # A stopped comparison may leave only its three-attempt direct
+        # baseline. This must not turn into a live check after restoration.
+        foreach ($action in 'compare','tune') {
+            $sample = $json.Deserialize($data, $saved.state.GetType())
+            foreach ($key in 'Native','System','Initial','categories','version','engine','supported','ready') {
+                $sample.$key = $saved.state.$key
+            }
+            $sample.quickCheck = $false
+            $sample.measurements[0].profile = 'direct'
+            $sample.message = ''
+            $begin.Invoke($desktop, @($action))
+            if ($action -eq 'compare') { $begin.Invoke($desktop, @('cancel')) }
+            else { $sample.error = 'trial failed' }
+            $type.GetField('state', $flags).SetValue($desktop, $sample)
+            $null = $finish.Invoke($desktop, $null)
+            $render.Invoke($desktop, $null)
+            $payload = $type.GetMethod('ReportPayload', $flags).Invoke($desktop, $null)
+            if ((Get-UiElement 'Caption').IsVisible -or (Get-UiElement 'Passed').Text -match '^\d' -or
+                (Get-UiElement 'Recommend').IsVisible -or -not $payload.interruptedComparison) {
+                throw "Interrupted $action exposed a baseline as a live check."
+            }
+        }
+
+        $sample.error = ''
+        $sample.measurements[0].profile = 'local'
+        $begin.Invoke($desktop, @('check'))
+        $null = $finish.Invoke($desktop, $null)
+        $render.Invoke($desktop, $null)
+        if ((Get-UiElement 'AiHealth').Text -cne '5/5 HTTPS') { throw 'A fresh check stayed hidden after cancellation.' }
+
+        # A cancel request cannot roll back a decision the core already
+        # committed. Keep the selector in sync without starting anything.
+        $begin.Invoke($desktop, @('tune'))
+        $begin.Invoke($desktop, @('cancel'))
+        $selection = '{"profile":"smart-browser","services":["youtube","discord","ai"],"routes":{"youtube":"local","discord":"local","ai":"direct"}}'
+        $sample.plan = $json.Deserialize($selection, $sample.active.GetType())
+        $sample.active = $sample.plan
+        $sample.best = $sample.plan.profile
+        $sample.measurements[0].profile = $sample.best
+        if ($finish.Invoke($desktop, $null)) { throw 'Late cancellation requested another check.' }
+        $render.Invoke($desktop, $null)
+        if ((Get-UiElement 'Profile').SelectedItem.id -ne $sample.best -or (Get-UiElement 'ApplyProfile').IsVisible) {
+            throw 'Late cancellation left the editor on a different profile from the running connection.'
+        }
     } finally {
         foreach ($name in $saved.Keys) { $type.GetField($name, $flags).SetValue($desktop, $saved[$name]) }
         foreach ($key in $checked.Keys) { (Get-UiElement $key).IsChecked = $checked[$key] }
         $type.GetField('reportKey', $flags).SetValue($desktop, $null)
-        $render.Invoke($desktop, $null)
+        $choose.Invoke($desktop, @($saved.browser, $savedProfile))
         (Get-UiElement 'Scroll').ScrollToVerticalOffset($offset)
         Invoke-UiEvents
         if ($running) { $timer.Start() }

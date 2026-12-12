@@ -108,6 +108,7 @@ namespace Volna
                 English.Enabled = english;
                 English.Apply(Window);
                 MarkLanguage();
+                RefreshCopyLabel();
                 error = "";
                 if (persist)
                 {
@@ -130,12 +131,8 @@ namespace Volna
                 foreach (var row in dnsRows)
                     row.Value.Server.SelectedValue = zones.TryGetValue(row.Key, out var id) ? id : "off";
                 dnsEdited = wasEdited;
-                if (pingNetwork == networkVersion && pingNetwork >= 0)
-                {
-                    var stamp = Get<TextBlock>("PingTime").Text;
-                    FinishPings();
-                    Text("PingTime", stamp);
-                }
+                if (pingNetwork == networkVersion && pingNetwork >= 0 && state.pings?.Length > 0)
+                    DrawPingTiles();
                 Get<StackPanel>("Guide").Children.Clear();
                 MakeGuide();
                 RefreshStartupHints();

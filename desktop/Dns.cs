@@ -17,7 +17,7 @@ namespace Volna
         private Dictionary<string,string> previewChoices;
         private readonly Dictionary<string,string> appliedChoices = new Dictionary<string,string>();
         private readonly Dictionary<string, DnsRow> dnsRows = new Dictionary<string, DnsRow>();
-        private static readonly Dictionary<string, string> providers = new Dictionary<string, string> {
+        private readonly Dictionary<string, string> providers = new Dictionary<string, string> {
             ["off"] = English.T("Не менять"), ["auto"] = English.T("Авто"), ["google"] = "Google",
             ["cloudflare"] = "Cloudflare", ["quad9"] = "Quad9",
             ["adguard"] = "AdGuard", ["mullvad"] = "Mullvad", ["controld"] = "Control D",
@@ -237,7 +237,7 @@ namespace Volna
             }
         }
 
-        private static string ProviderName(string id) =>
+        private string ProviderName(string id) =>
             id != null && providers.TryGetValue(id, out var name) ? name : English.T("Неизвестный DNS");
 
         private void ShowDnsAnswer(TextBlock line, string label, Answer result)

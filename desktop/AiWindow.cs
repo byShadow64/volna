@@ -23,6 +23,8 @@ namespace Volna
         private int port, generation;
         private bool busy, connected;
         private CoreClient core;
+        private Task<CoreClient> starting;
+        internal Task Stopped { get; private set; } = Task.CompletedTask;
         private AiTunnel tunnel;
 
         public AiWindow(bool dark)
@@ -159,15 +161,24 @@ namespace Volna
             {
                 if (core == null)
                 {
-                    var next = await Task.Run(() => new CoreClient(true));
-                    if (ticket != generation) { _ = Task.Run(() => next.Dispose()); return; }
+                    // A retry must not compete with the previous core for
+                    // the dedicated PAC port, even when startup was cancelled.
+                    await Stopped;
+                    if (ticket != generation) return;
+                    starting = Task.Run(() => new CoreClient(true));
+                    var next = await starting;
+                    if (ticket != generation) return; // Stop owns that startup.
+                    starting = null;
                     core = next;
                 }
+                // The SSH process can exit during startup or between timer
+                // ticks. Verify ownership before sending any new requests.
+                if (!TunnelReady()) return;
                 string cmd = mode == "Auto" ? "{\"action\":\"ai-auto\"}" : mode == "Ssh" ? "{\"action\":\"ai-ssh\"}"
                     : new JavaScriptSerializer().Serialize(new { action = "ai-local", port });
                 var raw = await core.RequestAsync(cmd);
                 if (ticket != generation) return;
-                if (mode == "Ssh" && tunnel?.Ready != true) { PollTunnel(); return; }
+                if (!TunnelReady()) return;
                 Render(new JavaScriptSerializer().Deserialize<Reply>(raw));
             }
             catch (Exception)
@@ -234,10 +245,17 @@ namespace Volna
                     : English.T("Нет доступных сайтов. Проверьте прокси и разрешение переадресации TCP."), true);
         }
 
+        private bool TunnelReady()
+        {
+            if (mode != "Ssh" || tunnel?.Ready == true) return true;
+            Reset(English.T("SSH отключён. Проверьте сервер, ключ и параметры входа."), true);
+            return false;
+        }
+
         private void Open(string host)
         {
             if (busy || !connected || !rows[host].Open.IsEnabled) return;
-            if (mode == "Ssh" && tunnel?.Ready != true) { PollTunnel(); return; }
+            if (!TunnelReady()) return;
             bool opened = mode == "Auto" ? AiBrowser.OpenDirect(host, pac) :
                 mode == "Local" ? AiBrowser.OpenLocal(host, port) : AiBrowser.Open(host);
             if (!opened) Message(English.T("Браузер не открылся. Установите Edge или Chrome в Program Files."), true);
@@ -258,11 +276,23 @@ namespace Volna
             tunnel?.Dispose();
             tunnel = null;
             var old = core;
+            var pending = starting;
             core = null;
-            if (old != null)
+            starting = null;
+            if (old != null || pending != null)
             {
-                if (busy) old.CancelAi();
-                _ = Task.Run(() => old.Dispose());
+                if (busy) old?.CancelAi();
+                // The window can close before the constructor finishes.
+                // Dispose that core even if the UI dispatcher is already gone.
+                Stopped = Task.Run(async () =>
+                {
+                    if (pending != null)
+                    {
+                        try { old = await pending.ConfigureAwait(false); }
+                        catch (Exception) { return; } // Creation failed.
+                    }
+                    old.Dispose();
+                });
             }
             busy = connected = false;
             pac = null;

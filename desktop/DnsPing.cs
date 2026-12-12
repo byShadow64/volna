@@ -16,6 +16,16 @@ namespace Volna
         {
             if (pingCancelled || state.pings == null || state.pings.Length == 0) return;
             pingNetwork = networkVersion;
+            DrawPingTiles();
+            Text("PingTime", "DNS · " + DateTime.Now.ToString("HH:mm:ss"));
+            Show("PingPanel", true);
+            Enter(Get<StackPanel>("PingPanel"));
+        }
+
+        // A cancelled retry retains the previous successful snapshot. A
+        // language switch still needs to translate it without re-dating it.
+        private void DrawPingTiles()
+        {
             var grid = Get<UniformGrid>("PingGrid");
             grid.Children.Clear();
             foreach (var item in state.pings)
@@ -52,9 +62,6 @@ namespace Volna
                 frame.SetResourceReference(Border.BackgroundProperty, "Soft");
                 grid.Children.Add(frame);
             }
-            Text("PingTime", "DNS · " + DateTime.Now.ToString("HH:mm:ss"));
-            Show("PingPanel", true);
-            Enter(Get<StackPanel>("PingPanel"));
         }
 
         private void RenderPings()

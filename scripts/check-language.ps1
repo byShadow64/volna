@@ -13,8 +13,13 @@ function Set-UiLanguage([bool]$English) {
 }
 
 function Test-EnglishLayout {
+    # Copy feedback replaces the dynamic resource with a local value.
+    # Exercise language refresh without touching the user's clipboard.
+    $copy = Get-UiElement 'CopyPac'
+    $originalCopy = $copy.Content
+    $copy.Content = 'temporary copy feedback'
     Set-UiLanguage $true
-    if ((Get-UiElement 'PowerLabel').Text -cne 'Enable' -or
+    if ($copy.Content -cne 'Copy PAC' -or (Get-UiElement 'PowerLabel').Text -cne 'Enable' -or
         (Get-UiElement 'Profile').SelectedItem.name -cne 'Standard' -or
         (Get-UiElement 'TuneDnsHint').Text -notmatch 'Browser') {
         throw 'Missing localized overview or profile names.'
@@ -33,6 +38,7 @@ function Test-EnglishLayout {
     Save-UiView 'dark-en'
     Invoke-UiButton 'Theme'
     Set-UiLanguage $false
+    if ($copy.Content -cne $originalCopy) { throw 'The PAC button did not return to Russian.' }
     Write-Host 'English and Russian interface switching and profile names passed.'
 }
 

@@ -28,7 +28,7 @@ namespace Volna
 
         // A live check follows the running profile while the user edits a
         // draft. Other results only describe the selection that was tested.
-        private bool ResultsVisible(string[] selected) => !networkChanged &&
+        private bool ResultsVisible(string[] selected) => !networkChanged && !interruptedComparison &&
             ((state.active != null && lastCheck?.profile == state.active.profile) ||
              state.tested == null || new HashSet<string>(state.tested).SetEquals(selected));
 
@@ -40,7 +40,7 @@ namespace Volna
             var selected = Selected();
             var set = ResultsVisible(selected) ? state.measurements ?? Array.Empty<Report>() : Array.Empty<Report>();
             var key = json.Serialize(new { set, selected, state.reference, state.best, state.busy, state.plan, networkChanged, outdatedReference });
-            Enable("Recommend", !Busy && !networkChanged);
+            Enable("Recommend", !Busy && !networkChanged && !interruptedComparison);
             if (reportKey == key) return;
             reportKey = key;
             var rows = Get<StackPanel>("Results");
@@ -170,16 +170,24 @@ namespace Volna
         private void ApplyRecommended()
         {
             if (SyncNetwork()) Render();
-            if (Busy || networkChanged || state.tested == null || !new HashSet<string>(state.tested).SetEquals(Selected()) ||
+            if (Busy || networkChanged || interruptedComparison || state.tested == null || !new HashSet<string>(state.tested).SetEquals(Selected()) ||
                 !state.Native.Concat(state.System).Any(c => c.id == state.best)) return;
             Choose(IsBrowser(state.best), state.best);
             _ = Exchange("start");
         }
 
+        private object ReportPayload() => new {
+            state.version, state.engine, state.tested, state.measurements, state.best, state.reference,
+            state.plan, state.dns, state.scope, state.preview, state.pings,
+            previewOutdated = state.preview != null && previewNetwork != networkVersion,
+            pingsOutdated = state.pings?.Length > 0 && pingNetwork != networkVersion,
+            networkChanged, outdatedReference, interruptedComparison
+        };
+
         private void SaveReport()
         {
-            var report = new { state.version, state.engine, state.tested, state.measurements, state.best,
-                state.reference, state.plan, state.dns, state.scope, state.preview, state.pings, pingsOutdated = pingNetwork != networkVersion, networkChanged, outdatedReference };
+            if (SyncNetwork()) Render();
+            var report = ReportPayload();
             var dialog = new SaveFileDialog { Filter = "JSON (*.json)|*.json", DefaultExt = ".json",
                 FileName = "volna-report.json", Title = English.T("Сохранить отчёт") };
             if (dialog.ShowDialog(Window) != true) return;

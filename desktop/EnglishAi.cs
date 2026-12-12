@@ -4,6 +4,7 @@ namespace Volna
     {
         private static void AddAI(System.Collections.Generic.Dictionary<string, string> map)
         {
+            map["Окно «Доступ к ИИ» не подтвердило завершение работы. Закройте его и повторите обновление."] = "AI access did not confirm shutdown. Close the window and try updating again.";
             map["Не удалось открыть «Доступ к ИИ». Запустите Волну без прав администратора и повторите попытку."] = "Could not open AI access. Run Volna without administrator rights and try again.";
             map["Волна дважды проверит IPv4 и IPv6 и выберет подключение для каждого сайта."] = "Volna will test IPv4 and IPv6 twice and choose a connection for each site.";
             map["Укажите порт своего локального клиента SOCKS5 без авторизации. Все вкладки отдельного окна будут использовать этот прокси."] = "Enter the port of your trusted local SOCKS5 client without authentication. All tabs in the separate window will use this proxy.";

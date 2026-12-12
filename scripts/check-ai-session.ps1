@@ -16,6 +16,55 @@ function Read-AiSignal([IO.Pipes.NamedPipeClientStream]$Pipe, [byte]$Expected) {
     }
 }
 
+function Test-AiShutdown([Reflection.Assembly]$Assembly) {
+    Add-Type -AssemblyName WindowsBase, PresentationCore, PresentationFramework, System.Xaml, System.Web.Extensions
+    $flags = [Reflection.BindingFlags]'Instance, NonPublic'
+    $type = $Assembly.GetType('Volna.Desktop', $true)
+    # Exercise the shutdown handshake without loading settings or starting the main core.
+    $desktop = [Runtime.Serialization.FormatterServices]::GetUninitializedObject($type)
+    $session = $type.GetField('aiSession', $flags)
+    $stop = $type.GetMethod('StopAiWindow', $flags)
+    $wait = $type.GetMethod('WaitForAiShutdown', $flags)
+    foreach ($ok in @($true, $false)) {
+        $ack = [Threading.Tasks.TaskCompletionSource[bool]]::new()
+        $session.SetValue($desktop, $ack.Task)
+        $stop.Invoke($desktop, $null)
+        $joined = $wait.Invoke($desktop, $null)
+        if ($joined.IsCompleted) { throw 'Shutdown ignored a pending AI launch.' }
+        $ack.SetResult($ok)
+        try {
+            if (!$joined.Wait(3000)) { throw 'AI shutdown did not finish.' }
+            if (!$ok) { throw 'Shutdown accepted a missing AI acknowledgement.' }
+        } catch {
+            if ($ok -or $_.Exception.GetBaseException() -isnot [InvalidOperationException]) { throw }
+        }
+        # A helper already closed before exit must not block a later update.
+        $stop.Invoke($desktop, $null)
+        if ($null -ne $session.GetValue($desktop) -or !$wait.Invoke($desktop, $null).Wait(1000)) {
+            throw 'An ended AI session blocked shutdown.'
+        }
+    }
+
+    $type = $Assembly.GetType('Volna.AiWindow', $true)
+    $panel = [Activator]::CreateInstance($type, [object[]]@($false))
+    try {
+        $type.GetField('mode', $flags).SetValue($panel, 'Ssh')
+        if ($type.GetMethod('TunnelReady', $flags).Invoke($panel, $null)) {
+            throw 'A missing SSH process was treated as ready.'
+        }
+        # Simulate closing while the core constructor is still running.
+        $client = $Assembly.GetType('Volna.CoreClient', $true)
+        $generic = [Threading.Tasks.TaskCompletionSource[int]].GetGenericTypeDefinition()
+        $pending = [Activator]::CreateInstance($generic.MakeGenericType([Type[]]@($client)))
+        $type.GetField('starting', $flags).SetValue($panel, $pending.Task)
+        $type.GetMethod('Stop', $flags).Invoke($panel, $null)
+        $stopped = $type.GetProperty('Stopped', $flags).GetValue($panel)
+        if ($stopped.IsCompleted) { throw 'The AI window abandoned a starting core.' }
+        $pending.SetException([InvalidOperationException]::new('Simulated launch failure.'))
+        if (!$stopped.Wait(3000)) { throw 'AI shutdown hung after a launch failure.' }
+    } finally { $panel.Window.Close() }
+}
+
 function Test-BasicUserLaunch {
     $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
     if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -24,6 +73,7 @@ function Test-BasicUserLaunch {
     # LoadFrom preserves Assembly.Location, which the launcher uses to find itself.
     $image = (Resolve-Path -LiteralPath 'dist\Volna.exe').Path
     $assembly = [Reflection.Assembly]::LoadFrom($image)
+    Test-AiShutdown $assembly
     $flags = [Reflection.BindingFlags]'Static, NonPublic'
     $start = $assembly.GetType('Volna.Desktop', $true).GetMethod('StartBasicUser', $flags)
     $connect = $assembly.GetType('Volna.UpdateLink', $true).GetMethod('ConnectAI', $flags)

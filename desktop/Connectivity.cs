@@ -14,7 +14,7 @@ namespace Volna
         private int addressVersion, networkVersion, observationVersion;
         private bool networkChanged, outdatedReference, watchingNetwork, observationCancelled;
         private string completedCheckMessage;
-        private bool dnsFeedback;
+        private bool dnsFeedback, interruptedComparison;
         private Report lastCheck;
 
         private void WatchNetwork()
@@ -107,6 +107,12 @@ namespace Volna
             SyncNetwork();
             string action = observation;
             observation = null;
+            bool failed = !String.IsNullOrEmpty(error) || !String.IsNullOrEmpty(state.error);
+            // Screen publishes the baseline and each candidate as it goes. A
+            // single row left by a cancelled run is not a live HTTPS check.
+            if (action == "check") interruptedComparison = false;
+            if (action == "compare" || action == "tune")
+                interruptedComparison = state.measurements?.Length > 0 && (observationCancelled || failed);
             bool quick = action == "tune" && state.quickCheck;
             if (quick && (observationCancelled || !CompleteQuickReport()))
             {
@@ -115,8 +121,18 @@ namespace Volna
                 state.message = null;
                 return false;
             }
-            if (action == null || observationCancelled || !String.IsNullOrEmpty(error) ||
-                !String.IsNullOrEmpty(state.error)) return false;
+            // Cancel can reach the core after the new profile was committed.
+            // Reflect the running configuration even when its measurements
+            // are no longer current. This never starts another connection.
+            if (action == "tune" && !quick && !failed && Smart(state.best) &&
+                state.plan?.profile == state.best && state.active?.profile == state.best)
+            {
+                interruptedComparison = false;
+                plan = state.plan;
+                SelectServices(plan.services);
+                Choose(IsBrowser(plan.profile), plan.profile);
+            }
+            if (action == null || observationCancelled || failed) return false;
             if (observationVersion != networkVersion)
             {
                 if (state.active != null || state.measurements?.Length > 0 || state.dns != null)

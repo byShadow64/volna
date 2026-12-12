@@ -166,6 +166,16 @@ function Test-ResponsiveUI {
             Save-UiView "narrow-$lang-dns"
             Assert-NarrowView 'DnsPing','AutoAll','DnsPrompt','DnsJump','PingGrid','PingTime'
             if ($grid.Children.Count -ne 9) { throw "Missing DNS latency tiles in $lang." }
+            # A cancelled retry retains the last measurement. Changing
+            # language redraws its tiles without resetting the timestamp.
+            $type.GetField('pingCancelled', $flags).SetValue($desktop, $true)
+            (Get-UiElement 'PingTime').Text = 'DNS 12:34:56'
+            $grid.Children.Clear()
+            $type.GetMethod('DrawPingTiles', $flags).Invoke($desktop, $null)
+            if ($grid.Children.Count -ne 9 -or (Get-UiElement 'PingTime').Text -cne 'DNS 12:34:56' -or
+                ($lang -eq 'en' -and $grid.Children[2].Child.Children[2].Children[1].Text -cne 'No response')) {
+                throw "A cancelled ping prevented redisplay of existing measurements in $lang."
+            }
             $detail.Children[0].IsExpanded = $false
             $rows['ai'].Server.SelectedValue = $draft['ai']
             $type.GetField('syncingDns', $flags).SetValue($desktop, $original.syncingDns)
