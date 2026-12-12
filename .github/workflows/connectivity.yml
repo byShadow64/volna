@@ -10,6 +10,10 @@ on:
         description: Test the system profile and its driver on this disposable Windows VM
         type: boolean
         default: false
+      clients:
+        description: Check installed desktop clients and start a verified VS Code build in an empty profile during the system test
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,7 +21,7 @@ permissions:
 jobs:
   connections:
     runs-on: windows-latest
-    timeout-minutes: 8
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,6 +69,7 @@ jobs:
       - name: Exercise released core, real DNS and Edge in a temporary profile
         env:
           VOLNA_LIVE_SYSTEM: ${{ inputs.system }}
+          VOLNA_TEST_CLIENTS: ${{ inputs.system && inputs.clients }}
         run: python -X utf8 scripts/check-live.py
 
       - name: Run real DoH checks from the DNS button

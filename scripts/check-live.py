@@ -938,15 +938,32 @@ def ai_client_tls(results):
     # A separate Windows process checks only TLS with normal certificate and
     # hostname validation. No login, cookies, app tokens or messages.
     context = ssl.create_default_context()
+    context.set_alpn_protocols(["h2", "http/1.1"])
     for host in ("desktop.chat.openai.com", "auth.openai.com", "ws.chatgpt.com",
-                 "claude.ai", "api.anthropic.com"):
+                 "claude.ai", "api.anthropic.com", "api2.cursor.sh", "api3.cursor.sh",
+                 "api4.cursor.sh", "marketplace.visualstudio.com"):
         label = "System / AI client TLS / " + host
         try:
             with socket.create_connection((host, 443), timeout=5) as raw:
                 with context.wrap_socket(raw, server_hostname=host) as stream:
-                    results.record(label, True, f"{stream.version()} verified, no account or app session")
+                    protocol = stream.selected_alpn_protocol() or "no ALPN"
+                    results.record(label, True, f"{stream.version()} verified, {protocol}, no login")
         except OSError as error:
             results.record(label, False, type(error).__name__)
+
+    # The two GitHub endpoints below are public health checks for Copilot
+    # completion and chat. No account-dependent URLs or redirects.
+    for host in ("copilot-proxy.githubusercontent.com", "api.githubcopilot.com"):
+        label = "System / VS Code Copilot / " + host
+        conn = http.client.HTTPSConnection(host, timeout=6, context=ssl.create_default_context())
+        try:
+            conn.request("GET", "/_ping")
+            with conn.getresponse() as response:
+                results.record(label, response.status == 200, f"HTTP {response.status}, public health check")
+        except (OSError, http.client.HTTPException) as error:
+            results.record(label, False, type(error).__name__)
+        finally:
+            conn.close()
 
 
 def system_profile(session, results, combined=False):
@@ -985,6 +1002,12 @@ def system_profile(session, results, combined=False):
             results.record("System and Windows DNS", True, "All five categories applied twice with all three services active")
             capture(results, "System with category DNS", session.perform("check", **params), services)
             ai_client_tls(results)
+            if os.environ.get("VOLNA_TEST_CLIENTS") == "true":
+                # Never turn the absence of an installed app into a pass.
+                # A window check is independent from TLS or account access.
+                for script in ("check-ai-desktop.ps1", "check-ai-editors.ps1"):
+                    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-File",
+                                    str(Path(__file__).with_name(script))], check=True, timeout=320)
         system_media(results)
         if session.perform("state")["active"] != params:
             raise RuntimeError("System profile stopped during media checks")
