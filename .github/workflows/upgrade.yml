@@ -1,0 +1,27 @@
+name: Windows upgrade
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: Installed version
+        type: choice
+        options: ['0.2.4', '0.2.5']
+        default: '0.2.4'
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    if: github.repository == 'byShadow64/volna'
+    runs-on: windows-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the old updater, installed files and restarted desktop
+        shell: powershell
+        env:
+          FROM_VERSION: ${{ inputs.from }}
+        run: ./scripts/check-upgrade-live.ps1 -FromVersion $env:FROM_VERSION

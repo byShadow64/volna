@@ -1,0 +1,163 @@
+# Exercise the old WPF entry point and its real in-place update on a disposable
+# GitHub Windows runner. Run with Windows PowerShell 5.1, without a GitHub token.
+param([ValidateSet('0.2.4', '0.2.5')][string]$FromVersion = '0.2.4')
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
+    $env:RUNNER_OS -ne 'Windows' -or $PSVersionTable.PSEdition -ne 'Desktop' -or
+    -not [Environment]::Is64BitProcess) {
+    throw 'This live test requires a GitHub-hosted runner and 64-bit Windows PowerShell.'
+}
+
+$pins = @{
+    '0.2.4' = '18e6a1ee1fe1cdc495e734e160ef9b3fb5ae11d21eb9884e62e05b9ce1e8e05b'
+    '0.2.5' = 'a1b43a8c83adda0ae2e2d5dff989868a0073b7995c7da9887438a06c82110b51'
+}
+$root = Join-Path $env:RUNNER_TEMP ('volna-upgrade-' + [Guid]::NewGuid().ToString('N'))
+$folder = Join-Path $root 'install'
+$exe = Join-Path $folder 'Volna.exe'
+$core = Join-Path $folder 'app\Volna.Core.exe'
+$launcher = Join-Path $root 'launch.ps1'
+$ack = Join-Path $root 'started.txt'
+$archive = Join-Path $root 'old.zip'
+$old = $null
+$broker = $null
+
+function Get-ImageDigest([byte[]]$Bytes) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($Bytes)).Replace('-', '') }
+    finally { $sha.Dispose() }
+}
+
+# Restrict process checks and cleanup to the two images in this test directory.
+function Get-UpgradeProcesses {
+    foreach ($process in Get-Process -Name 'Volna', 'Volna.Core' -ErrorAction SilentlyContinue) {
+        try {
+            if ($process.MainModule.FileName -in @($exe, $core)) { $process }
+        } catch [InvalidOperationException] { } # Process exited during enumeration.
+    }
+}
+
+$null = New-Item -ItemType Directory -Path $root
+try {
+    $stage = 'download the pinned source ZIP'
+    $url = "https://github.com/byShadow64/volna/releases/download/v$FromVersion/Volna-$FromVersion-windows-amd64.zip"
+    $ProgressPreference = 'SilentlyContinue'
+    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $archive -TimeoutSec 90
+    $stage = 'verify the pinned source ZIP'
+    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $pins[$FromVersion]) {
+        throw 'Unexpected source digest.'
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem, System.IO.Compression
+    [IO.Compression.ZipFile]::ExtractToDirectory($archive, $folder)
+
+    # Read the pinned assembly into memory. LoadFrom would lock the very file
+    # the test is trying to replace. The reference download is never executed.
+    $stage = 'validate the latest release with the old updater'
+    $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($exe))
+    if ($assembly.GetName().Version.ToString(3) -ne $FromVersion) { throw 'Wrong source version.' }
+    $feed = $assembly.GetType('Volna.ReleaseFeed', $true)
+    $ct = [Threading.CancellationToken]::None
+    $task = $feed.GetMethod('LatestAsync').Invoke($null, @($FromVersion, $ct))
+    $next = $task.GetAwaiter().GetResult()
+    if (!$next) { throw 'No newer stable release.' }
+    $key = $feed.GetMethod('OfferKey').Invoke($null, @($next))
+    if ($key -cnotmatch '\A[a-f0-9]{64}\z') { throw 'Missing offer key.' }
+    $task = $feed.GetMethod('DownloadAsync').Invoke($null, @($FromVersion, $next, $ct))
+    $payload = $task.GetAwaiter().GetResult()
+    if ($payload.Version -ne $next) { throw 'Unexpected reference version.' }
+    $expectedExe = Get-ImageDigest $payload.Desktop
+    $expectedCore = Get-ImageDigest $payload.Core
+    Write-Host "Verified v$FromVersion and both reference images for v$next."
+
+    # The built-in Basic User trust level uses the same desktop and user
+    # directory. Check actual privileges before creating the WPF process.
+    $stage = 'start a non-administrator Windows PowerShell process'
+    [IO.File]::WriteAllText($launcher, @'
+param([string]$OfferKey)
+$ErrorActionPreference = 'Stop'
+$ack = Join-Path $PSScriptRoot 'started.txt'
+try {
+    $user = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+    if ($user.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Still elevated.' }
+    if ($OfferKey -cnotmatch '\A[a-f0-9]{64}\z') { throw 'Invalid key.' }
+    $folder = Join-Path $PSScriptRoot 'install'
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = Join-Path $folder 'Volna.exe'
+    $start.WorkingDirectory = $folder
+    $start.UseShellExecute = $false
+    $start.Arguments = "--update $OfferKey"
+    $app = [Diagnostics.Process]::Start($start)
+    [IO.File]::WriteAllText($ack, [string]$app.Id)
+} catch { [IO.File]::WriteAllText($ack, 'refused') }
+'@)
+    $info = [Diagnostics.ProcessStartInfo]::new()
+    $info.FileName = Join-Path $env:SystemRoot 'System32\runas.exe'
+    $info.Arguments = '/trustlevel:0x20000 "\"{0}\powershell.exe\" -NoLogo -NoProfile -NonInteractive -File \"{1}\" {2}"' -f $PSHOME, $launcher, $key
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $broker = [Diagnostics.Process]::Start($info)
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if ($broker.HasExited -and $broker.ExitCode -ne 0) { throw 'Basic User launch failed.' }
+        if ($timer.Elapsed.TotalSeconds -gt 25) { throw 'No Basic User acknowledgement.' }
+        Start-Sleep -Milliseconds 50
+        $result = if ([IO.File]::Exists($ack)) { [IO.File]::ReadAllText($ack) }
+    } until ($result)
+    if ($result -notmatch '^[1-9][0-9]*$') { throw 'Ordinary launch refused.' }
+    $stage = 'observe the original WPF process'
+    $old = [Diagnostics.Process]::GetProcessById([int]$result)
+    $null = $old.Handle
+    if ($old.MainModule.FileName -ne $exe) { throw 'Unexpected source process.' }
+    Write-Host "Started the v$FromVersion WPF updater without administrator rights."
+
+    $stage = 'wait for installation and successful exit of the old WPF process'
+    if (-not $old.WaitForExit(135000) -or $old.ExitCode -ne 0) { throw 'Update did not finish.' }
+    $stage = 'verify the installed executable pair'
+    if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $expectedExe -or
+        (Get-FileHash -LiteralPath $core -Algorithm SHA256).Hash -ne $expectedCore) {
+        throw 'Installed images differ from the approved release.'
+    }
+    $stage = 'verify the restarted window, process version and child core'
+    $title = [Regex]::Unescape('\u0412\u043e\u043b\u043d\u0430')
+    $timer.Restart()
+    $backend = $null
+    do {
+        if ($timer.Elapsed.TotalSeconds -gt 35) { throw 'Updated window did not appear.' }
+        Start-Sleep -Milliseconds 200
+        $gui = Get-UpgradeProcesses | Where-Object {
+            $_.Id -ne $old.Id -and $_.MainModule.FileName -eq $exe -and
+            $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowTitle -in @($title, 'Volna')
+        } | Select-Object -First 1
+        if (!$gui) { continue }
+        $filter = "Name = 'Volna.Core.exe' AND ParentProcessId = $($gui.Id)"
+        $backend = Get-CimInstance Win32_Process -Filter $filter | Where-Object { $_.ExecutablePath -eq $core }
+    } until ($gui -and $backend)
+    Start-Sleep -Milliseconds 800
+    $gui.Refresh()
+    if ($gui.HasExited -or $gui.MainModule.FileVersionInfo.FileVersion -ne "$next.0" -or
+        $gui.MainWindowTitle -notin @($title, 'Volna') -or
+        !(Get-Process -Id $backend.ProcessId -ErrorAction SilentlyContinue)) {
+        throw 'Unexpected version or early process exit.'
+    }
+    Write-Host "PASS | v$FromVersion to v$next | old process exited, both hashes, restarted WPF window and core verified."
+} catch {
+    # Never print network exceptions, signed CDN URLs, user paths or command lines.
+    throw "Failed to $stage ($($_.Exception.GetType().Name))."
+} finally {
+    if ($broker) {
+        if (!$broker.HasExited) { $broker.Kill() }
+        $broker.Dispose()
+    }
+    if ($old) { $old.Dispose() }
+    foreach ($process in Get-UpgradeProcesses) {
+        try {
+            if (!$process.HasExited) { $process.Kill(); $null = $process.WaitForExit(5000) }
+        } catch [InvalidOperationException] { }
+        finally { $process.Dispose() }
+    }
+    [IO.Directory]::Delete($root, $true)
+}
