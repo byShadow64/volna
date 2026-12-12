@@ -11,7 +11,20 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func IsAdmin() bool { return windows.GetCurrentProcessToken().IsElevated() }
+// A restricted Windows token may still report TokenElevation while its
+// Administrators SID is deny-only. Match the desktop's effective membership
+// check before touching Program Files, global locks or system DNS rules.
+func IsAdmin() bool {
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		return false
+	}
+	group, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
+		return false
+	}
+	member, err := windows.Token(0).IsMember(group)
+	return err == nil && member
+}
 
 type winChild struct {
 	job     windows.Handle

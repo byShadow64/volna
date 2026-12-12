@@ -12,6 +12,7 @@
 
 - При обновлении из окна администратора установщик загружает и проверяет выпуск с обычными правами, пока работают профиль и DNS. Второе окно старой версии больше не открывается.
 - До отключения проверяются права на запись и целостность загрузки. Если проверка не удалась, приложение остаётся открытым. Результат виден в разделе **? → Обновления**.
+- Исправлена ошибка доступа к Program Files при запуске с ограниченными правами Windows.
 - Установщик сверяет номер версии перед заменой файлов. После перезапуска Волна подтверждает запуск новой версии и её ядра.
 
 [Руководство](https://github.com/byShadow64/volna/blob/v0.2.6/README.md) · [История версий](https://github.com/byShadow64/volna/blob/v0.2.6/CHANGELOG.md)
@@ -32,6 +33,7 @@ Use a one-time manual installation. Older versions still use the previous update
 
 - Updates initiated from an administrator window now download and verify the release with standard privileges while the profile and DNS are still active. The old desktop no longer opens a second time.
 - Volna checks write access and download integrity before disconnecting. If verification fails, the app stays open. Check **? → Updates** for details.
+- Fixed a Program Files access error when starting with a restricted Windows token.
 - The installer checks the version before replacing either file. After restarting, Volna confirms that the updated app and core have started.
 
 [English guide](https://github.com/byShadow64/volna/blob/v0.2.6/README.en.md) · [Report an issue](https://github.com/byShadow64/volna/issues/new?template=troubleshooting-en.yml)
