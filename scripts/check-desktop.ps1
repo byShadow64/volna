@@ -170,6 +170,13 @@ try {
     Save-UiView 'dns'
     . "$PSScriptRoot/check-dns-selection.ps1"
     Test-DnsSelection
+    if ((Get-UiElement 'DnsPort').IsVisible) {
+        Invoke-UiButton 'DnsPort'
+        Wait-UiCondition { (Get-UiElement 'DnsPort').IsEnabled } 'the local TCP and UDP port test'
+        if ((Get-UiElement 'Message').Text -notmatch 'TCP.*UDP.*127[.]0[.]0[.]1' -or
+            (Get-UiElement 'DnsOff').IsEnabled) { throw 'Incorrect port check output or accidental DNS activation.' }
+        Write-Host 'Port test opened TCP and UDP without changing Windows DNS.'
+    }
     if ($env:VOLNA_TEST_DNS_PING -eq '1') {
         Invoke-UiButton 'DnsPing'
         Wait-UiCondition { (Get-UiElement 'DnsPing').IsEnabled } 'DNS latency probes'

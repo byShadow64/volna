@@ -29,9 +29,13 @@ func englishLine(s string, depth int) string {
 		return s
 	}
 
-	// The socket table provides only protocol labels, error codes and PIDs.
-	if label, detail, ok := strings.Cut(s, " ("); ok && label == "DNS Windows не запущен. Порт 53 недоступен. Выберите «Браузер»." {
-		return englishText[label] + " (" + detail
+	// Socket diagnostics use the same technical tokens in both languages.
+	if label, detail, ok := strings.Cut(s, " ("); ok {
+		switch label {
+		case "DNS Windows не запущен. Порт 53 недоступен. Выберите «Браузер».",
+			"Windows запретила открыть порт 53 для DNS. Выберите «Браузер».":
+			return englishText[label] + " (" + detail
+		}
 	}
 	// Preserve untrusted filenames verbatim, even when they match a label.
 	if path, ok := strings.CutPrefix(s, "посторонний файл или ссылка в папке движка: "); ok {
@@ -177,33 +181,38 @@ var englishText = map[string]string{
 	"Стратегия остановилась во время проверки":              "The strategy stopped during the check.",
 
 	// DNS measurements, changes and automatic setup.
-	"Пинг DNS недоступен":   "DNS latency testing is unavailable.",
-	"DNS недоступен":        "DNS is unavailable.",
-	"Подбор DNS недоступен": "Automatic DNS selection is unavailable.",
-	"Область DNS должна совпадать с режимом подключения":           "DNS scope must match the connection mode.",
-	"Для системного DNS запустите Волну от имени администратора":   "Run Volna as administrator to use system-wide DNS.",
-	"Измеряем время ответа DNS…":                                   "Measuring DNS response times…",
-	"Ни один DNS-сервер не ответил":                                "No DNS servers responded.",
-	"Проверяем DNS без изменения настроек…":                        "Testing DNS without changing settings…",
-	"Проверка DNS завершена. Настройки не изменены.":               "DNS check complete. Settings are unchanged.",
-	"Проверяем временные правила DNS Windows…":                     "Checking temporary Windows DNS rules…",
-	"Не удалось проверить временные правила DNS Windows.":          "Could not check temporary Windows DNS rules.",
-	"DNS по категориям включён":                                    "DNS enabled for selected categories",
-	"Правила DNS Волны отключены":                                  "Volna DNS rules turned off",
-	"Проверяем DNS на адресах выбранных категорий…":                "Testing DNS for domains in the selected categories…",
-	"Применяем правила DNS…":                                       "Applying DNS rules…",
-	"не удалось восстановить DNS":                                  "Could not restore DNS",
-	"не удалось восстановить исходный DNS":                         "Could not restore the original DNS settings",
-	"Сохранены действующие правила DNS.":                           "Current DNS rules are unchanged.",
-	"DNS определяет внешний прокси.":                               "The external proxy handles DNS.",
-	"DNS · сравниваем ответы системы и провайдеров по категориям…": "DNS · Comparing system and provider responses by category…",
-	"Не удалось проверить DNS. Сохранены прежние правила.":         "Could not test DNS. Previous rules are unchanged.",
-	"DNS без изменений.":                                           "DNS unchanged.",
-	"DNS без изменений. Устойчивого преимущества нет.":             "DNS unchanged. No consistent improvement found.",
-	"DNS · проверяем HTTPS с исходными настройками…":               "DNS · Checking HTTPS with the original settings…",
-	"DNS · проверяем выбранные правила…":                           "DNS · Checking the selected rules…",
-	"DNS · проверяем HTTPS после смены серверов…":                  "DNS · Checking HTTPS after switching servers…",
-	"Проверка HTTPS показала ухудшение. Восстановлен прежний DNS.": "HTTPS performance declined. Previous DNS settings restored.",
+	"Порт 53 доступен для TCP и UDP":                                              "Port 53 is available for TCP and UDP",
+	"На другом порту TCP и UDP доступны.":                                         "TCP and UDP are available on a different port.",
+	"На свободном порту TCP и UDP тоже недоступны.":                               "TCP and UDP also failed on an OS-assigned port.",
+	"Порт 53 уже используется DNS Волны.":                                         "Volna DNS is already using port 53.",
+	"Сначала завершите очистку DNS. Перезапустите Волну от имени администратора.": "DNS cleanup is pending. Restart Volna as administrator.",
+	"Пинг DNS недоступен":                                                         "DNS latency testing is unavailable.",
+	"DNS недоступен":                                                              "DNS is unavailable.",
+	"Подбор DNS недоступен":                                                       "Automatic DNS selection is unavailable.",
+	"Область DNS должна совпадать с режимом подключения":                          "DNS scope must match the connection mode.",
+	"Для системного DNS запустите Волну от имени администратора":                  "Run Volna as administrator to use system-wide DNS.",
+	"Измеряем время ответа DNS…":                                                  "Measuring DNS response times…",
+	"Ни один DNS-сервер не ответил":                                               "No DNS servers responded.",
+	"Проверяем DNS без изменения настроек…":                                       "Testing DNS without changing settings…",
+	"Проверка DNS завершена. Настройки не изменены.":                              "DNS check complete. Settings are unchanged.",
+	"Проверяем временные правила DNS Windows…":                                    "Checking temporary Windows DNS rules…",
+	"Не удалось проверить временные правила DNS Windows.":                         "Could not check temporary Windows DNS rules.",
+	"DNS по категориям включён":                                                   "DNS enabled for selected categories",
+	"Правила DNS Волны отключены":                                                 "Volna DNS rules turned off",
+	"Проверяем DNS на адресах выбранных категорий…":                               "Testing DNS for domains in the selected categories…",
+	"Применяем правила DNS…":                                                      "Applying DNS rules…",
+	"не удалось восстановить DNS":                                                 "Could not restore DNS",
+	"не удалось восстановить исходный DNS":                                        "Could not restore the original DNS settings",
+	"Сохранены действующие правила DNS.":                                          "Current DNS rules are unchanged.",
+	"DNS определяет внешний прокси.":                                              "The external proxy handles DNS.",
+	"DNS · сравниваем ответы системы и провайдеров по категориям…":                "DNS · Comparing system and provider responses by category…",
+	"Не удалось проверить DNS. Сохранены прежние правила.":                        "Could not test DNS. Previous rules are unchanged.",
+	"DNS без изменений.":                                                          "DNS unchanged.",
+	"DNS без изменений. Устойчивого преимущества нет.":                            "DNS unchanged. No consistent improvement found.",
+	"DNS · проверяем HTTPS с исходными настройками…":                              "DNS · Checking HTTPS with the original settings…",
+	"DNS · проверяем выбранные правила…":                                          "DNS · Checking the selected rules…",
+	"DNS · проверяем HTTPS после смены серверов…":                                 "DNS · Checking HTTPS after switching servers…",
+	"Проверка HTTPS показала ухудшение. Восстановлен прежний DNS.":                "HTTPS performance declined. Previous DNS settings restored.",
 
 	// Browser, local services and proxy settings.
 	"Неверный локальный адрес PAC":                                                                               "Invalid local PAC address",
@@ -230,6 +239,7 @@ var englishText = map[string]string{
 	"недопустимый запрос DNS":                                                                                              "Invalid DNS request",
 	"неизвестный провайдер DNS":                                                                                            "Unknown DNS provider",
 	"DNS Windows не запущен. Порт 53 недоступен. Выберите «Браузер».":                                                      "Could not start Windows DNS. Port 53 is unavailable. Select Browser.",
+	"Windows запретила открыть порт 53 для DNS. Выберите «Браузер».":                                                        "Windows denied access to port 53 for DNS. Select Browser.",
 	"Обнаружен конфликт с действующими правилами DNS или запущена другая копия Волны":                                      "Existing DNS rules conflict with Volna, or another instance of Volna is running.",
 	"Windows не применила локальные правила DNS. Проверьте групповые политики":                                             "Windows did not apply the local DNS rules. Check Group Policy.",
 	"Не удалось подтвердить удаление временных правил DNS. Повторно запустите Волну от имени администратора":               "Could not confirm removal of temporary DNS rules. Restart Volna as administrator.",

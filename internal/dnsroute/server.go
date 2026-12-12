@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,20 +41,29 @@ func Listen(selectRoute func(host string) Route) (*Server, error) {
 }
 
 func listen(port int, c *http.Client, choose func(string) Route) (*Server, error) {
+	return listenWithRetry(port, c, choose, time.Sleep)
+}
+
+func listenWithRetry(port int, c *http.Client, choose func(string) Route, wait func(time.Duration)) (*Server, error) {
 	if choose == nil {
 		return nil, errProvider
 	}
-	config := dnsListenConfig()
-	var failures []string
-	record := func(network string, err error) {
-		var code syscall.Errno
-		if errors.As(err, &code) {
-			network += " " + strconv.FormatUint(uint64(code), 10)
-		}
-		if len(failures) == 0 || failures[len(failures)-1] != network {
-			failures = append(failures, network)
-		}
+	if s, _ := listenOnce(port, c, choose); s != nil {
+		return s, nil
 	}
+	// A recently closed listener may still hold the port. Retry the whole
+	// pool once and report only the failures that are still present.
+	wait(225 * time.Millisecond)
+	s, failures := listenOnce(port, c, choose)
+	if s != nil {
+		return s, nil
+	}
+	return nil, failures.diagnostic(portOwners(port))
+}
+
+func listenOnce(port int, c *http.Client, choose func(string) Route) (*Server, listenFailures) {
+	config := dnsListenConfig()
+	var failures listenFailures
 	// A single wildcard IPv4 listener can reserve every 127.x endpoint.
 	// NRPT also accepts ::1. Bind IPv6-only sockets, never a dual-stack
 	// wildcard or a shared port, even when only one protocol is blocked.
@@ -64,7 +74,7 @@ func listen(port int, c *http.Client, choose func(string) Route) (*Server, error
 		}
 		tcp, err := config.Listen(context.Background(), "tcp"+family, net.JoinHostPort(host, strconv.Itoa(port)))
 		if err != nil {
-			record("TCP"+family, err)
+			failures.record("TCP"+family, err)
 			continue
 		}
 		// NRPT sends both protocols to one address. Hold TCP while acquiring
@@ -72,7 +82,7 @@ func listen(port int, c *http.Client, choose func(string) Route) (*Server, error
 		udp, err := config.ListenPacket(context.Background(), "udp"+family, tcp.Addr().String())
 		if err != nil {
 			tcp.Close()
-			record("UDP"+family, err)
+			failures.record("UDP"+family, err)
 			continue
 		}
 		ctx, cancel := context.WithCancel(context.Background())
@@ -80,15 +90,79 @@ func listen(port int, c *http.Client, choose func(string) Route) (*Server, error
 		s.wg.Add(2)
 		go s.serveUDP()
 		go s.serveTCP()
-		return s, nil
+		return s, listenFailures{}
 	}
-	// Inspect the socket table only on failure. Never infer ownership
-	// from WSAEACCES alone. A policy or port exclusion can also cause it.
-	detail := portOwners(port)
-	if detail == "" {
-		detail = strings.Join(failures, ", ")
+	return nil, failures
+}
+
+type listenFailures struct {
+	steps     map[string][]string
+	otherCode bool
+}
+
+func (f *listenFailures) record(network string, err error) {
+	// Never include the raw system error, which may contain local paths
+	// or endpoint addresses. UDP initialization may fail after bind.
+	var op *os.SyscallError
+	var stage string
+	if errors.As(err, &op) {
+		switch op.Syscall {
+		case "socket", "setsockopt", "bind", "listen", "wsaioctl":
+			stage = op.Syscall
+		}
 	}
-	return nil, fmt.Errorf("%w (%s)", errListen, detail)
+	var code syscall.Errno
+	if errors.As(err, &code) {
+		stage = strings.TrimSpace(stage + " " + strconv.FormatUint(uint64(code), 10))
+	}
+	if code != 10013 { // WSAEACCES
+		f.otherCode = true
+	}
+	if f.steps == nil {
+		f.steps = make(map[string][]string)
+	}
+	if !slices.Contains(f.steps[network], stage) {
+		f.steps[network] = append(f.steps[network], stage)
+	}
+}
+
+type listenError string
+
+func (e listenError) Error() string { return string(e) }
+func (listenError) Unwrap() error   { return errListen }
+
+func (f listenFailures) diagnostic(owners string) error {
+	label := errListen.Error()
+	if owners == "" && len(f.steps) > 0 && !f.otherCode {
+		label = "Windows запретила открыть порт 53 для DNS. Выберите «Браузер»."
+	}
+	// Group repeated loopback failures and the matching owner records.
+	// Keep the stage and code even if the socket table also contains a PID.
+	var parts []string
+	for _, network := range []string{"TCP4", "UDP4", "TCP6", "UDP6"} {
+		steps := f.steps[network]
+		for owner := range strings.SplitSeq(owners, ", ") {
+			if pid, ok := strings.CutPrefix(owner, network+" "); ok && !slices.Contains(steps, pid) {
+				steps = append(steps, pid)
+			}
+		}
+		if len(steps) != 0 {
+			parts = append(parts, strings.TrimSpace(network+" "+strings.Join(steps, " ")))
+		}
+	}
+	if len(parts) == 0 {
+		return errListen
+	}
+	detail := strings.Join(parts, ", ")
+	const limit = 192 // ASCII only
+	if len(detail) > limit {
+		cut := strings.LastIndex(detail[:limit-3], ", ")
+		if cut < 0 {
+			cut = limit - 3
+		}
+		detail = detail[:cut] + "..."
+	}
+	return listenError(label + " (" + detail + ")")
 }
 
 // Addr is the loopback endpoint held by both TCP and UDP.

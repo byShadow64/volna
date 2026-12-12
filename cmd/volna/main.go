@@ -15,6 +15,7 @@ import (
 	"github.com/byShadow64/volna/internal/app"
 	"github.com/byShadow64/volna/internal/bundle"
 	"github.com/byShadow64/volna/internal/catalog"
+	"github.com/byShadow64/volna/internal/dnsroute"
 	"github.com/byShadow64/volna/internal/native"
 	"github.com/byShadow64/volna/internal/panel"
 	"github.com/byShadow64/volna/internal/probe"
@@ -72,11 +73,12 @@ func run() error {
 	}
 	sys := app.System{
 		Supported: admin, Recover: true,
-		SelectDNS:   catalog.Select,
-		OptimizeDNS: catalog.Optimize,
-		PingDNS:     catalog.Ping,
-		EnableDNS:   func(p catalog.Plan, scope string) (func() error, error) { return enableDNS(nativeHub, admin, p, scope) },
-		Proxy:       slices.ContainsFunc(probe.Hosts(), resolver.UsesProxy),
+		SelectDNS:    catalog.Select,
+		OptimizeDNS:  catalog.Optimize,
+		PingDNS:      catalog.Ping,
+		CheckDNSPort: dnsroute.CheckPort,
+		EnableDNS:    func(p catalog.Plan, scope string) (func() error, error) { return enableDNS(nativeHub, admin, p, scope) },
+		Proxy:        slices.ContainsFunc(probe.Hosts(), resolver.UsesProxy),
 		Preflight: func() error {
 			if runtime.GOOS == "windows" {
 				return checkConflict()

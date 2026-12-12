@@ -35,6 +35,8 @@ func TestEnglishDisplayStrings(t *testing.T) {
 		{"DNS-сервер quad9 не вернул адреса для категории «Общение». Попробуйте автоматический подбор", "Quad9 returned no addresses for “Messaging”. Try automatic selection."},
 		{"Для категории «Искусственный интеллект» ни один DNS-сервер не вернул адреса. Настройки не изменены", "No DNS server returned addresses for “AI”. Settings are unchanged."},
 		{"Не удалось проверить временные правила DNS Windows. Windows не ответила вовремя при настройке DNS", "Could not check temporary Windows DNS rules. Windows timed out while configuring DNS."},
+		{"DNS Windows не запущен. Порт 53 недоступен. Выберите «Браузер». (TCP4 bind 10048 PID 2345, UDP6 wsaioctl 10022)", "Could not start Windows DNS. Port 53 is unavailable. Select Browser. (TCP4 bind 10048 PID 2345, UDP6 wsaioctl 10022)"},
+		{"Windows запретила открыть порт 53 для DNS. Выберите «Браузер». (UDP4 setsockopt 10013, TCP6 listen 10013)", "Windows denied access to port 53 for DNS. Select Browser. (UDP4 setsockopt 10013, TCP6 listen 10013)"},
 		{"DNS без изменений. DNS недоступен Профиль без изменений.", "DNS unchanged. DNS is unavailable. Profile unchanged."},
 		{"Загрузка zapret2 v1.2.3 с GitHub (9,5 МиБ)", "Downloading zapret2 v1.2.3 from GitHub (9.5 MiB)"},
 		{"загрузка zapret2: HTTP 503", "Downloading zapret2: HTTP 503"},
@@ -86,6 +88,7 @@ func TestEnglishCatalogAndComposedMessages(t *testing.T) {
 			"Не удалось проверить DNS. Сохранены прежние правила.",
 			"DNS без изменений. Устойчивого преимущества нет.",
 			"DNS без изменений. DNS Windows не запущен. Порт 53 недоступен. Выберите «Браузер». (UDP4 PID 4321, TCP6 PID 1234)",
+			"DNS без изменений. Windows запретила открыть порт 53 для DNS. Выберите «Браузер». (TCP4 bind 10013, UDP6 wsaioctl 10013)",
 			"Проверка HTTPS показала ухудшение. Восстановлен прежний DNS.",
 		} {
 			checkEnglish(t, "automatic setup", note+" "+outcome)

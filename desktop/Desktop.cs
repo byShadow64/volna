@@ -93,6 +93,7 @@ namespace Volna
             Command("Cancel", "cancel");
             Command("DnsApply", "dns");
             Command("DnsPing", "dns-ping");
+            Command("DnsPort", "dns-port");
             Command("DnsTest", "dns-test");
             Command("DnsOff", "dns-off");
             foreach (string id in new [] { "Youtube", "Discord", "Ai" })

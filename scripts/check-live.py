@@ -512,6 +512,11 @@ def windows_dns_conflicts(session, results, before):
         for i in range(1, 5):
             reserve(f"127.0.0.{i}", socket.AF_INET)
         try:
+            check = session.perform("dns-port")
+            verify_stopped(check)
+            if "::1" not in check["message"]:
+                raise RuntimeError("The port test did not report IPv6 fallback")
+            verify_windows(before, "after an isolated port test")
             state = session.perform("dns", scope="windows", dns=dict.fromkeys(samples, "auto"))
             if (state["error"] or state["scope"] != "windows" or state["active"] or state["pac"] or
                     set(state["dns"] or {}) != set(samples)):
@@ -535,11 +540,12 @@ def windows_dns_conflicts(session, results, before):
             verify_stopped(blocked)
             if "53" not in blocked["error"]:
                 raise RuntimeError("Missing DNS port conflict diagnostic")
-            owners = re.findall(r"\bTCP[46] PID (\d+)\b", blocked["error"])
-            if owners and str(os.getpid()) not in owners:
-                raise RuntimeError("Incorrect TCP port owner")
-            results.record("Windows DNS port conflict", True, "No rule installed, test PID confirmed"
-                           if owners else "No rule installed, process information unavailable")
+            owners = re.findall(r"\bTCP[46] [^,]*?PID (\d+)\b", blocked["error"])
+            if str(os.getpid()) not in owners:
+                raise RuntimeError("Missing or incorrect TCP port owner")
+            if not re.search(r"TCP[46] bind (?:10013|10048)", blocked["error"]):
+                raise RuntimeError("Missing socket stage or Windows error number")
+            results.record("Windows DNS port conflict", True, "No rule installed, bind error and test PID confirmed")
             verify_windows(before, "after conflict on both IP versions")
             if not state["proxy"]:
                 browser = session.perform("dns", scope="browser", dns=choices)

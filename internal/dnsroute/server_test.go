@@ -6,8 +6,10 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -36,7 +38,9 @@ func TestLoopbackConflict(t *testing.T) {
 				defer other.Close()
 				port = other.LocalAddr().(*net.UDPAddr).Port
 			}
-			s, err := listen(port, nil, func(string) Route { return Route{} })
+			s, err := listenWithRetry(port, nil, func(string) Route { return Route{} }, func(time.Duration) {
+				t.Fatal("delayed a successful loopback fallback")
+			})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -102,6 +106,7 @@ func TestLoopbackExhausted(t *testing.T) {
 }
 func testLoopbackExhausted(t *testing.T, block string) {
 	port := 0
+	var first *Server
 	refuse := func(string) Route { return Route{} }
 	for _, host := range []string{"127.0.0.1", "127.0.0.2", "127.0.0.3", "127.0.0.4"} {
 		s, err := listen(port, nil, refuse)
@@ -109,6 +114,9 @@ func testLoopbackExhausted(t *testing.T, block string) {
 			t.Fatal(host, err)
 		}
 		defer s.Close()
+		if first == nil {
+			first = s
+		}
 		if s.Addr().Addr().String() != host || port != 0 && int(s.Addr().Port()) != port {
 			t.Fatal(s.Addr())
 		}
@@ -145,12 +153,77 @@ func testLoopbackExhausted(t *testing.T, block string) {
 			defer other.Close()
 		}
 	}
-	s, err := listen(port, nil, refuse)
+	pauses := 0
+	wait := func(d time.Duration) {
+		pauses++
+		if d < 200*time.Millisecond || d > 250*time.Millisecond {
+			t.Fatalf("unexpected retry delay %v", d)
+		}
+	}
+	s, err := listenWithRetry(port, nil, refuse, wait)
 	if s != nil {
 		s.Close()
 		t.Fatal("unexpected listener beyond the fixed loopback pool")
 	}
-	if !errors.Is(err, errListen) || !strings.Contains(err.Error(), "Браузер") || strings.Contains(err.Error(), "bind") {
+	if pauses != 1 || !errors.Is(err, errListen) || !strings.Contains(err.Error(), "Браузер") ||
+		strings.Count(err.Error(), "TCP4 bind ") != 1 || strings.Contains(err.Error(), "127.0.") {
+		t.Fatalf("pauses=%d, error=%v", pauses, err)
+	}
+	// Simulate a transient conflict ending during the only retry delay.
+	pauses = 0
+	s, err = listenWithRetry(port, nil, refuse, func(d time.Duration) {
+		wait(d)
+		if err := first.Close(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err != nil {
 		t.Fatal(err)
+	}
+	defer s.Close()
+	if pauses != 1 || s.Addr().Addr().String() != "127.0.0.1" || int(s.Addr().Port()) != port {
+		t.Fatalf("pauses=%d, endpoint=%s", pauses, s.Addr())
+	}
+}
+
+func TestListenFailureDiagnostics(t *testing.T) {
+	failure := func(stage string, code syscall.Errno) error {
+		return &net.OpError{Op: "listen", Net: "private", Err: os.NewSyscallError(stage, code)}
+	}
+	var f listenFailures
+	f.record("TCP4", failure("bind", 10013))
+	f.record("UDP4", failure("setsockopt", 10013))
+	f.record("TCP4", failure("bind", 10013))
+	f.record("UDP6", failure("wsaioctl", 10013))
+	err := f.diagnostic("")
+	if !errors.Is(err, errListen) || !strings.HasPrefix(err.Error(), "Windows запретила") ||
+		!strings.HasSuffix(err.Error(), "(TCP4 bind 10013, UDP4 setsockopt 10013, UDP6 wsaioctl 10013)") {
+		t.Fatalf("missing access denial or failure stage: %v", err)
+	}
+	err = f.diagnostic("TCP4 PID 123, TCP4 PID 123, UDP6 PID 456")
+	if !errors.Is(err, errListen) || err.Error() != errListen.Error()+" (TCP4 bind 10013 PID 123, UDP4 setsockopt 10013, UDP6 wsaioctl 10013 PID 456)" {
+		t.Fatalf("incorrect owner information: %v", err)
+	}
+	f.record("TCP4", failure("listen", 10048))
+	f.record("TCP6", failure("private/path", 10047))
+	err = f.diagnostic("")
+	if !strings.HasPrefix(err.Error(), errListen.Error()) || !strings.Contains(err.Error(), "listen 10048") ||
+		!strings.Contains(err.Error(), "TCP6 10047") || strings.Contains(err.Error(), "private") {
+		t.Fatalf("mixed error report: %v", err)
+	}
+}
+
+func TestListenFailureDetailLimit(t *testing.T) {
+	var f listenFailures
+	for i := range 5 {
+		f.record("TCP4", os.NewSyscallError("setsockopt", syscall.Errno(3000000000+i)))
+	}
+	var owners []string
+	for i := range 6 {
+		owners = append(owners, "UDP6 PID "+strconv.Itoa(1000000000+i))
+	}
+	msg := f.diagnostic(strings.Join(owners, ", ")).Error()
+	if len(msg) > len(errListen.Error())+3+192 || !strings.HasSuffix(msg, "...)") {
+		t.Fatalf("unbounded diagnostic: %s", msg)
 	}
 }

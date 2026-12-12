@@ -510,6 +510,8 @@
                     <TextBlock Text="Пинг DNS"/>
                   </StackPanel>
                 </Button>
+                <Button Name="DnsPort" DockPanel.Dock="Right" Content="Порт 53" Margin="0,0,10,0"
+                        ToolTip="Проверить TCP и UDP без изменения DNS"/>
                 <TextBlock Style="{StaticResource Title}" Text="Категории"/>
               </DockPanel>
               <StackPanel Name="PingPanel" Visibility="Collapsed" Margin="0,2,0,8">

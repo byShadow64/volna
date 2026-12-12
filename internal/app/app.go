@@ -25,19 +25,20 @@ type System struct {
 	StartupError    string
 	RetryDNSCleanup func() error
 
-	EnableDNS   func(catalog.Plan, string) (func() error, error)
-	SelectDNS   func(context.Context, map[string]string) (catalog.Plan, error)
-	OptimizeDNS func(context.Context, map[string]string) (catalog.Plan, error)
-	PingDNS     func(context.Context) ([]catalog.Result, error)
-	Supported   bool
-	Recover     bool
-	Proxy       bool
-	Preflight   func() error
-	Remember    func(profiles.Selection) error
-	Ready       func() bool
-	Install     func(context.Context, func(string)) error
-	Launch      func(context.Context, profiles.Selection) (Process, error)
-	Probe       func(context.Context, []string, int) probe.Report
+	EnableDNS    func(catalog.Plan, string) (func() error, error)
+	SelectDNS    func(context.Context, map[string]string) (catalog.Plan, error)
+	OptimizeDNS  func(context.Context, map[string]string) (catalog.Plan, error)
+	CheckDNSPort func() (string, error)
+	PingDNS      func(context.Context) ([]catalog.Result, error)
+	Supported    bool
+	Recover      bool
+	Proxy        bool
+	Preflight    func() error
+	Remember     func(profiles.Selection) error
+	Ready        func() bool
+	Install      func(context.Context, func(string)) error
+	Launch       func(context.Context, profiles.Selection) (Process, error)
+	Probe        func(context.Context, []string, int) probe.Report
 }
 
 type Request struct {
@@ -181,6 +182,10 @@ func (c *Controller) Start(req Request) error {
 	}
 	switch req.Action {
 	case "stop", "dns-off":
+	case "dns-port":
+		if !c.sys.Supported || c.sys.CheckDNSPort == nil {
+			return errors.New("Для системного DNS запустите Волну от имени администратора")
+		}
 	case "dns-ping":
 		if c.sys.PingDNS == nil {
 			return errors.New("Пинг DNS недоступен")
@@ -259,6 +264,19 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 	var preview catalog.Plan
 	var reference probe.Report
 	switch r.Action {
+	case "dns-port":
+		switch {
+		case c.state.Scope == "windows":
+			msg = "Порт 53 уже используется DNS Волны."
+		case c.sys.RetryDNSCleanup != nil:
+			err = errors.New("Сначала завершите очистку DNS. Перезапустите Волну от имени администратора.")
+		default:
+			var addr string
+			addr, err = c.sys.CheckDNSPort()
+			if err == nil {
+				msg = "Порт 53 доступен для TCP и UDP" + ": " + addr
+			}
+		}
 	case "dns-ping":
 		c.progress("Измеряем время ответа DNS…")
 		pings, err = c.sys.PingDNS(ctx)

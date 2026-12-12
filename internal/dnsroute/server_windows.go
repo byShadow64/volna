@@ -2,6 +2,7 @@ package dnsroute
 
 import (
 	"net"
+	"os"
 	"syscall"
 )
 
@@ -16,6 +17,6 @@ func dnsListenConfig() net.ListenConfig {
 		}); err != nil {
 			return err
 		}
-		return optErr
+		return os.NewSyscallError("setsockopt", optErr)
 	}}
 }

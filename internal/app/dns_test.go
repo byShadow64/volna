@@ -313,3 +313,36 @@ func TestDNSPingOfflineAndCancel(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestPortCheckRetainsActiveRulesAndClearsPreviousError(t *testing.T) {
+	calls := 0
+	c, _ := setup(t, System{Supported: true, SelectDNS: dnsPlan, EnableDNS: func(p catalog.Plan, scope string) (func() error, error) {
+		return func() error { return nil }, nil
+	}, CheckDNSPort: func() (string, error) {
+		calls++
+		if calls == 1 {
+			return "", errors.New("temporary conflict")
+		}
+		return "::1", nil
+	}})
+	begin(t, c, dnsRequest("browser", "google"))
+	finish(t, c)
+	test := Request{Action: "dns-port"}
+	begin(t, c, test)
+	if s := finish(t, c); s.Error != "temporary conflict" || s.Scope != "browser" {
+		t.Fatal(s)
+	}
+	begin(t, c, test)
+	if s := finish(t, c); s.Error != "" || !strings.Contains(s.Message, "::1") || s.Scope != "browser" || s.DNS["ai"].Provider != "google" {
+		t.Fatal(s)
+	}
+	begin(t, c, dnsRequest("windows", "google"))
+	finish(t, c)
+	begin(t, c, test)
+	if s := finish(t, c); s.Scope != "windows" || s.Error != "" || calls != 2 || !strings.Contains(s.Message, "53") {
+		t.Fatal(s, calls)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+}

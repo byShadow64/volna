@@ -294,6 +294,8 @@ namespace Volna
             bool valid = !Busy && Zones().Count != 0;
             Enable("DnsBrowser", !Busy);
             Enable("DnsWindows", !Busy);
+            Show("DnsPort", windowsDns && state.supported);
+            Enable("DnsPort", !Busy);
             Enable("AutoAll", !Busy);
             Enable("DnsTest", valid);
             Enable("DnsApply", valid && (!windowsDns || state.supported));
