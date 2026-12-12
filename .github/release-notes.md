@@ -1,34 +1,37 @@
-[**Волна 0.2.3 · Windows x64**](https://github.com/byShadow64/volna/releases/download/v0.2.3/Volna-0.2.3-windows-amd64.zip) · [SHA-256](https://github.com/byShadow64/volna/releases/download/v0.2.3/SHA256SUMS.txt) · [English guide](https://github.com/byShadow64/volna/blob/v0.2.3/README.en.md)
+[**Волна 0.2.4 · Windows x64**](https://github.com/byShadow64/volna/releases/download/v0.2.4/Volna-0.2.4-windows-amd64.zip) · [SHA-256](https://github.com/byShadow64/volna/releases/download/v0.2.4/SHA256SUMS.txt) · [English guide](https://github.com/byShadow64/volna/blob/v0.2.4/README.en.md)
 
-### DNS в Windows
+### Что изменилось
 
-- В разделе **DNS по категориям → Windows** нажмите **Авто для всех → Проверить и применить**. После автонастройки изменение одной категории сохраняет остальные активные категории.
-- Если все четыре адреса IPv4 недоступны на порту 53, Волна пробует локальный адрес `::1`. При полном отказе она повторяет попытку. Кнопка **Порт 53** проверяет TCP и UDP без смены DNS и показывает этап, код ошибки и PID, если он доступен.
-- При повторном подключении к провайдеру DNS в течение минуты Волна сначала пробует последний IP-адрес, прошедший проверку TLS.
+- Когда доступна новая версия, в верхней панели появляется **Обновить**. Индикатор закреплён в углу значка **?**. Перед перезапуском Волна показывает номер выпуска и запрашивает подтверждение.
+- При запуске от администратора включите **? → Обновления → Автопроверка**, чтобы получать уведомления о новых версиях. Установка требует подтверждения и выполняется без повышения прав.
+- Тема сохраняется между запусками. Длинные строки в результатах проверок переносятся. Окно учитывает масштаб Windows и свободное место над панелью задач.
+- После изменения списка сервисов Волна скрывает устаревшие рекомендации. Одинаковые советы по подключению объединены. Текст ошибки можно скопировать из уведомления.
+- После **Авто для всех** на вкладке DNS видны число выбранных категорий и ссылка на кнопки применения. При смене языка результаты проверки сохраняются.
 
-### ИИ, Discord и YouTube
+### Как установить
 
-- На вкладке **Обзор** включите **ИИ** вместе с **Discord** и нажмите **Автонастройка**. Волна подберёт маршруты по сервисам. Для ИИ проверяются ChatGPT и Claude. Отдельный VPN не требуется. IP-адрес и регион аккаунта остаются прежними.
-- Проверка сети различает запрос входа, проверку пользователя в браузере и ошибки соединения. Ответ по HTTPS не подтверждает доступ к конкретной модели, воспроизведение видео или качество звонка.
-- При подборе с нуля Волна повторно использует подтверждённый замер после смены DNS. С тремя сервисами это сокращает проверку на 18 запросов HTTPS. Финальное подтверждение профиля сохраняется.
-- Переключатель **? → Язык интерфейса** меняет язык приложения без остановки соединения.
+**В версиях 0.2.1–0.2.3** удерживайте **Shift** при открытии Волны. Нажмите **? → Обновления → Проверить**, при необходимости **Загрузить**, дождитесь загрузки и выберите **× → Остановить и закрыть**. Снова откройте Волну. Кнопка **Обновить** появится в 0.2.4, когда выйдет следующая версия.
 
-Для обновления с версии 0.2.1 или 0.2.2 откройте Волну без повышения прав, нажмите **? → Обновления → Проверить**, дождитесь загрузки и полностью закройте программу. При ручной установке сверьте SHA-256 и распакуйте весь архив в новую папку. Исполняемые файлы не подписаны.
+Для ручной установки сверьте SHA-256 и распакуйте архив целиком в новую папку. Исполняемые файлы без цифровой подписи.
 
-[Руководство](https://github.com/byShadow64/volna/blob/v0.2.3/README.md) · [История версий](https://github.com/byShadow64/volna/blob/v0.2.3/CHANGELOG.md)
+[Руководство](https://github.com/byShadow64/volna/blob/v0.2.4/README.md) · [История версий](https://github.com/byShadow64/volna/blob/v0.2.4/CHANGELOG.md)
 
-## English
+---
 
-[**Download Volna 0.2.3 for Windows x64**](https://github.com/byShadow64/volna/releases/download/v0.2.3/Volna-0.2.3-windows-amd64.zip) · [Checksums](https://github.com/byShadow64/volna/releases/download/v0.2.3/SHA256SUMS.txt)
+[**Download Volna 0.2.4 for Windows x64**](https://github.com/byShadow64/volna/releases/download/v0.2.4/Volna-0.2.4-windows-amd64.zip) · [Checksums](https://github.com/byShadow64/volna/releases/download/v0.2.4/SHA256SUMS.txt)
 
-- Choose **DNS by category → Windows → Auto for all → Check and apply** to assign providers to all five categories. Editing one category after auto-tuning now preserves the other active categories.
-- If all four IPv4 addresses are unavailable on port 53, Volna tries the local IPv6 address `::1`. It retries once if every address fails. **Port 53** checks TCP and UDP without changing DNS and reports the failing operation, error code and PID when available.
-- When reconnecting to a DNS provider within a minute, Volna tries the last IP address that passed TLS verification first.
-- Turn on **AI** and **Discord** in **Overview** and click **Auto-tune**. Volna tests each service separately. AI checks cover ChatGPT and Claude. Volna works without a VPN and keeps your public IP address and account region unchanged.
-- Network checks distinguish sign-in requests and browser verification from connection failures. An HTTPS response cannot confirm access to a model, video playback or call quality.
-- When no profile is active, Volna can reuse a successful post-DNS check. This saves 18 HTTPS requests with three services selected while keeping the final confirmation pass.
-- Switch between English and Russian under **? → Language** without disconnecting.
+### Changes
 
-To update from 0.2.1 or 0.2.2, open Volna with standard privileges, choose **? → Обновления → Проверить**, wait for the download and exit Volna completely. For a manual installation, verify the SHA-256 checksum and extract the entire ZIP into a new folder. The executables are unsigned.
+- The **Update** button appears in the header when a new release is available. The indicator stays in the corner of the help icon. The confirmation dialog shows the target version before restart.
+- If running as administrator, enable **? → Updates → Auto-check** to get release notifications. Installation requires confirmation and runs with standard privileges.
+- Volna remembers the theme. Long results wrap in narrow windows. Window sizing accounts for Windows scaling and the taskbar.
+- Changing the selected services hides stale recommendations. Repeated connection tips are grouped together. You can copy error messages from the notification bar.
+- After selecting automatic DNS for all categories, you can see the number of selected categories and jump to the apply controls. Switching languages preserves DNS test results.
 
-[English guide](https://github.com/byShadow64/volna/blob/v0.2.3/README.en.md) · [Report an issue](https://github.com/byShadow64/volna/issues/new?template=troubleshooting-en.yml)
+### Installation
+
+**From 0.2.1–0.2.3**, hold **Shift** while opening Volna. Click **? → Updates → Check**, then **Download** if prompted. Wait for the download to finish, choose **× → Stop and exit**, then reopen Volna. The new **Update** button will appear in 0.2.4 when a later version becomes available.
+
+To install manually, verify the SHA-256 checksum and extract the entire archive into a new folder. The executables are unsigned.
+
+[English guide](https://github.com/byShadow64/volna/blob/v0.2.4/README.en.md) · [Report an issue](https://github.com/byShadow64/volna/issues/new?template=troubleshooting-en.yml)
