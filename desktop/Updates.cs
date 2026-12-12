@@ -161,6 +161,7 @@ namespace Volna
                 updateRequest = request;
                 UpdateState(English.T("Проверка выпуска…"));
                 string message = null;
+                bool invalid = false;
 
                 try
                 {
@@ -195,13 +196,14 @@ namespace Volna
                 }
                 catch (OperationCanceledException) { message = English.T("Обновление отменено"); }
                 catch (TimeoutException) { message = English.T("GitHub не ответил вовремя"); }
+                catch (ReleaseFeed.VerificationFailure ex) { message = ex.Message; invalid = true; }
                 catch (InvalidOperationException ex) { message = ex.Message; }
                 catch (Exception) { message = English.T("Не удалось проверить обновление"); }
                 finally
                 {
                     if (request == updateRequest)
                     {
-                        if (!HasPreparedUpdate && downloading != null && message != UpdateProblem(InvalidRelease))
+                        if (!invalid && !HasPreparedUpdate && downloading != null && ReleaseFeed.OfferKey(downloading) != null)
                             manualOffer = downloading;
                         updateRequest = null;
                         downloading = null;

@@ -84,15 +84,19 @@ namespace Volna
                 token.ThrowIfCancellationRequested();
                 if (offered == null || offered.Version != expected)
                     throw new InvalidOperationException(English.T("Выпуск изменился. Проверьте обновления заново."));
+                // Keep the offer available after a transient failure. Every
+                // attempt revalidates the original metadata before downloading.
                 original = offered;
-                offered = null;
             }
-            return await Guarded(90, token, async (client, ct) =>
+            var package = await Guarded(90, token, async (client, ct) =>
             {
                 var release = await FetchRelease(client, ct).ConfigureAwait(false);
                 CheckOffer(original, release, current, expected);
                 return await DownloadImages(client, release, ct).ConfigureAwait(false);
             }).ConfigureAwait(false);
+            lock (OfferLock)
+                if (ReferenceEquals(offered, original)) offered = null;
+            return package;
         }
 
         private static async Task<UpdatePayload> DownloadImages(HttpClient client, Release release, CancellationToken ct)

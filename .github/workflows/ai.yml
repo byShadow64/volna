@@ -26,3 +26,15 @@ jobs:
       - name: Verify the AI window and OpenSSH lifecycle on loopback as a standard user
         shell: powershell
         run: ./scripts/check-ai-session.ps1
+
+  editors:
+    if: github.repository == 'byShadow64/volna' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check signed desktop editors with a temporary profile
+        shell: powershell
+        run: ./scripts/check-ai-editors.ps1

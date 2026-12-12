@@ -47,6 +47,7 @@ namespace Volna
                 {
                     var dialog = CreateProgressDialog(target);
                     string problem = null;
+                    bool invalid = false;
                     dialog.Closing += (_, e) => { if (!ready) request.Cancel(); };
                     Task prepare = null;
                     async Task Prepare()
@@ -73,6 +74,7 @@ namespace Volna
                         }
                         catch (OperationCanceledException) { }
                         catch (TimeoutException) { problem = UpdateProblem(DownloadTimedOut); }
+                        catch (ReleaseFeed.VerificationFailure ex) { problem = ex.Message; invalid = true; }
                         catch (InvalidOperationException ex) { problem = ex.Message; }
                         catch (Exception) { problem = UpdateProblem(0); }
                         finally { if (dialog.IsVisible) dialog.Close(); }
@@ -86,7 +88,7 @@ namespace Volna
                         preparedLink = null;
                         if (!ready)
                         {
-                            manualOffer = problem == UpdateProblem(InvalidRelease) ? null : target;
+                            manualOffer = !invalid && ReleaseFeed.OfferKey(target) != null ? target : null;
                             pendingUpdate = null;
                         }
                         Navigate("Help");
@@ -157,7 +159,7 @@ namespace Volna
         internal static Task<UpdateLink> PrepareAsUser(string key, CancellationToken cancel, bool simulateElevatedShell)
         {
             if (key == null || !System.Text.RegularExpressions.Regex.IsMatch(key, @"\A[a-f0-9]{64}\z"))
-                throw new InvalidOperationException(UpdateProblem(InvalidRelease));
+                throw new ReleaseFeed.VerificationFailure();
             return OpenHelper("--prepare " + key + " ", false, cancel, simulateElevatedShell);
         }
     }

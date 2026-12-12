@@ -65,6 +65,7 @@ namespace Volna
                     if (simulateElevatedShell && attempt == 0 && code != NeedStandardUser)
                         throw new InvalidOperationException("The first worker did not report elevation.");
                     if (code == ReadyToInstall) return link;
+                    if (code == InvalidRelease) throw new ReleaseFeed.VerificationFailure();
                     if (attempt != 0 || code != NeedStandardUser)
                         throw new InvalidOperationException(UpdateProblem(code));
                 }

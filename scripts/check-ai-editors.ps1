@@ -38,7 +38,9 @@ function Get-EditorDigest([string]$Image, [string]$Name, [string]$Publisher, [st
     try {
         $lock = [IO.File]::OpenRead($Image)
         $stage = 'Authenticode'
-        $sig = Get-AuthenticodeSignature -LiteralPath $Image -ErrorAction Stop
+        # Windows PowerShell 5.1 supports -FilePath across all runner images.
+        if ([Management.Automation.WildcardPattern]::ContainsWildcardCharacters($Image)) { throw 'Unexpected wildcard.' }
+        $sig = Get-AuthenticodeSignature -FilePath $Image -ErrorAction Stop
         $status = [int]$sig.Status
         if ($sig.Status -ne 'Valid' -or !$sig.SignerCertificate) { throw 'Invalid signature.' }
         $stage = 'publisher'
@@ -55,7 +57,10 @@ function Get-EditorDigest([string]$Image, [string]$Name, [string]$Publisher, [st
         # Only the fixed check name, signature status and numeric system
         # error are public. Do not copy exception text, paths or names.
         $hr = $_.Exception.GetBaseException().HResult.ToString('X8')
-        throw "Editor verification failed at $Name $stage (signature=$status, HRESULT=0x$hr)."
+        $reason = $_.Exception.GetBaseException().GetType().Name
+        $code = ($_.FullyQualifiedErrorId -split ',')[0]
+        if ($code -cnotmatch '\A[A-Za-z0-9._]{1,90}\z') { $code = 'unknown' }
+        throw "Editor verification failed at $Name $stage (signature=$status, HRESULT=0x$hr, $reason, $code)."
     } finally {
         if ($lock) { $lock.Dispose() }
     }
@@ -137,7 +142,11 @@ function Invoke-EditorCheck {
             throw 'Still elevated.'
         }
         $stage = 'verified input'
-        $images = [IO.File]::ReadAllLines((Join-Path $PSScriptRoot 'images.txt'))
+        $inputFile = [IO.File]::Open((Join-Path $PSScriptRoot 'images.txt'), 'Open', 'Read', 'ReadWrite')
+        try {
+            $reader = [IO.StreamReader]::new($inputFile)
+            try { $images = $reader.ReadToEnd().Split("`n") } finally { $reader.Dispose() }
+        } finally { $inputFile.Dispose() }
         if ($images.Length -notin 2,4) { throw 'Missing verified image.' }
         Test-EditorWindow $images[0] 'VSCode' $images[1]
         if ($images.Length -eq 4) {
@@ -157,6 +166,7 @@ function Invoke-EditorCheck {
 
 $root = Join-Path $env:LOCALAPPDATA ('volna-editors-' + [Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $root
+$manifest = $null
 try {
     $code = Find-Editor 'Microsoft VS Code\Code.exe'
     if (!$code) {
@@ -176,7 +186,11 @@ try {
         $digest = Get-EditorDigest $cursor 'Cursor' 'Anysphere, Inc.' @('Cursor')
         $images += @($cursor, $digest)
     }
-    [IO.File]::WriteAllLines((Join-Path $root 'images.txt'), [string[]]$images)
+    # Allow the restricted process to read the manifest, never to rewrite it.
+    $manifest = [IO.File]::Open((Join-Path $root 'images.txt'), 'CreateNew', 'Write', 'Read')
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($images -join "`n"))
+    $manifest.Write($bytes, 0, $bytes.Length)
+    $manifest.Flush()
     $test = Join-Path $root 'check.ps1'
     $file = Join-Path $root 'result.txt'
     [IO.File]::WriteAllText($test, ${function:Invoke-EditorCheck}.ToString())
@@ -207,6 +221,7 @@ try {
         Write-Host 'SKIP | Cursor not installed. No official Windows portable build is listed.'
     }
 } finally {
+    if ($manifest) { $manifest.Dispose() }
     # Give Electron subprocesses and the restricted PowerShell time to release the profile.
     for ($i = 0; $i -lt 12; $i++) {
         try { [IO.Directory]::Delete($root, $true); break }
