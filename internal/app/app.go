@@ -48,6 +48,7 @@ type Measurement struct {
 const Direct = "direct"
 
 type State struct {
+	Preview      catalog.Plan        `json:"preview"`
 	DNS          catalog.Plan        `json:"dns"`
 	Scope        string              `json:"scope"`
 	Proxy        bool                `json:"proxy"`
@@ -126,7 +127,7 @@ func (c *Controller) Start(req Request) error {
 	}
 	c.reapLocked()
 	if req.Action == "cancel" {
-		if c.state.Busy == "dns" || c.state.Busy == "tune" || c.state.Busy == "reference" || c.state.Busy == "compare" || c.state.Busy == "check" || c.state.Busy == "install" || c.state.Busy == "recover" {
+		if c.state.Busy == "dns-test" || c.state.Busy == "dns" || c.state.Busy == "tune" || c.state.Busy == "reference" || c.state.Busy == "compare" || c.state.Busy == "check" || c.state.Busy == "install" || c.state.Busy == "recover" {
 			c.cancel()
 			c.state.Progress = "Отмена операции…"
 		}
@@ -137,14 +138,14 @@ func (c *Controller) Start(req Request) error {
 	}
 	switch req.Action {
 	case "stop", "dns-off":
-	case "dns":
+	case "dns", "dns-test":
 		if err := catalog.Validate(req.DNS); err != nil {
 			return err
 		}
 		if c.sys.SelectDNS == nil || c.sys.EnableDNS == nil {
 			return errors.New("DNS недоступен")
 		}
-		if req.Scope != "browser" && (req.Scope != "windows" || !c.state.Supported) {
+		if req.Action == "dns" && req.Scope != "browser" && (req.Scope != "windows" || !c.state.Supported) {
 			return errors.New("Для системного DNS запустите Волну от имени администратора")
 		}
 	case "install":
@@ -172,6 +173,9 @@ func (c *Controller) Start(req Request) error {
 		return errors.New("Неизвестная команда")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	if req.Action == "dns-test" || req.Action == "dns" || req.Action == "dns-off" {
+		c.state.Preview = nil
+	}
 	if req.Action == "start" {
 		c.restarted = false
 	}
@@ -196,6 +200,14 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 	var err error
 	var msg string
 	switch r.Action {
+	case "dns-test":
+		c.progress("Проверяем DNS без изменения настроек…")
+		var preview catalog.Plan
+		preview, err = c.sys.SelectDNS(ctx, r.DNS)
+		if err == nil && ctx.Err() == nil {
+			c.update(func(s *State) { s.Preview = preview })
+			msg = "Проверка DNS завершена. Настройки не изменены."
+		}
 	case "dns":
 		err = c.configureDNS(ctx, r)
 		msg = "DNS по категориям включён"

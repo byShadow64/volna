@@ -189,3 +189,16 @@ func TestDNSCancelWhileSelecting(t *testing.T) {
 		})
 	}
 }
+
+func TestDNSPreviewDoesNotModifySystem(t *testing.T) {
+	c, _ := setup(t, System{SelectDNS: dnsPlan, EnableDNS: func(p catalog.Plan, scope string) (func() error, error) {
+		t.Error("test activated DNS")
+		return nil, errors.New("unexpected activation")
+	}})
+	req := dnsRequest("windows", "google")
+	req.Action = "dns-test"
+	begin(t, c, req)
+	if s := finish(t, c); s.DNS != nil || s.Preview["ai"].Provider != "google" || s.Error != "" {
+		t.Fatal(s)
+	}
+}

@@ -180,3 +180,10 @@ dialog form{float:right;margin:-5px -5px 0 10px}
 .dns-line details{margin-top:3px}
 .dns-line summary{line-height:1.55}
 @media(max-width:380px){.hero .info{min-width:0}#tuneButton{font-size:12px;padding:0 6px;gap:4px}}
+.trial{display:block;color:var(--muted);font-size:11px}
+.impact{margin-top:12px;padding:12px;font-size:13px;border-radius:10px;display:grid;grid-template-columns:auto 1fr;gap:6px;color:var(--ok);background:var(--sub)}
+.impact span{text-align:right}
+.dns-actions{gap:9px}
+.dns-actions #dnsOff{margin-right:auto}
+@media(max-width:850px){.dns-actions button{padding:0 10px}}
+@media(max-width:720px){.dns-actions #dnsOff{margin-right:0}}

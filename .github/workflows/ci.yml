@@ -26,6 +26,11 @@ jobs:
           cache: false
       - run: go vet ./...
       - run: go test ./...
+      - name: Test temporary Windows DNS rules for a reserved .test zone
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted' && github.event_name == 'push'
+        env:
+          VOLNA_NRPT_TEST: '1'
+        run: go test -count=1 -run TestHostedWindowsPolicy -v ./internal/dnsroute
       - name: Validate profiles with the official Windows engine
         if: runner.os == 'Windows'
         shell: pwsh

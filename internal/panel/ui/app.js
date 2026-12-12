@@ -13,7 +13,7 @@ let error = '', lastReport = '', inspected = 0;
 const selected = () => services.filter(id => $(id).checked);
 const smart = id => id==='smart-browser'||id==='smart-system';
 const activeNative = id => id==='smart-browser'||state.Native.some(opt => opt.id === id);
-let plan, scope='browser', dnsVisible=false;
+let tuneRequested=false, plan, scope='browser', dnsVisible=false;
 const providers = {off:'Не менять',auto:'Авто',google:'Google',cloudflare:'Cloudflare',quad9:'Quad9'};
 const zones = () => Object.fromEntries(state.categories.map(c=>[c.id,$('zone-'+c.id).value]).filter(([,v])=>v!=='off'));
 const routeText = p => p.services.map(id=>labels[id]+' · '+(p.routes[id]==='direct'?'напрямую':nameOf(p.routes[id]))).join('     /     ');
@@ -108,14 +108,14 @@ function controls() {
   $('open').disabled = busy;
   $('pac').textContent = state.pac ? 'PAC · '+state.pac : '';
   $('running').querySelector('b').textContent = $('open').hidden ? 'Укажите адрес PAC в отдельном профиле браузера' : 'Отдельное окно браузера';
-  $('referenceButton').disabled=busy || invalid || !!active;
-  $('referenceButton').title=active?'Сначала остановите профиль Волны':'Запомнить доступность и время отклика без Волны';
-  const notice = error || state.error || state.progress || (invalid ? 'Выберите хотя бы один сервис.' :
+  $('referenceButton').disabled=busy || invalid || !!active || !!state.dns;
+  $('referenceButton').title=state.dns?'Сначала отключите DNS Волны':active?'Сначала остановите профиль Волны':'Запомнить доступность и время отклика без Волны';
+  const notice = error || state.error || state.progress || (dnsVisible ? state.message : invalid ? 'Выберите хотя бы один сервис.' :
     changed && canStart ? 'Нажмите «Применить», чтобы сменить настройки.' : state.message);
   $('notice').hidden = !notice;
   $('notice').classList.toggle('error',!!(state.error || error));
   $('notice').querySelector('span').textContent = notice;
-  $('cancel').hidden = !['tune','dns','check','compare','install','recover','reference'].includes(state.busy);
+  $('cancel').hidden = !['dns-test','tune','dns','check','compare','install','recover','reference'].includes(state.busy);
 }
 
 function resultRow(result) {
@@ -126,9 +126,12 @@ function resultRow(result) {
     mark.classList.add(result.ok ? 'good':'bad');
     mark.append(icon(result.ok ? 'ok':'close'));
     row.title = result.detail;
+    if (result.attempts>1) row.title += ' · Самый медленный ответ '+(result.tailMs?result.tailMs+' мс':'—');
     label = result.ok ? result.ms+' мс' : result.detail.split(' · ').pop();
   } else mark.textContent = '–';
-  row.append(mark,node('span','',result.host),node('span','',label));
+  const title=node('span','',result.host);
+  if(result.attempts>1) title.append(node('small','trial',result.successes+' из '+result.attempts+' успешно'+(result.tailMs?' · до '+result.tailMs+' мс':'')));
+  row.append(mark,title,node('span','',label));
   return row;
 }
 
@@ -169,10 +172,27 @@ function results() {
       details.append(node('summary','','Адреса · '+nameOf(selectedReport.profile)), ...selectedReport.results.map(resultRow));
       area.append(details);
     }
-    $('caption').textContent = smart(state.best) && state.plan ? routeText(state.plan) : !state.best ? 'По три запроса на адрес. Сравниваем доступность и медианное время ответа.'
+    $('caption').textContent = smart(state.best) && state.plan ? routeText(state.plan) : !state.best ? 'Нажмите на строку для просмотра ответов и времени каждого адреса.'
       : state.best==='none' ? 'Ни один адрес не ответил стабильно. Проверьте подключение и DNS.'
       : state.best==='direct' ? 'Профили не дали устойчивого преимущества перед подключением без Волны.'
       : 'Рекомендуем профиль «'+nameOf(state.best)+'».';
+    if (smart(state.best)) {
+      const after=list.find(m=>m.profile===state.best);
+      const before=list.find(m=>m.profile==='verify-direct');
+      if (before && after) {
+        const impact=node('div','impact');
+        for (const id of state.plan.services) {
+          const metricOf = report => {
+            const rows=report.results.filter(r=>r.service===id);
+            const good=rows.filter(r=>r.ok);
+            const latency=good.length ? Math.round(good.reduce((s,r)=>s+r.ms,0)/good.length)+' мс' : '—';
+            return rows.reduce((s,r)=>s+r.successes,0)+'/'+rows.reduce((s,r)=>s+r.attempts,0)+' · '+latency;
+          };
+          impact.append(node('b','',labels[id]),node('span','',metricOf(before)+' → '+metricOf(after)));
+        }
+        area.append(impact);
+      }
+    }
     if (state.best && !smart(state.best) && !['none','direct'].includes(state.best) && !state.busy) {
       const apply=node('button','small','Применить рекомендацию');
       apply.onclick = () => {
@@ -233,9 +253,12 @@ function displayDNS(){
     : 'В отдельном окне Волны. После смены категорий закройте все такие окна и откройте заново.';
   for(const c of state.categories){
     const row=state.dns?.[c.id];
+    const test=state.preview?.[c.id];
     $('answer-'+c.id).textContent=row? [providers[row.provider],row.ms+' мс',row.passed+'/'+row.total,state.scope==='windows'?'Windows':'Браузер'].join(' · '):'';
+    if (test) $('answer-'+c.id).textContent+=(row?'  /  ':'')+'Проверка · '+providers[test.provider]+' · '+test.ms+' мс · '+test.passed+'/'+test.total;
     $('zone-'+c.id).disabled=busy;
   }
+  $('dnsTest').disabled=busy || !Object.keys(zones()).length;
   $('dnsApply').disabled=busy || (windows&&!state.supported) || !Object.keys(zones()).length;
   $('dnsOff').disabled=busy || !state.dns;
   for (const id of ['dnsWindows','dnsBrowser','chooseAll']) $(id).disabled=busy;
@@ -256,7 +279,7 @@ async function request(action) {
     const profile=$('profile').value;
     const data={action,profile,services:selected()};
     if (smart(profile)&&eligible()) data.routes=plan.routes;
-    if (action==='dns') { data.dns=zones(); data.scope=scope; }
+    if (action==='dns' || action==='dns-test') { data.dns=zones(); data.scope=scope; }
     init.body=JSON.stringify(data);
   }
   const res=await fetch(action?'/api/action':'/api/state',init);
@@ -279,6 +302,7 @@ async function act(action) {
   pending=true;
   generation++;
   error='';
+  if (action==='tune') tuneRequested=true;
   render();
   try {
     const next=await request(action);
@@ -295,7 +319,10 @@ async function act(action) {
 }
 
 function adoptPlan(){
-  if (state.plan && JSON.stringify(state.plan)!==JSON.stringify(plan)){
+  if (state.busy) return;
+  const applied=tuneRequested && smart(state.best);
+  tuneRequested=false;
+  if (state.plan && (applied || JSON.stringify(state.plan)!==JSON.stringify(plan))){
     plan=state.plan;
     for(const id of services) $(id).checked=plan.services.includes(id);
     choose(activeNative(plan.profile),plan.profile);
@@ -338,6 +365,7 @@ $('dnsBrowser').onclick=()=>{scope='browser';render();};
 $('dnsWindows').onclick=()=>{scope='windows';render();};
 $('chooseAll').onclick=()=>{for(const c of state.categories) $('zone-'+c.id).value='auto';render();};
 $('dnsApply').onclick=()=>act('dns');
+$('dnsTest').onclick=()=>act('dns-test');
 $('dnsOff').onclick=()=>act('dns-off');
 $('powerButton').onclick=()=>act($('powerButton').dataset.action);
 $('checkButton').onclick=()=>act('check');
