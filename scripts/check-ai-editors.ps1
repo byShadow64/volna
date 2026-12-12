@@ -9,6 +9,11 @@ if ($PSVersionTable.PSEdition -ne 'Desktop' -or ![Environment]::Is64BitProcess -
     throw 'This manual check requires Windows PowerShell on a GitHub-hosted Windows x64 runner.'
 }
 
+# When Python starts 5.1 from a PowerShell 7 environment, inherited module
+# directories may point to incompatible editions of the security cmdlets.
+$env:PSModulePath = Join-Path $PSHOME 'Modules'
+Import-Module Microsoft.PowerShell.Security -ErrorAction Stop
+
 function Find-Editor([string]$Relative) {
     foreach ($base in @($env:ProgramFiles, (Join-Path $env:LOCALAPPDATA 'Programs'))) {
         $image = Join-Path $base $Relative

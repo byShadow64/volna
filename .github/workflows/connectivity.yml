@@ -67,6 +67,9 @@ jobs:
       - name: Prepare Edge test client
         run: 'python -m pip install --only-binary=:all: --disable-pip-version-check playwright==1.56.0'
       - name: Exercise released core, real DNS and Edge in a temporary profile
+        # The editor and app checks use Windows PowerShell modules, including
+        # the built-in Microsoft.PowerShell.Security Authenticode cmdlet.
+        shell: powershell
         env:
           VOLNA_LIVE_SYSTEM: ${{ inputs.system }}
           VOLNA_TEST_CLIENTS: ${{ inputs.system && inputs.clients }}
