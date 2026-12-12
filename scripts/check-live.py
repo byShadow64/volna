@@ -75,10 +75,70 @@ def capture(results, label, state):
                        f"{row['successes']}/{row['attempts']} · {row['ms']} ms · {row['detail']}")
 
 
+def playback(context, results, pac=None):
+    """Same public Player API demo clip with and without Volna, no account."""
+    page = context.new_page()
+    label = "YouTube playback / " + ("Volna" if pac else "baseline")
+    try:
+        # Keep consent, login, rate limits and ads intact. Do not collect page
+        # text, cookies, device identifiers or signed media URLs in CI logs.
+        resp = page.goto("https://www.youtube.com/watch?v=M7lc1UVf-VE",
+                         wait_until="domcontentloaded", timeout=20000)
+        remote = resp.server_addr() or {}
+        routed = remote.get("ipAddress") == "127.0.0.1" and pac and remote.get("port") == urlsplit(pac).port
+        result = page.evaluate("""async () => {
+            const wait = ms => new Promise(resolve => setTimeout(resolve,ms));
+            if (location.hostname !== "www.youtube.com") return "redirected";
+            const start = () => document.querySelector("#movie_player video");
+            let first, frames, requested=false;
+            for (let n=0; n<36; ++n) {
+                await wait(500);
+                const player = document.querySelector("#movie_player");
+                if (!player) continue;
+                if (player.classList.contains("ad-showing")) return "advertisement";
+                const error = (player.querySelector(".ytp-error, .ytp-error-content-wrap")?.innerText || "").toLowerCase();
+                if (error.includes("bot") || error.includes("robot")) return "human verification required";
+                if (error.includes("sign in")) return "sign-in required";
+                if (error.includes("unavailable")) return "video unavailable";
+                if (error.trim()) return "player reports an error";
+                const video = start();
+                if (!video) continue;
+                if (video.error) return "media error " + video.error.code;
+                if (!requested) {
+                    requested=true;
+                    video.muted=true;
+                    first=video.currentTime;
+                    frames=video.getVideoPlaybackQuality().totalVideoFrames;
+                    video.play().catch(() => {});
+                }
+                if (!video.paused && video.videoWidth && video.currentTime-first>=3 &&
+                    video.getVideoPlaybackQuality().totalVideoFrames-frames>25) return "3 seconds decoded";
+            }
+            if (document.querySelector("ytd-enforcement-message-view-model")) return "interstitial";
+            const v = start();
+            if (!v) return "missing player";
+            return "no playback, readyState=" + v.readyState + ", networkState=" + v.networkState +
+                ", paused=" + v.paused;
+        }""")
+        results.record(label, result == "3 seconds decoded" and (not pac or bool(routed)),
+                       f"Page HTTP {resp.status}, {result}" + (f", PAC route={bool(routed)}" if pac else ""))
+    except BrowserError as error:
+        results.record(label, False, type(error).__name__)
+    finally:
+        page.close()
+
+
 def browser_check(results, pac):
     if not re.fullmatch(r"http://127[.]0[.]0[.]1:[1-9][0-9]{0,4}/volna[.]pac", pac):
         raise RuntimeError("Invalid PAC URL")
     with sync_playwright() as pw:
+        baseline = pw.chromium.launch(channel="msedge", headless=True, chromium_sandbox=True,
+                                      args=["--disable-quic", "--no-first-run",
+                                            "--no-default-browser-check", "--disable-background-mode"])
+        try:
+            playback(baseline.new_context(), results)
+        finally:
+            baseline.close()
         browser = pw.chromium.launch(channel="msedge", headless=True, chromium_sandbox=True,
                                      args=["--proxy-pac-url=" + pac, "--disable-quic",
                                            "--no-first-run", "--no-default-browser-check",
@@ -121,36 +181,7 @@ def browser_check(results, pac):
             finally:
                 page.close()
 
-            page = context.new_page()
-            try:
-                # Public YouTube Player API demo clip. Do not interact with consent,
-                # account prompts, challenge pages or ads. Require advancing frames.
-                resp = page.goto("https://www.youtube.com/watch?v=M7lc1UVf-VE",
-                                 wait_until="domcontentloaded", timeout=20000)
-                remote = resp.server_addr() or {}
-                routed = remote.get("ipAddress") == "127.0.0.1" and remote.get("port") == urlsplit(pac).port
-                played = page.evaluate("""async () => {
-                    for (let n=0; n<30 && !document.querySelector("video"); ++n)
-                        await new Promise(resolve => setTimeout(resolve,200));
-                    const v = document.querySelector("#movie_player:not(.ad-showing) video");
-                    if (!v || location.hostname !== "www.youtube.com") return false;
-                    v.muted = true;
-                    const first = v.currentTime;
-                    v.play().catch(() => {});
-                    for (let n=0; n<24; ++n) {
-                        await new Promise(resolve => setTimeout(resolve,500));
-                        if (!v.isConnected || document.querySelector(".ad-showing")) return false;
-                        if (!v.paused && v.videoWidth && v.currentTime >= first+3 &&
-                            v.getVideoPlaybackQuality().totalVideoFrames > 25) return true;
-                    }
-                    return false;
-                }""")
-                results.record("YouTube playback", played and routed,
-                               f"Page HTTP {resp.status}, PAC route={routed}, decoded 3 seconds={played}")
-            except BrowserError as error:
-                results.record("YouTube playback", False, type(error).__name__)
-            finally:
-                page.close()
+            playback(context, results, pac)
         finally:
             browser.close()
 
