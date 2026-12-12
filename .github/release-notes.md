@@ -1,37 +1,37 @@
-[**Волна 0.2.5 · Windows x64**](https://github.com/byShadow64/volna/releases/download/v0.2.5/Volna-0.2.5-windows-amd64.zip) · [SHA-256](https://github.com/byShadow64/volna/releases/download/v0.2.5/SHA256SUMS.txt) · [English guide](https://github.com/byShadow64/volna/blob/v0.2.5/README.en.md)
+[**Волна 0.2.6 · Windows x64**](https://github.com/byShadow64/volna/releases/download/v0.2.6/Volna-0.2.6-windows-amd64.zip) · [SHA-256](https://github.com/byShadow64/volna/releases/download/v0.2.6/SHA256SUMS.txt) · [English guide](https://github.com/byShadow64/volna/blob/v0.2.6/README.en.md)
 
-### Повторная автонастройка
+### Если после «Обновить» осталась версия 0.2.4 или 0.2.5
 
-В течение 10 минут после успешного полного подбора нажмите **Автонастройка** ещё раз. Волна проверит каждый адрес трижды. Если все ответы получены и задержки стабильны, подключение продолжит работать без перезапуска. Для трёх выбранных сервисов это 18 HTTPS-запросов.
+Установите 0.2.6 вручную один раз. В старой версии ещё работает прежний установщик.
 
-При потере ответа, заметном замедлении или смене сети Волна выполнит полный подбор. Для принудительного полного подбора удерживайте **Shift** и нажмите **Автонастройка**. Во время полного подбора возможны краткие разрывы.
+1. Если включён автозапуск, выключите его в старой копии. Закройте все экземпляры Волны через **Остановить и закрыть**, включая окно в трее.
+2. Скачайте ZIP по ссылке выше, [сверьте SHA-256](https://github.com/byShadow64/volna/blob/v0.2.6/SECURITY.md#установка-и-права) и распакуйте весь архив в новую локальную папку. Исполняемые файлы без цифровой подписи.
+3. Откройте **Volna.exe** из новой папки. Убедитесь, что рядом с названием указано **v0.2.6**. Обновите ярлык и при необходимости снова включите автозапуск.
 
-### Стабильность
+### Что изменилось
 
-- При выборе профиля Волна учитывает исходное качество связи, потери на самом нестабильном адресе и худшее время отклика. Повторный запуск того же профиля сохраняет открытые соединения.
-- Если DNS в двух раундах заметно замедляет один из сайтов категории, автоматический подбор исключает такой сервер из основного и резервного вариантов.
-- В Windows одновременные повторы одного DNS-запроса могут получить уже ожидаемый ответ. В браузере при смене IP-адреса сайта Волна может сразу использовать свежий адрес из параллельного запроса.
+- При обновлении из окна администратора установщик загружает и проверяет выпуск с обычными правами, пока работают профиль и DNS. Второе окно старой версии больше не открывается.
+- До отключения проверяются права на запись и целостность загрузки. Если проверка не удалась, приложение остаётся открытым. Результат виден в разделе **? → Обновления**.
+- Установщик сверяет номер версии перед заменой файлов. После перезапуска Волна подтверждает запуск новой версии и её ядра.
 
-**Для обновления с 0.2.4** откройте **? → Обновления → Проверить**. Нажмите **Обновить** и подтвердите перезапуск. При ручной установке сверьте SHA-256 и распакуйте весь архив в новую папку. Исполняемые файлы без цифровой подписи.
-
-[Руководство](https://github.com/byShadow64/volna/blob/v0.2.5/README.md) · [Критерии подбора и тесты](https://github.com/byShadow64/volna/blob/v0.2.5/docs/ARCHITECTURE.md) · [История версий](https://github.com/byShadow64/volna/blob/v0.2.5/CHANGELOG.md)
+[Руководство](https://github.com/byShadow64/volna/blob/v0.2.6/README.md) · [История версий](https://github.com/byShadow64/volna/blob/v0.2.6/CHANGELOG.md)
 
 ---
 
-[**Download Volna 0.2.5 for Windows x64**](https://github.com/byShadow64/volna/releases/download/v0.2.5/Volna-0.2.5-windows-amd64.zip) · [Checksums](https://github.com/byShadow64/volna/releases/download/v0.2.5/SHA256SUMS.txt)
+[**Download Volna 0.2.6 for Windows x64**](https://github.com/byShadow64/volna/releases/download/v0.2.6/Volna-0.2.6-windows-amd64.zip) · [Checksums](https://github.com/byShadow64/volna/releases/download/v0.2.6/SHA256SUMS.txt)
 
-### Repeat auto-tune
+### If Update reopened 0.2.4 or 0.2.5
 
-Click **Auto-tune** again within 10 minutes of a successful full evaluation. Volna checks each URL three times. If all requests succeed with stable latency, the connection stays active without restarting. With all three services selected, this takes 18 HTTPS requests.
+Use a one-time manual installation. Older versions still use the previous updater.
 
-A missed response, a significant slowdown or a network change triggers a full evaluation. Hold **Shift** and click **Auto-tune** to force a full evaluation. Connections may drop briefly during a full evaluation.
+1. Disable launch at sign-in if enabled. Choose **Stop and exit** in every copy of Volna, including tray instances.
+2. Download the ZIP above, [verify SHA-256](https://github.com/byShadow64/volna/blob/v0.2.6/SECURITY.md#установка-и-права) and extract the entire archive into a new local folder. The executables are unsigned.
+3. Start **Volna.exe** from that folder and check for **v0.2.6** next to the app name. Update your shortcut and restore launch at sign-in if needed.
 
-### Reliability
+### Changes
 
-- Profile selection considers initial connection quality, losses on the least reliable endpoint and worst response time. Starting the same profile again preserves open connections.
-- If a DNS provider slows down either test hostname in both rounds, auto-tune excludes it from both primary and backup choices.
-- In Windows, concurrent retries for the same DNS query can share a pending response. In browser mode, pending connections can use a fresh address from another lookup when the site's IP address changes.
+- Updates initiated from an administrator window now download and verify the release with standard privileges while the profile and DNS are still active. The old desktop no longer opens a second time.
+- Volna checks write access and download integrity before disconnecting. If verification fails, the app stays open. Check **? → Updates** for details.
+- The installer checks the version before replacing either file. After restarting, Volna confirms that the updated app and core have started.
 
-**From 0.2.4**, open **? → Updates → Check**, click **Update** and confirm the restart. To install manually, verify the SHA-256 checksum and extract the entire archive into a new folder. The executables are unsigned.
-
-[English guide](https://github.com/byShadow64/volna/blob/v0.2.5/README.en.md) · [Report an issue](https://github.com/byShadow64/volna/issues/new?template=troubleshooting-en.yml)
+[English guide](https://github.com/byShadow64/volna/blob/v0.2.6/README.en.md) · [Report an issue](https://github.com/byShadow64/volna/issues/new?template=troubleshooting-en.yml)

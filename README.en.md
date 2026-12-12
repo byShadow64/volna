@@ -28,13 +28,13 @@
   <img src="docs/panel-en.png" width="100%" alt="Volna overview with service selection and network checks">
 </picture>
 
-[Latest release notes](https://github.com/byShadow64/volna/releases/latest) · [What changed in 0.2.5](CHANGELOG.md) · [0.2.2 audit results](https://github.com/byShadow64/volna/blob/v0.2.2/docs/AUDIT-0.2.2.md)
+[Latest release notes](https://github.com/byShadow64/volna/releases/latest) · [What changed in 0.2.6](CHANGELOG.md) · [0.2.2 audit results](https://github.com/byShadow64/volna/blob/v0.2.2/docs/AUDIT-0.2.2.md)
 
 ## Quick start
 
 Volna supports Windows 10 x64 (version 1903 or later) and Windows 11 x64. You need .NET Framework 4.8 or 4.8.1.
 
-1. Download `Volna-0.2.5-windows-amd64.zip` and `SHA256SUMS.txt` from the [latest release](https://github.com/byShadow64/volna/releases/latest). [Verify the ZIP file’s SHA-256 checksum](SECURITY.md#установка-и-права). The executables are unsigned.
+1. Download `Volna-0.2.6-windows-amd64.zip` and `SHA256SUMS.txt` from the [latest release](https://github.com/byShadow64/volna/releases/latest). [Verify the ZIP file’s SHA-256 checksum](SECURITY.md#установка-и-права). The executables are unsigned.
 2. **Extract the entire ZIP** into a new folder. Keep `Volna.exe` next to the `app` folder. When you open `Volna.exe`, Windows asks for administrator privileges. Choose **No** for a separate browser window, or hold **Shift** while opening Volna to skip the prompt. Choose **Yes** for [System mode](#system-mode) or Windows DNS rules.
 3. To switch between **Russian** and **English**, open **? → Settings & help → Language**.
 4. On the **Overview** tab, choose **Browser**. YouTube and Discord are selected by default. Turn on **AI** if you want to include AI services, then click **Auto-tune**. To start manually, choose a profile and click **Enable**. Hover over the profile to see its description.
@@ -201,7 +201,9 @@ Volna tries `127.0.0.1` through `127.0.0.4`, then `::1`. If every address fails,
 
 ## Updates
 
-When **Update** appears, click it and confirm the restart. Volna stops the profile, removes its DNS rules and reopens without administrator rights. Reconnect manually after installation.
+Click **Update** and confirm the restart. Volna checks access to the app folder, downloads the release and verifies its checksums while your connection stays active. If anything fails, see **? → Updates**. After verification, Volna stops the profile, removes its DNS rules and restarts with standard privileges. Reconnect manually.
+
+**If 0.2.4 or 0.2.5 reopens the old window**, check **? → Updates**. If the version stays the same, use **× → Stop and exit** in every copy, including tray instances. Download the [latest release](https://github.com/byShadow64/volna/releases/latest), [verify SHA-256](SECURITY.md#установка-и-права) and extract the entire archive into a new local folder. Launch `Volna.exe` from that folder, check the version and update your shortcut. If you use launch at sign-in, disable it in the old copy before moving and enable it in the new one.
 
 - **With standard privileges**, Volna checks for [stable releases on GitHub](https://github.com/byShadow64/volna/releases/latest) five seconds after startup and then every 12 hours by default. Verified updates install on exit. Minimizing to the tray postpones installation.
 - **As administrator**, open **? → Updates · GitHub**. Enable **Auto-check** to look for new versions in the background, or click **Check**. Background checks are off by default in this mode. Clicking **Update** uses Windows Explorer to start a standard process for installation. If Explorer is unavailable, hold **Shift** while opening Volna from a writable local folder and check again.
