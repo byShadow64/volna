@@ -18,7 +18,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -158,12 +160,17 @@ for (const [url, expected] of [
 			}
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://"+h.Address()+"/volna.pac", nil))
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			// Evaluate a file instead of piping the script to a just-started
+			// runtime. Cold starts on hosted Windows VMs can exceed five seconds.
+			file := filepath.Join(t.TempDir(), "check.cjs")
+			if err := os.WriteFile(file, []byte(w.Body.String()+checks), 0600); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, node, "-", h.Address())
-			cmd.Stdin = strings.NewReader(w.Body.String() + checks)
+			cmd := exec.CommandContext(ctx, node, file, h.Address())
 			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("PAC evaluation: %v\n%s", err, out)
+				t.Fatalf("PAC evaluation: %v\n%s", errors.Join(err, ctx.Err()), out)
 			}
 		})
 	}

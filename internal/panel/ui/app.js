@@ -105,9 +105,10 @@ function controls() {
   $('downloadButton').disabled = !state.measurements?.length || busy;
   $('running').hidden = !state.pac;
   $('open').hidden = !state.windows || state.supported;
-  $('open').disabled = busy;
-  $('pac').textContent = state.pac ? 'PAC · '+state.pac : '';
-  $('running').querySelector('b').textContent = $('open').hidden ? 'Укажите адрес PAC в отдельном профиле браузера' : 'Отдельное окно браузера';
+  $('open').disabled = $('copyPac').disabled = busy;
+  $('pac').textContent = state.pac || '';
+  $('running').querySelector('b').textContent = $('open').hidden ? 'Укажите PAC в отдельном профиле браузера' : 'Отдельное окно браузера';
+  $('open').lastChild.textContent=active?'Открыть сайты':'Открыть браузер';
   $('referenceButton').disabled=busy || invalid || !!active || !!state.dns;
   $('referenceButton').title=state.dns?'Сначала отключите DNS Волны':active?'Сначала остановите профиль Волны':'Запомнить доступность и время отклика без Волны';
   const notice = error || state.error || state.progress || (dnsVisible ? state.message : invalid ? 'Выберите хотя бы один сервис.' :
@@ -288,9 +289,14 @@ async function request(action) {
   return res.json();
 }
 
-let generation=0;
+let generation=0, failedPolls=0;
 function disconnected(message) {
   disposed=true;
+  $('dashboard').hidden=false;
+  $('dnsPage').hidden=$('cards').hidden=true;
+  $('modeName').textContent='Локальная панель';
+  $('pages').hidden=true;
+  $('tuneButton').hidden=$('powerButton').hidden=true;
   $('status').textContent='Нет связи';
   $('subtitle').textContent=message;
   $('hero').classList.remove('on');
@@ -298,7 +304,7 @@ function disconnected(message) {
   for (const b of document.querySelectorAll('main button, main select, main input,#exitButton')) b.disabled=true;
 }
 async function act(action) {
-  if (pending || disposed) return;
+  if (pending || disposed || !state) return;
   pending=true;
   generation++;
   error='';
@@ -336,11 +342,14 @@ async function poll() {
     try {
       const next=await request();
       if (current===generation) {
+        failedPolls=0;
         const first=!state;
         state=next;
         if (first) {
           $('version').textContent='v'+state.version;
           initDNS();
+          document.querySelector('main').inert=false;
+          $('pages').inert=$('exitButton').inert=false;
           const sel=(state.busy?null:state.active) || state.Initial;
           plan=sel.routes?sel:state.plan;
           for (const id of services) $(id).checked=sel.services.includes(id);
@@ -348,7 +357,7 @@ async function poll() {
         } else {adoptPlan();render();}
       }
     } catch(e) {
-      if (current===generation) disconnected(e instanceof TypeError ? 'Откройте панель по ссылке из консоли Волны.' : e.message);
+      if (current===generation && (!(e instanceof TypeError) || ++failedPolls>=3)) disconnected(e instanceof TypeError ? 'Откройте панель по ссылке из консоли Волны.' : e.message);
     }
   }
   if (!disposed) setTimeout(poll,state?.busy?430:1350);
@@ -373,6 +382,19 @@ $('referenceButton').onclick=()=>act('reference');
 $('compareButton').onclick=()=>act('compare');
 $('cancel').onclick=()=>act('cancel');
 $('open').onclick=()=>act('open');
+$('copyPac').onclick=async()=>{
+  try {
+    await navigator.clipboard.writeText(state.pac);
+    $('copyPac').textContent='Скопировано';
+  }catch{
+    const range=document.createRange();
+    range.selectNodeContents($('pac'));
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+    $('copyPac').textContent='Нажмите Ctrl+C';
+  }
+  setTimeout(()=>$('copyPac').textContent='Копировать PAC',2400);
+};
 $('downloadButton').onclick=()=>{
   const {version,engine,tested,measurements,best,reference,plan:generated,dns,scope:appliedScope}=state;
   const blob=new Blob([JSON.stringify({version,engine,tested,measurements,best,reference,plan:generated,dns,scope:appliedScope},null,2)],{type:'application/json'});

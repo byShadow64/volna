@@ -187,3 +187,6 @@ dialog form{float:right;margin:-5px -5px 0 10px}
 .dns-actions #dnsOff{margin-right:auto}
 @media(max-width:850px){.dns-actions button{padding:0 10px}}
 @media(max-width:720px){.dns-actions #dnsOff{margin-right:0}}
+.pac-actions{display:flex;flex-wrap:wrap;gap:8px}
+.pac-actions button{white-space:nowrap}
+@media(min-width:721px) and (max-width:900px){#running{align-items:flex-start;flex-direction:column}}

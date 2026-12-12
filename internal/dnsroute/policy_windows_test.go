@@ -21,6 +21,10 @@ func TestHostedWindowsPolicy(t *testing.T) {
 	const zone = "volna-integration.test"
 	names := []string{zone, "media." + zone}
 	server, err := listen(53, mock(t, providers["google"], func(m *dns.Message) {
+		if m.Questions[0].Type != dns.TypeA {
+			m.Answers = nil
+			return
+		}
 		m.Answers = []dns.Resource{resource(m.Questions[0].Name, 1, &dns.AResource{A: [4]byte{8, 8, 8, 8}})}
 	}), func(host string) string {
 		if slices.Contains(names, host) {

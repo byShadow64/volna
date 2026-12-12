@@ -33,12 +33,12 @@
 </svg>
 <header><nav>
   <div class="brand"><img src="/volna.svg" alt="" width="34" height="34"><b>Волна</b><span id="version"></span></div>
-  <div id="pages"><button id="dashboardTab" aria-pressed="true">Обзор</button><button id="dnsTab" aria-pressed="false">DNS по категориям<i hidden></i></button></div>
+  <div id="pages" inert><button id="dashboardTab" aria-pressed="true">Обзор</button><button id="dnsTab" aria-pressed="false">DNS по категориям<i hidden></i></button></div>
   <button class="icon" id="theme" title="Сменить тему" aria-label="Сменить тему"><svg><use href="#moon"/></svg></button>
   <button class="icon" id="helpButton" title="Справка" aria-label="Справка"><svg><use href="#help"/></svg></button>
-  <button class="flat" id="exitButton" title="Остановить и закрыть Волну"><svg><use href="#exit"/></svg>Выход</button>
+  <button class="flat" id="exitButton" inert title="Остановить и закрыть Волну"><svg><use href="#exit"/></svg>Выход</button>
 </nav></header>
-<main>
+<main inert>
  <div id="dashboard">
  <section class="hero" id="hero">
    <svg class="art" viewBox="0 0 1040 216" preserveAspectRatio="none" aria-hidden="true">
@@ -71,7 +71,7 @@
    <p class="hint dns-note">В режиме «Авто» запросы к двум тестовым доменам в каждой категории отправляются по HTTPS в Google, Cloudflare и Quad9. DNS не меняет IP-адрес и не снимает региональные ограничения по IP.</p>
  </section>
  <div id="notice" hidden role="status"><span></span><button class="small" id="cancel" hidden>Отменить</button></div>
- <div id="running" hidden><div><b>Отдельное окно браузера</b><div id="pac"></div></div><button id="open" class="primary"><svg><use href="#arrow"/></svg>Открыть сайты</button></div>
+ <div id="running" hidden><div><b>Отдельное окно браузера</b><div id="pac"></div></div><div class="pac-actions"><button class="secondary" id="copyPac">Копировать PAC</button><button id="open" class="primary"><svg><use href="#arrow"/></svg>Открыть сайты</button></div></div>
  <div class="grid" id="cards">
   <section class="card">
    <h2><svg><use href="#sliders"/></svg>Подключение</h2>
