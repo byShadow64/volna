@@ -77,12 +77,7 @@ func bundle() error {
 	z := zip.NewWriter(&buf)
 	files := []string{exeName, "README.md", "THIRD_PARTY.md",
 		"licenses/go.txt", "licenses/winws2-notices.txt", "licenses/zapret2.txt"}
-	const preview = "docs/panel.png"
-	if _, err := os.Stat(preview); err == nil {
-		files = append(files, preview)
-	} else if !os.IsNotExist(err) {
-		return err
-	}
+	files = append(files, "CHANGELOG.md", "SECURITY.md", "CONTRIBUTING.md", "docs/panel.png", "docs/dns.png", "docs/volna.svg", "docs/ARCHITECTURE.md")
 	for _, name := range files {
 		data := exe
 		if name != exeName {
@@ -90,8 +85,17 @@ func bundle() error {
 			if err != nil {
 				return err
 			}
-			if name != preview {
+			if filepath.Ext(name) != ".png" {
 				data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+				// Keep source links usable when reading the docs from the release ZIP.
+				if filepath.Ext(name) == ".md" {
+					for _, folder := range []string{"internal/", "cmd/", ".github/"} {
+						for _, prefix := range []string{"(", "(../"} {
+							data = bytes.ReplaceAll(data, []byte(prefix+folder), []byte("(https://github.com/byShadow64/volna/blob/v"+version+"/"+folder))
+						}
+					}
+					data = bytes.ReplaceAll(data, []byte(`href="go.mod"`), []byte(`href="https://github.com/byShadow64/volna/blob/v`+version+`/go.mod"`))
+				}
 			}
 		}
 		// Avoid machine-specific modes, timestamps and absolute paths.
