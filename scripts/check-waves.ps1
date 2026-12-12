@@ -7,14 +7,28 @@ function Test-ConnectedWaves {
     $front = $flow.Children[1].RenderTransform
     $frames = [Collections.Generic.List[object]]::new()
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    $initial = $front.X
+    $minX = $maxX = $front.X
+    $nextAt = 450
     for ($i = 0; $i -lt 72; $i++) {
-        while ($clock.ElapsedMilliseconds -lt (450 + 50 * $i)) {
+        # Bitmap rendering can take longer than a frame on software WPF.
+        # Do not rush through overdue samples within one dispatcher tick.
+        while ($clock.ElapsedMilliseconds -lt $nextAt) {
             Invoke-UiEvents
             [Threading.Thread]::Sleep(4)
         }
         Invoke-UiEvents
-        if ($i -eq 58) { $later = $front.X }
+        $nextAt = [Math]::Max([long](450 + 50 * ($i + 1)), [long]($clock.ElapsedMilliseconds + 40))
+        if (-not $flow.IsVisible -or $flow.Children.Count -ne 2 -or
+            -not [object]::ReferenceEquals($flow.Children[1].RenderTransform, $front) -or
+            -not $front.HasAnimatedProperties) { throw "Wave detached at frame $i." }
+        $x = $front.X
+        $minX = [Math]::Min($minX, $x)
+        $maxX = [Math]::Max($maxX, $x)
+        if ($i -eq 58) { $lateMin = $lateMax = $x }
+        if ($i -gt 58) {
+            $lateMin = [Math]::Min($lateMin, $x)
+            $lateMax = [Math]::Max($lateMax, $x)
+        }
         if ($i -ne 0 -and $i -ne 71 -and $env:VOLNA_RECORD_WAVES -ne '1') { continue }
         $bitmap = [System.Windows.Media.Imaging.RenderTargetBitmap]::new(
             [Math]::Ceiling($hero.ActualWidth), [Math]::Ceiling($hero.ActualHeight),
@@ -22,9 +36,12 @@ function Test-ConnectedWaves {
         $bitmap.Render($hero)
         $frames.Add($bitmap)
     }
-    if ([Math]::Abs($front.X - $initial) -lt 50 -or [Math]::Abs($front.X - $later) -lt 5) {
-        throw 'Wave stopped during an active profile.'
-    }
+    # The front ribbon repeats every 10.5 seconds. Two endpoint positions
+    # can coincide even when it moved throughout a slow capture.
+    $travel = [Math]::Round($maxX - $minX, 2)
+    $lateTravel = [Math]::Round($lateMax - $lateMin, 2)
+    Write-Host "Wave sampling took $($clock.ElapsedMilliseconds) ms. X range $travel, final interval $lateTravel."
+    if ($travel -lt 50 -or $lateTravel -lt 5) { throw 'Wave stopped during an active profile.' }
     for ($i = 0; $i -lt $frames.Count; $i++) {
         Save-IntroPng $frames[$i] (Join-Path $outputDir ('wave-{0:D3}.png' -f $i))
     }
