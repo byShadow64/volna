@@ -79,6 +79,7 @@ namespace Volna
             On("DnsBrowser", () => SetScope(false));
             On("DnsWindows", () => SetScope(true));
             On("AutoAll", AutoAll);
+            Get<CheckBox>("TuneDns").Click += (_, args) => Render();
             Command("Tune", "tune");
             Command("Check", "check");
             Command("Compare", "compare");
@@ -148,6 +149,15 @@ namespace Volna
                 data["services"] = Selected();
                 data["profile"] = Current.id;
                 if (Smart(Current.id)) data["routes"] = plan.routes;
+            }
+            if (action == "tune" && Get<CheckBox>("TuneDns").IsChecked == true)
+            {
+                var zones = TuneZones();
+                if (zones.Count != 0)
+                {
+                    data["scope"] = browser ? "browser" : "windows";
+                    data["dns"] = zones;
+                }
             }
             if (action == "dns" || action == "dns-test")
             {

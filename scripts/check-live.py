@@ -321,6 +321,19 @@ $dns = [ordered]@{
     adapters = @(Get-DnsClientServerAddress | Sort-Object InterfaceIndex, AddressFamily |
         Select-Object InterfaceIndex, AddressFamily, ServerAddresses)
     global = Get-DnsClientGlobalSetting | Select-Object SuffixSearchList, UseDevolution, DevolutionLevel
+    # A static override can match today's DHCP addresses while breaking a
+    # future lease. Check the configured source as well as effective values.
+    static = @(
+        foreach ($stack in 'Tcpip', 'Tcpip6') {
+            $path = "HKLM:\SYSTEM\CurrentControlSet\Services\$stack\Parameters\Interfaces"
+            if (Test-Path -LiteralPath $path) {
+                Get-ChildItem -LiteralPath $path | Sort-Object PSChildName | ForEach-Object {
+                    $value = (Get-ItemProperty -LiteralPath $_.PSPath).NameServer
+                    if ($value) { [ordered]@{ key = $_.PSPath; servers = $value } }
+                }
+            }
+        }
+    )
 }
 if (!$dns.adapters.Count) { throw 'Missing DNS configuration' }
 $proxy = [ordered]@{}
@@ -425,21 +438,43 @@ def provider_checks(session, results, categories):
         results.record(f"DoH / {provider}", passed == total, details)
 
 
-def tune(session, results, params):
-    out = session.perform("tune", **params)
-    rows = out["measurements"]
-    profiles = ["direct", "local"] if out["proxy"] else ["direct", "local", "secure"]
-    if [row["profile"] for row in rows[:len(profiles)]] != profiles:
-        raise RuntimeError("Missing browser measurements")
-    if out["active"] != out["plan"] or (out["active"] and not out["pac"]):
-        raise RuntimeError("Unconfirmed profile after tuning")
-    completed = sum(row["successes"] for report in rows for row in report["results"])
-    attempts = sum(row["attempts"] for report in rows for row in report["results"])
-    result = "verified change" if out["active"] else "original settings retained"
-    results.record("Browser tuning", completed == attempts and attempts > 0,
-                   f"{completed}/{attempts} HTTPS replies, {result}")
-    if out["active"] and session.perform("stop")["active"]:
-        raise RuntimeError("Auto-selected profile could not be stopped")
+def tune(session, results, params, combined):
+    categories = ("ai", "video", "chat", "dev", "games")
+    if combined:
+        params = dict(params, scope="browser", dns=dict.fromkeys(categories, "auto"))
+    try:
+        out = session.perform("tune", **params)
+        rows = out["measurements"]
+        profiles = ["direct", "local"] if out["proxy"] else ["direct", "local", "secure"]
+        if [row["profile"] for row in rows[:len(profiles)]] != profiles:
+            raise RuntimeError("Missing browser measurements")
+        if out["active"] != out["plan"]:
+            raise RuntimeError("Unconfirmed profile after tuning")
+        dns = {} if out["dns"] is None else out["dns"]
+        if not isinstance(dns, dict) or not set(dns).issubset(categories):
+            raise RuntimeError("Unexpected DNS categories after tuning")
+        if dns and (not combined or out["scope"] != "browser"):
+            raise RuntimeError("Unexpected DNS scope after tuning")
+        if bool(out["active"] or dns) != bool(out["pac"]):
+            raise RuntimeError("PAC does not match the tuned browser settings")
+        for item in dns.values():
+            # Two names queried twice. Both passes must be complete.
+            if item["passed"] != 4 or item["total"] != 4 or item["provider"] not in PROVIDERS:
+                raise RuntimeError("Unverified DNS selection after tuning")
+            backup = item.get("backup")
+            if backup and (backup not in PROVIDERS or backup == item["provider"]):
+                raise RuntimeError("Unexpected DNS backup after tuning")
+        if combined:
+            detail = (f"{len(dns)}/{len(categories)} categories selected, 4/4 replies each"
+                      if dns else "System DNS retained for all categories")
+            results.record("Browser tuning / DNS", True, detail)
+        completed = sum(row["successes"] for report in rows for row in report["results"])
+        attempts = sum(row["attempts"] for report in rows for row in report["results"])
+        result = "verified profile" if out["active"] else "original profile retained"
+        results.record("Browser tuning", completed == attempts and attempts > 0,
+                       f"{completed}/{attempts} HTTPS replies, {result}")
+    finally:
+        verify_stopped(session.perform("stop"))
 
 
 def system_media(results):
@@ -675,7 +710,7 @@ def run():
                 if "pings" in initial:
                     manual_dns_recovery(session, results)
         verify_stopped(session.perform("stop"))
-        tune(session, results, params)
+        tune(session, results, params, combined=full_stop)
         if os.environ.get("VOLNA_LIVE_SYSTEM") == "true":
             system_profile(session, results)
         if initial["supported"]:

@@ -104,7 +104,7 @@ namespace Volna
         // Depending on the WPF host, SelectionChanged can fire before
         // SelectedValue is committed. Read the actual items and coalesce a
         // batch of changes (such as AutoAll) before updating the buttons.
-        private bool dnsUpdatePending;
+        private bool dnsUpdatePending, dnsEdited;
 
         private Dictionary<string,string> Zones()
         {
@@ -115,8 +115,36 @@ namespace Volna
             return zones;
         }
 
+        // Until the first edit, the one-click tuner covers the full catalog.
+        // Explicit choices (including exclusions) and live routes take priority.
+        private Dictionary<string,string> TuneZones()
+        {
+            if ((browser && state.proxy) || (state.dns != null && state.scope != (browser ? "browser" : "windows")))
+                return new Dictionary<string,string>();
+            var zones = dnsEdited ? Zones() : dnsRows.Keys.ToDictionary(key => key, key => "auto");
+            if (state.dns != null)
+                foreach (var id in state.dns.Keys) zones.Remove(id);
+            return zones;
+        }
+
+        private void RenderTuneDns()
+        {
+            var control = Get<CheckBox>("TuneDns");
+            var zones = TuneZones();
+            control.IsEnabled = !Busy && zones.Count > 0;
+            string scope = browser ? "Браузер" : "Windows";
+            Text("TuneDnsHint", browser && state.proxy ? "DNS определяет внешний прокси" :
+                zones.Count == 0 ? "Правила останутся без изменений" :
+                control.IsChecked != true ? "Только профили подключения" :
+                (zones.Count == dnsRows.Count ? "Все категории" : "Категории · " + zones.Count + " из " + dnsRows.Count) +
+                "  ·  " + scope);
+            control.ToolTip = "В режиме «Авто» Волна сравнит DNS системы и девяти провайдеров на двух именах каждой категории. " +
+                "Изменить выбор можно на вкладке «DNS по категориям». Действующие правила сохранятся.";
+        }
+
         private void DnsSelectionChanged(DnsRow row)
         {
+            dnsEdited = true;
             // Manually selecting the winning server is still a different
             // choice from Auto, which can include a fallback provider.
             row.Stale = true;
@@ -125,7 +153,7 @@ namespace Volna
             Window.Dispatcher.InvokeAsync(() =>
             {
                 dnsUpdatePending = false;
-                if (!closing && !disconnected) RenderDns();
+                if (!closing && !disconnected) { RenderDns(); RenderTuneDns(); }
             }, System.Windows.Threading.DispatcherPriority.DataBind);
         }
 

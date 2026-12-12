@@ -143,6 +143,13 @@ try {
     Invoke-UiButton 'BrowserMode'
     Assert-UiButton 'Power'
     Assert-UiButton 'Tune'
+    Assert-UiButton 'TuneDns'
+    $tuneZones = $type.GetMethod('TuneZones', $flags)
+    $allZones = $tuneZones.Invoke($desktop, $null)
+    if (-not (Get-UiElement 'TuneDns').IsChecked -or $allZones.Count -ne 5 -or
+        @($allZones.Values | Where-Object { $_ -ne 'auto' }).Count) {
+        throw 'Initial one-click tuning did not include all five categories.'
+    }
     if ((Get-UiElement 'Subtitle').IsVisible -or (Get-UiElement 'Hint').IsVisible) {
         throw 'Idle overview should not show instructions.'
     }
@@ -270,12 +277,17 @@ try {
             $options = @($boxes | ForEach-Object { $_.SelectedValue }) -join ','
             throw "An empty DNS selection must disable both actions. Current choices: $options"
         }
+        if ($tuneZones.Invoke($desktop, $null).Count) { throw 'Explicit exclusions were lost.' }
         foreach ($provider in 'google', 'cloudflare', 'adguard', 'mullvad', 'controld', 'digiges', 'libredns', 'uncensored', 'quad9') {
             $boxes[0].SelectedValue = $provider
             Invoke-UiEvents
             if ($boxes[0].SelectedValue -ne $provider) { throw "Cannot select $provider." }
             Assert-UiButton 'DnsApply'
             Assert-UiButton 'DnsTest'
+        }
+        $manual = $tuneZones.Invoke($desktop, $null)
+        if ($manual.Count -ne 1 -or $manual.Values -notcontains 'quad9') {
+            throw 'The one-click tuner ignored the explicit DNS choice.'
         }
         Invoke-UiButton 'HelpTab'
         $guide = Get-UiElement 'Guide'

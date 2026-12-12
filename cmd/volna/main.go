@@ -68,10 +68,11 @@ func run() error {
 	}
 	sys := app.System{
 		Supported: admin, Recover: true,
-		SelectDNS: catalog.Select,
-		PingDNS:   catalog.Ping,
-		EnableDNS: func(p catalog.Plan, scope string) (func() error, error) { return enableDNS(nativeHub, admin, p, scope) },
-		Proxy:     resolver.UsesProxy("www.youtube.com") || resolver.UsesProxy("discord.com"),
+		SelectDNS:   catalog.Select,
+		OptimizeDNS: catalog.Optimize,
+		PingDNS:     catalog.Ping,
+		EnableDNS:   func(p catalog.Plan, scope string) (func() error, error) { return enableDNS(nativeHub, admin, p, scope) },
+		Proxy:       resolver.UsesProxy("www.youtube.com") || resolver.UsesProxy("discord.com"),
 		Preflight: func() error {
 			if runtime.GOOS == "windows" {
 				return checkConflict()

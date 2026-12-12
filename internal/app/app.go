@@ -24,18 +24,19 @@ type System struct {
 	StartupError    string
 	RetryDNSCleanup func() error
 
-	EnableDNS func(catalog.Plan, string) (func() error, error)
-	SelectDNS func(context.Context, map[string]string) (catalog.Plan, error)
-	PingDNS   func(context.Context) ([]catalog.Result, error)
-	Supported bool
-	Recover   bool
-	Proxy     bool
-	Preflight func() error
-	Remember  func(profiles.Selection) error
-	Ready     func() bool
-	Install   func(context.Context, func(string)) error
-	Launch    func(context.Context, profiles.Selection) (Process, error)
-	Probe     func(context.Context, []string, int) probe.Report
+	EnableDNS   func(catalog.Plan, string) (func() error, error)
+	SelectDNS   func(context.Context, map[string]string) (catalog.Plan, error)
+	OptimizeDNS func(context.Context, map[string]string) (catalog.Plan, error)
+	PingDNS     func(context.Context) ([]catalog.Result, error)
+	Supported   bool
+	Recover     bool
+	Proxy       bool
+	Preflight   func() error
+	Remember    func(profiles.Selection) error
+	Ready       func() bool
+	Install     func(context.Context, func(string)) error
+	Launch      func(context.Context, profiles.Selection) (Process, error)
+	Probe       func(context.Context, []string, int) probe.Report
 }
 
 type Request struct {
@@ -205,6 +206,17 @@ func (c *Controller) Start(req Request) error {
 			return errors.New("Для контрольного замера отключите профиль и DNS Волны")
 		}
 	case "start", "compare", "check", "tune":
+		if req.Action == "tune" && (req.Scope != "" || req.DNS != nil) {
+			if err := catalog.Validate(req.DNS); err != nil {
+				return err
+			}
+			if c.sys.OptimizeDNS == nil || c.sys.EnableDNS == nil {
+				return errors.New("Подбор DNS недоступен")
+			}
+			if (profiles.Native(req.Profile) && req.Scope != "browser") || (!profiles.Native(req.Profile) && (req.Scope != "windows" || !c.state.Supported)) {
+				return errors.New("Область DNS должна совпадать с режимом подключения")
+			}
+		}
 		if err := req.Selection.Validate(); err != nil {
 			return err
 		}
@@ -312,7 +324,11 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 		_, err = c.measure(ctx, profile, r.Services, 1)
 		msg = "Проверка завершена"
 	case "tune":
-		msg, err = c.optimize(ctx, r.Selection, original)
+		if r.DNS != nil {
+			msg, err = c.optimizeNetwork(ctx, r, original)
+		} else {
+			msg, err = c.optimize(ctx, r.Selection, original)
+		}
 	case "compare":
 		best, err = c.compare(ctx, r.Services, original, c.candidates(r.Profile))
 		msg = "Сравнение завершено. Исходный режим восстановлен."

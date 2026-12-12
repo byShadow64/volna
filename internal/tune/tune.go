@@ -179,3 +179,14 @@ func (s score) better(other score) bool {
 	}
 	return other.meanMedian-s.meanMedian >= max(25, other.meanMedian/10)
 }
+
+// NoRegression applies the same per-host limits as profile selection. A DNS
+// improvement can be useful outside HTTPS, so it need not also speed up HTTP.
+func NoRegression(candidate, baseline probe.Report, services []string) bool {
+	for _, service := range services {
+		if _, ok := assess(hosts(baseline, service), hosts(candidate, service)); !ok {
+			return false
+		}
+	}
+	return len(services) > 0
+}

@@ -598,6 +598,19 @@
                                Foreground="{DynamicResource Muted}" AutomationProperties.LiveSetting="Polite"/>
                   </StackPanel>
                 </CheckBox>
+                <Border Background="{DynamicResource Line}" Height="1"/>
+                <CheckBox Name="TuneDns" Height="52" IsChecked="True" AutomationProperties.Name="Подбирать DNS при автонастройке">
+                  <StackPanel Orientation="Horizontal">
+                    <Border Background="{DynamicResource Tint}" CornerRadius="7" Width="26" Height="26" Margin="0,0,12,0">
+                      <Path Width="16" Height="16" Margin="0" Style="{StaticResource Icon}" Stroke="{DynamicResource Accent}"
+                            Data="M3 3 H21 V10 H3 Z M3 14 H21 V21 H3 Z M7 6.5 H8 M7 17.5 H8"/>
+                    </Border>
+                    <StackPanel>
+                      <TextBlock Text="DNS при автонастройке"/>
+                      <TextBlock Name="TuneDnsHint" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource Muted}"/>
+                    </StackPanel>
+                  </StackPanel>
+                </CheckBox>
                 <TextBlock Text="Профиль" FontWeight="SemiBold" Style="{StaticResource Small}" Margin="0,11,0,8"/>
                 <ComboBox Name="Profile" AutomationProperties.Name="Профиль"/>
                 <TextBlock Name="Hint" Style="{StaticResource Small}" Visibility="Collapsed" Margin="0,8,0,4"/>

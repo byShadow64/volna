@@ -61,7 +61,7 @@ namespace Volna
         {
             Get<Canvas>("Ribbon").RenderTransform = ribbonMotion;
             Get<Canvas>("Surge").RenderTransform = surgeMotion;
-            foreach (var name in new[] { "Youtube", "Discord", "AutoCheck", "Motion", "ShowIntro", "Startup", "AskAdmin", "AutoUpdate" })
+            foreach (var name in new[] { "Youtube", "Discord", "TuneDns", "AutoCheck", "Motion", "ShowIntro", "Startup", "AskAdmin", "AutoUpdate" })
             {
                 var toggle = Get<CheckBox>(name);
                 toggle.Checked += MoveThumb;
