@@ -183,8 +183,9 @@ namespace Volna
             for (int i = 0; i < keys.Length; i++)
             {
                 var old = (SolidColorBrush)Window.Resources[keys[i]];
-                var next = ColorBrush(colors[i]).Clone();
-                Window.Resources[keys[i]] = next;
+                // WPF can freeze an unanimated brush when the first template
+                // resolves it. Start the transition before publishing it.
+                var next = new SolidColorBrush((Color)ColorConverter.ConvertFromString(colors[i]));
                 if (motion)
                 {
                     var color = new System.Windows.Media.Animation.ColorAnimation(old.Color, next.Color, TimeSpan.FromMilliseconds(225)) {
@@ -192,6 +193,7 @@ namespace Volna
                     };
                     next.BeginAnimation(SolidColorBrush.ColorProperty, color);
                 }
+                Window.Resources[keys[i]] = next;
             }
             if (state != null && !disconnected) RenderDns();
             Get<Path>("ThemeIcon").Data = Geometry.Parse(dark ?

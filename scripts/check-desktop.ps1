@@ -166,9 +166,13 @@ try {
     Invoke-UiButton 'AutoAll'
     Assert-UiButton 'DnsApply'
     Invoke-UiButton 'OverviewTab'
+    # Interrupt the first transition to catch reuse of a frozen resource.
+    Invoke-UiButton 'Theme'
+    Invoke-UiButton 'Theme'
     Invoke-UiButton 'Theme'
     Wait-UiCondition { (Get-UiElement 'DownloadRate').Text -match '[0-9]' } 'traffic after navigation'
     Save-UiView 'dark'
+    if ($window.Resources['Paper'].Color.ToString() -ne '#FF0C1424') { throw 'Dark theme did not settle.' }
     Invoke-UiButton 'HelpTab'
     if (-not (Get-UiElement 'Guide').IsVisible) { throw 'Help page is not visible.' }
     Assert-UiButton 'CheckUpdate'
