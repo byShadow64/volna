@@ -1,0 +1,396 @@
+// Package app serializes transitions of one local session or owned winws2 process.
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/byShadow64/volna/internal/catalog"
+	"github.com/byShadow64/volna/internal/probe"
+	"github.com/byShadow64/volna/internal/profiles"
+)
+
+type Process interface {
+	Done() <-chan struct{}
+	Err() error
+	Stop() error
+}
+
+type System struct {
+	EnableDNS func(catalog.Plan, string) (func() error, error)
+	SelectDNS func(context.Context, map[string]string) (catalog.Plan, error)
+	Supported bool
+	Recover   bool
+	Proxy     bool
+	Preflight func() error
+	Remember  func(profiles.Selection) error
+	Ready     func() bool
+	Install   func(context.Context, func(string)) error
+	Launch    func(context.Context, profiles.Selection) (Process, error)
+	Probe     func(context.Context, []string, int) probe.Report
+}
+
+type Request struct {
+	DNS    map[string]string `json:"dns,omitempty"`
+	Scope  string            `json:"scope,omitempty"`
+	Action string            `json:"action"`
+	profiles.Selection
+}
+
+type Measurement struct {
+	Profile string `json:"profile"`
+	probe.Report
+}
+
+const Direct = "direct"
+
+type State struct {
+	DNS          catalog.Plan        `json:"dns"`
+	Scope        string              `json:"scope"`
+	Proxy        bool                `json:"proxy"`
+	Plan         *profiles.Selection `json:"plan"`
+	Supported    bool                `json:"supported"`
+	Ready        bool                `json:"ready"`
+	Active       *profiles.Selection `json:"active"`
+	Busy         string              `json:"busy"`
+	Progress     string              `json:"progress"`
+	Error        string              `json:"error"`
+	Message      string              `json:"message"`
+	Reference    *probe.Report       `json:"reference"`
+	Measurements []Measurement       `json:"measurements"`
+	Tested       []string            `json:"tested"`
+	Best         string              `json:"best"`
+}
+
+type Controller struct {
+	disableDNS func() error
+	mu         sync.Mutex
+	sys        System
+	state      State
+	proc       Process
+	cancel     context.CancelFunc
+	done       chan struct{}
+	closed     bool
+	restarted  bool
+}
+
+func New(sys System) *Controller {
+	return &Controller{sys: sys, state: State{Supported: sys.Supported, Ready: sys.Ready(), Proxy: sys.Proxy}}
+}
+
+func (c *Controller) update(f func(*State)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f(&c.state)
+}
+
+func (c *Controller) reapLocked() {
+	if c.proc == nil || c.state.Busy != "" {
+		return
+	}
+	select {
+	case <-c.proc.Done():
+		c.state.Error = "Движок завершил работу"
+		if err := c.proc.Err(); err != nil {
+			c.state.Error = err.Error()
+		}
+		last := c.state.Active
+		c.state.Active, c.proc, c.state.Message = nil, nil, ""
+		if c.sys.Recover && !c.restarted && !c.closed && last != nil && !profiles.Native(last.Profile) {
+			c.restarted = true
+			c.state.Busy, c.state.Error, c.state.Progress = "recover", "", "Перезапускаем профиль после сбоя…"
+			ctx, cancel := context.WithCancel(context.Background())
+			c.cancel, c.done = cancel, make(chan struct{})
+			go c.run(ctx, Request{Action: "recover", Selection: *last}, nil)
+		}
+	default:
+	}
+}
+
+func (c *Controller) Snapshot() State {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.reapLocked()
+	// Published selections and measurements are immutable.
+	return c.state
+}
+
+func (c *Controller) Start(req Request) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return errors.New("Приложение завершает работу")
+	}
+	c.reapLocked()
+	if req.Action == "cancel" {
+		if c.state.Busy == "dns" || c.state.Busy == "tune" || c.state.Busy == "reference" || c.state.Busy == "compare" || c.state.Busy == "check" || c.state.Busy == "install" || c.state.Busy == "recover" {
+			c.cancel()
+			c.state.Progress = "Отмена операции…"
+		}
+		return nil
+	}
+	if c.state.Busy != "" {
+		return errors.New("Дождитесь окончания операции")
+	}
+	switch req.Action {
+	case "stop", "dns-off":
+	case "dns":
+		if err := catalog.Validate(req.DNS); err != nil {
+			return err
+		}
+		if c.sys.SelectDNS == nil || c.sys.EnableDNS == nil {
+			return errors.New("DNS недоступен")
+		}
+		if req.Scope != "browser" && (req.Scope != "windows" || !c.state.Supported) {
+			return errors.New("Для системного DNS запустите Волну от имени администратора")
+		}
+	case "install":
+		if !c.sys.Supported || c.proc != nil {
+			return errors.New("Сначала остановите профиль на Windows")
+		}
+	case "reference":
+		if err := req.Selection.Validate(); err != nil {
+			return err
+		}
+		if c.proc != nil {
+			return errors.New("Для контрольного замера остановите профиль Волны")
+		}
+	case "start", "compare", "check", "tune":
+		if err := req.Selection.Validate(); err != nil {
+			return err
+		}
+		if c.sys.Proxy && req.Action == "start" && (req.Route("youtube") == "secure" || req.Route("discord") == "secure") {
+			return errors.New("Защищённый DNS несовместим с прокси из переменной HTTPS_PROXY. Выберите стандартный профиль")
+		}
+		if req.Action != "check" && !profiles.Native(req.Profile) && (!c.state.Supported || !c.state.Ready) {
+			return errors.New("Сначала установите движок")
+		}
+	default:
+		return errors.New("Неизвестная команда")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	if req.Action == "start" {
+		c.restarted = false
+	}
+	c.cancel = cancel
+	c.done = make(chan struct{})
+	c.state.Busy, c.state.Error, c.state.Message = req.Action, "", ""
+	c.state.Progress = "Подготовка…"
+	if req.Action == "check" && c.state.Active != nil {
+		req.Services = c.state.Active.Services
+	}
+	if req.Action == "compare" || req.Action == "check" || req.Action == "tune" {
+		c.state.Tested = req.Services
+		c.state.Measurements, c.state.Best = nil, ""
+	}
+	go c.run(ctx, req, c.state.Active)
+	return nil
+}
+
+func (c *Controller) progress(msg string) { c.update(func(s *State) { s.Progress = msg }) }
+
+func (c *Controller) run(ctx context.Context, r Request, original *profiles.Selection) {
+	var err error
+	var msg string
+	switch r.Action {
+	case "dns":
+		err = c.configureDNS(ctx, r)
+		msg = "DNS по категориям включён"
+	case "dns-off":
+		err = c.stopDNS()
+		msg = "Правила DNS Волны отключены"
+	case "stop":
+		err = c.stop()
+		msg = "Профиль остановлен"
+	case "install":
+		err = c.sys.Install(ctx, c.progress)
+		msg = "Файлы движка проверены"
+	case "recover":
+		select {
+		case <-ctx.Done():
+			err = ctx.Err()
+		case <-time.After(time.Second):
+			err = c.start(ctx, r.Selection)
+		}
+		msg = "Профиль перезапущен после сбоя"
+	case "start":
+		c.progress("Запуск профиля…")
+		if err = c.stop(); err == nil {
+			if err = c.start(ctx, r.Selection); err != nil {
+				err = errors.Join(err, c.restore(original))
+			} else if c.sys.Remember != nil && c.sys.Remember(r.Selection) != nil {
+				msg = "Профиль запущен, но сохранить выбор не удалось"
+			}
+		}
+	case "reference":
+		c.progress("Контрольный замер без Волны…")
+		ref := c.sys.Probe(ctx, r.Services, 3)
+		if err = ctx.Err(); err == nil {
+			c.update(func(s *State) { s.Reference = &ref })
+			msg = "Контрольный замер сохранён до выхода из Волны"
+		}
+	case "check":
+		c.progress("Проверяем доступ по HTTPS…")
+		profile := Direct
+		if original != nil {
+			profile = original.Profile
+		}
+		_, err = c.measure(ctx, profile, r.Services, 1)
+		msg = "Проверка завершена"
+	case "tune":
+		msg, err = c.optimize(ctx, r.Selection, original)
+	case "compare":
+		err = c.compare(ctx, r.Services, original, c.candidates(r.Profile))
+		msg = "Сравнение завершено. Исходный режим восстановлен."
+	}
+	ready := c.sys.Ready()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if ctx.Err() != nil && cancelled(err) && c.state.Busy != "committing" {
+		msg = "Операция отменена"
+		err = nil
+	}
+	if err != nil {
+		c.state.Error = err.Error()
+	} else {
+		c.state.Message = msg
+	}
+	c.state.Ready = ready
+	c.state.Progress, c.state.Busy = "", ""
+	c.cancel()
+	close(c.done)
+	c.reapLocked()
+}
+
+func (c *Controller) stop() error {
+	c.mu.Lock()
+	p := c.proc
+	c.mu.Unlock()
+	if p == nil {
+		return nil
+	}
+	if err := p.Stop(); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.proc, c.state.Active = nil, nil
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *Controller) start(ctx context.Context, sel profiles.Selection) error {
+	p, err := c.sys.Launch(ctx, sel)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.proc, c.state.Active = p, &sel
+	c.mu.Unlock()
+	if c.sys.Recover {
+		go func() {
+			<-p.Done()
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			c.reapLocked()
+		}()
+	}
+	return nil
+}
+
+func (c *Controller) restore(original *profiles.Selection) error {
+	if err := c.stop(); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	closing := c.closed
+	c.mu.Unlock()
+	if original != nil && !closing {
+		c.progress("Возвращаем предыдущий профиль…")
+		if err := c.start(context.Background(), *original); err != nil {
+			return fmt.Errorf("не удалось вернуть предыдущий профиль: %w", err)
+		}
+	}
+	return nil
+}
+
+func (c *Controller) measure(ctx context.Context, profile string, services []string, rounds int) (probe.Report, error) {
+	report := c.sys.Probe(ctx, services, rounds)
+	if ctx.Err() != nil {
+		return probe.Report{}, ctx.Err()
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.proc != nil {
+		select {
+		case <-c.proc.Done():
+			return probe.Report{}, errors.New("Движок остановился во время проверки")
+		default:
+		}
+	}
+	c.state.Measurements = append(c.state.Measurements, Measurement{profile, report})
+	return report, nil
+}
+
+func (c *Controller) compare(ctx context.Context, services []string, original *profiles.Selection, options []profiles.Option) (err error) {
+	if err = c.stop(); err != nil {
+		return err
+	}
+	defer func() {
+		if problem := c.restore(original); problem != nil {
+			err = errors.Join(err, problem)
+		}
+	}()
+	baseline, reports, err := c.screen(ctx, services, options)
+	if err != nil {
+		return err
+	}
+	best, choice := baseline, Direct
+	for i, candidate := range reports {
+		if probe.Better(candidate, baseline) && probe.Better(candidate, best) {
+			best, choice = candidate, options[i].ID
+		}
+	}
+	if best.Passed == 0 {
+		choice = "none"
+	}
+	c.update(func(s *State) { s.Best = choice })
+	return nil
+}
+
+// Close cancels outstanding work and never restarts a profile on shutdown.
+func (c *Controller) Close() error {
+	c.mu.Lock()
+	c.closed = true
+	done := c.done
+	if c.cancel != nil {
+		c.cancel()
+	}
+	c.mu.Unlock()
+	if done != nil {
+		<-done
+	}
+	return errors.Join(c.stop(), c.stopDNS())
+}
+
+// A cancelled launch can include a separate cleanup or rollback failure.
+// Suppress cancellation only when every underlying error was cancellation.
+func cancelled(err error) bool {
+	if err == nil || err == context.Canceled {
+		return true
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, part := range joined.Unwrap() {
+			if !cancelled(part) {
+				return false
+			}
+		}
+		return true
+	}
+	if next := errors.Unwrap(err); next != nil {
+		return cancelled(next)
+	}
+	return false
+}

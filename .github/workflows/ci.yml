@@ -1,0 +1,70 @@
+name: Test and release
+
+on:
+  pull_request:
+  push:
+    branches: ['**']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - run: go vet ./...
+      - run: go test ./...
+      - name: Validate profiles with the official Windows engine
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          go run ./cmd/fetch-engine "$env:RUNNER_TEMP\engine"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:VOLNA_WINDOWS_ENGINE = "$env:RUNNER_TEMP\engine"
+          go test -count=1 -run TestWindowsEngine -v ./internal/profiles
+      - if: runner.os == 'Linux'
+        run: go test -race ./...
+      - if: runner.os == 'Linux'
+        run: |
+          go run ./scripts/build.go
+          cd dist
+          sha256sum --check SHA256SUMS.txt
+          unzip -t Volna-*-windows-amd64.zip
+      - if: runner.os == 'Linux' && github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          if-no-files-found: error
+          path: |
+            dist/Volna-*-windows-amd64.zip
+            dist/SHA256SUMS.txt
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+      - name: Publish Windows archive and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "Волна $GITHUB_REF_NAME" --generate-notes \
+            Volna-*-windows-amd64.zip SHA256SUMS.txt

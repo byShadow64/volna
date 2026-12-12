@@ -1,0 +1,303 @@
+// Package native provides Volna's browser mode. It is independent of winws2.
+// Only TLS connections to explicitly selected profile or DNS domains are accepted.
+package native
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/byShadow64/volna/internal/catalog"
+	"github.com/byShadow64/volna/internal/profiles"
+	"github.com/byShadow64/volna/internal/resolver"
+)
+
+type dialer interface {
+	Dial(context.Context, string) (net.Conn, error)
+}
+
+type Hub struct {
+	mu           sync.RWMutex
+	closed       bool
+	current      *Session
+	addr         string
+	server       *http.Server
+	slots        chan struct{}
+	newDialer    func(bool) dialer
+	newDNSDialer func(string) dialer
+	dns          catalog.Plan
+	dnsDialers   map[string]dialer
+	active       map[*lease]context.CancelFunc
+}
+
+type Session struct {
+	hub     *Hub
+	ctx     context.Context
+	cancel  context.CancelFunc
+	domains []string
+	direct  []string
+	dialers map[string]dialer
+}
+
+func Listen() (*Hub, error) {
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	h := &Hub{
+		addr: l.Addr().String(), slots: make(chan struct{}, 128),
+		newDialer:    func(secure bool) dialer { return resolver.New(secure) },
+		newDNSDialer: providerDialer,
+		active:       make(map[*lease]context.CancelFunc),
+	}
+	h.server = &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 8192, ErrorLog: log.New(io.Discard, "", 0)}
+	go func() {
+		if err := h.server.Serve(l); err != nil {
+			h.shutdown()
+		}
+	}()
+	return h, nil
+}
+
+func (h *Hub) shutdown() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.closed = true
+	if h.current != nil {
+		h.current.cancel()
+		h.current = nil
+	}
+	h.dns, h.dnsDialers = nil, nil
+	for _, cancel := range h.active {
+		cancel()
+	}
+}
+
+func (h *Hub) Close() error {
+	h.shutdown()
+	return h.server.Close()
+}
+
+func (h *Hub) Start(sel profiles.Selection) (*Session, error) {
+	if err := sel.Validate(); err != nil {
+		return nil, err
+	}
+	if !profiles.Native(sel.Profile) {
+		return nil, errors.New("Выберите встроенный профиль")
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return nil, errors.New("Локальная служба завершена")
+	}
+	if h.current != nil {
+		return nil, errors.New("Встроенный профиль уже запущен")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &Session{
+		hub: h, ctx: ctx, cancel: cancel,
+		domains: sel.Domains(), direct: []string{}, dialers: make(map[string]dialer),
+	}
+	// Snapshot the validated routes. Keep one resolver (and its DNS cache)
+	// per active mode, scoped to this session. Direct routes need neither.
+	modes := make(map[string]dialer)
+	for _, service := range sel.Services {
+		route := sel.Route(service)
+		domains := profiles.Selection{Services: []string{service}}.Domains()
+		if route == "direct" {
+			s.direct = append(s.direct, domains...)
+			continue
+		}
+		if _, ok := modes[route]; !ok {
+			modes[route] = h.newDialer(route == "secure")
+		}
+		for _, domain := range domains {
+			s.dialers[domain] = modes[route]
+		}
+	}
+	h.current = s
+	h.cancelChangedLocked()
+	return s, nil
+}
+
+func (h *Hub) Address() string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.current == nil && len(h.dns) == 0 {
+		return ""
+	}
+	return h.addr
+}
+
+func (s *Session) Stop() error {
+	s.hub.mu.Lock()
+	defer s.hub.mu.Unlock()
+	s.cancel()
+	if s.hub.current == s {
+		s.hub.current = nil
+		s.hub.cancelChangedLocked()
+	}
+	return nil
+}
+func (s *Session) Done() <-chan struct{} { return s.ctx.Done() }
+func (s *Session) Err() error {
+	return errors.New("Локальное подключение закрыто")
+}
+
+func (s *Session) dialerFor(host string) dialer {
+	for _, domain := range s.domains {
+		if domain == host || strings.HasSuffix(host, "."+domain) {
+			return s.dialers[domain]
+		}
+	}
+	return nil
+}
+
+func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == "GET" && r.Host == h.addr && r.URL.Path == "/volna.pac" {
+		h.mu.RLock()
+		routed, bypass := h.routedLocked(), h.directLocked()
+		h.mu.RUnlock()
+		if len(routed) == 0 {
+			http.Error(w, "inactive", 503)
+			return
+		}
+		domains, _ := json.Marshal(routed)
+		direct, _ := json.Marshal(bypass)
+		w.Header().Set("Content-Type", "application/x-ns-proxy-autoconfig")
+		fmt.Fprintf(w, `function FindProxyForURL(url,host) {
+    var domains=%s, direct=%s;
+    host=host.toLowerCase();
+    if (url.substring(0,6)!="https:" && url.substring(0,4)!="wss:") return "DIRECT";
+    var port=url.split("/")[2].split(":")[1];
+    if (port && port!="443") return "DIRECT";
+    function matches(list) {
+        for (var i=0;i<list.length;i++)
+            if (host==list[i] || dnsDomainIs(host,"."+list[i])) return true;
+        return false;
+    }
+    if (matches(direct)) return "DIRECT";
+    return matches(domains) ? "PROXY %s" : "DIRECT";
+}`, domains, direct, h.addr)
+		return
+	}
+	lease, status := h.reserve(r)
+	if status != 0 {
+		http.Error(w, http.StatusText(status), status)
+		return
+	}
+	defer h.release(lease)
+	ctx, cancel := context.WithTimeout(lease.ctx, 6*time.Second)
+	upstream, err := lease.dial.Dial(ctx, lease.host)
+	cancel()
+	if err != nil {
+		http.Error(w, "unavailable", 502)
+		return
+	}
+	defer upstream.Close()
+	if lease.ctx.Err() != nil {
+		http.Error(w, "inactive", http.StatusServiceUnavailable)
+		return
+	}
+	client, buf, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		return
+	}
+	defer client.Close()
+	stop := context.AfterFunc(lease.ctx, func() { client.Close(); upstream.Close() })
+	defer stop()
+	deadline := time.Now().Add(10 * time.Second)
+	client.SetDeadline(deadline)
+	upstream.SetDeadline(deadline)
+	if _, err = io.WriteString(client, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+		return
+	}
+	if err = forwardHello(buf.Reader, upstream, lease.host, lease.split); err != nil {
+		return
+	}
+	client.SetDeadline(time.Time{})
+	upstream.SetDeadline(time.Time{})
+	// Bound memory to two small copy buffers per active tunnel. No traffic log.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		io.Copy(upstream, buf.Reader)
+		if tcp, ok := upstream.(*net.TCPConn); ok {
+			tcp.CloseWrite()
+		} else {
+			upstream.Close()
+		}
+		upstream.SetReadDeadline(time.Now().Add(5 * time.Second))
+	}()
+	io.Copy(client, upstream)
+	client.Close()
+	upstream.Close()
+	<-done
+}
+
+// Parse only the first unencrypted handshake with Go's TLS parser. It is
+// disconnected from the wire and aborted before any key exchange. The actual
+// secure connection remains end-to-end between browser and destination.
+type helloReader struct {
+	net.Conn
+	*bytes.Reader
+}
+
+func (r helloReader) Read(b []byte) (int, error) { return r.Reader.Read(b) }
+func (helloReader) Write([]byte) (int, error)    { return 0, io.ErrClosedPipe }
+
+func forwardHello(r *bufio.Reader, w io.Writer, host string, split bool) error {
+	var header [5]byte
+	if _, err := io.ReadFull(r, header[:]); err != nil {
+		return err
+	}
+	n := int(binary.BigEndian.Uint16(header[3:]))
+	if header[0] != 22 || header[1] != 3 || n < 6 || n > 16384 {
+		return errors.New("invalid handshake")
+	}
+	raw := make([]byte, n+len(header))
+	copy(raw, header[:])
+	payload := raw[len(header):]
+	if _, err := io.ReadFull(r, payload); err != nil {
+		return err
+	}
+	matched := false
+	inspect := tls.Server(helloReader{Reader: bytes.NewReader(raw)}, &tls.Config{
+		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			matched = strings.EqualFold(hello.ServerName, host)
+			return nil, io.EOF
+		},
+	})
+	_ = inspect.Handshake()
+	if !matched {
+		return errors.New("unexpected server name")
+	}
+	if !split {
+		// DNS-only routing preserves the browser's original TLS records.
+		_, err := w.Write(raw)
+		return err
+	}
+	// RFC 8446 section 5.1 permits handshake messages to span records.
+	// Reframe the same ClientHello bytes. No local certificates or MITM.
+	for _, part := range [][]byte{payload[:4], payload[4:]} {
+		binary.BigEndian.PutUint16(header[3:], uint16(len(part)))
+		if _, err := w.Write(slices.Concat(header[:], part)); err != nil {
+			return err
+		}
+	}
+	return nil
+}

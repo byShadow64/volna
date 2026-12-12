@@ -1,0 +1,113 @@
+package runner
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"runtime"
+	"syscall"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+func IsAdmin() bool { return windows.GetCurrentProcessToken().IsElevated() }
+
+type winChild struct {
+	job     windows.Handle
+	process windows.Handle
+}
+
+// Keep paths, arguments, inherited environment and engine output out of the UI.
+func windowsError(task string, err error) error {
+	var code syscall.Errno
+	if errors.As(err, &code) {
+		return fmt.Errorf("%s (код Windows %d)", task, uint32(code))
+	}
+	return errors.New(task)
+}
+
+func launch(dir string, args []string) (c child, err error) {
+	dir, err = filepath.Abs(dir)
+	if err != nil {
+		return nil, errors.New("Неверная папка движка")
+	}
+	exe := filepath.Join(dir, "winws2.exe")
+	app, err := windows.UTF16PtrFromString(exe)
+	if err != nil {
+		return nil, errors.New("Неверный путь к движку")
+	}
+	cwd, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		return nil, errors.New("Неверная папка движка")
+	}
+	cmd, err := windows.UTF16PtrFromString(windows.ComposeCommandLine(append([]string{exe}, args...)))
+	if err != nil {
+		return nil, errors.New("Недопустимый символ в параметрах движка")
+	}
+
+	// The unnamed job handle is never inherited. Closing it, including on an
+	// abrupt exit of this application, terminates this launch and its children.
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return nil, windowsError("Не удалось создать группу процессов", err)
+	}
+	defer func() {
+		if c == nil {
+			windows.CloseHandle(job)
+		}
+	}()
+	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	// SetInformationJobObject takes a uintptr rather than a typed pointer.
+	var pin runtime.Pinner
+	pin.Pin(&limits)
+	defer pin.Unpin()
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
+		return nil, windowsError("Не удалось включить автоматическую остановку", err)
+	}
+
+	// PROC_THREAD_ATTRIBUTE_JOB_LIST binds at creation (Windows 10+), so
+	// there is no interval in which the engine could be orphaned.
+	const jobList = 0x0002000d
+	attrs, err := windows.NewProcThreadAttributeList(1)
+	if err != nil {
+		return nil, windowsError("Не удалось подготовить запуск", err)
+	}
+	defer attrs.Delete()
+	if err := attrs.Update(jobList, unsafe.Pointer(&job), unsafe.Sizeof(job)); err != nil {
+		return nil, windowsError("Не удалось назначить группу процессов", err)
+	}
+	si := windows.StartupInfoEx{ProcThreadAttributeList: attrs.List()}
+	si.Cb = uint32(unsafe.Sizeof(si))
+	const flags = windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_NO_WINDOW
+	var info windows.ProcessInformation
+	if err := windows.CreateProcess(app, cmd, nil, nil, false, flags, nil, cwd, &si.StartupInfo, &info); err != nil {
+		return nil, windowsError("Не удалось запустить winws2.exe", err)
+	}
+	windows.CloseHandle(info.Thread)
+	return winChild{job: job, process: info.Process}, nil
+}
+
+func (c winChild) wait() error {
+	defer windows.CloseHandle(c.process)
+	if _, err := windows.WaitForSingleObject(c.process, windows.INFINITE); err != nil {
+		return windowsError("Не удалось дождаться завершения движка", err)
+	}
+	var code uint32
+	if err := windows.GetExitCodeProcess(c.process, &code); err != nil {
+		return windowsError("Не удалось узнать код выхода движка", err)
+	}
+	if code != 0 {
+		return fmt.Errorf("Движок завершился с кодом %d. Проверьте права администратора и наличие других запущенных копий", code)
+	}
+	return nil
+}
+
+func (c winChild) closeJob() error {
+	if err := windows.CloseHandle(c.job); err != nil {
+		return windowsError("Не удалось остановить движок", err)
+	}
+	return nil
+}

@@ -1,0 +1,171 @@
+package catalog
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestCategoryScope(t *testing.T) {
+	plan := Plan{"ai": {Provider: "quad9"}, "chat": {Provider: "google"}, "video": {Provider: "auto"}}
+	for _, host := range []string{"chatgpt.com", "API.OPENAI.COM.", "claude.ai", "gemini.google.com", "www.perplexity.ai"} {
+		if plan.Provider(host) != "quad9" {
+			t.Errorf("missing AI service %q", host)
+		}
+	}
+	for _, host := range []string{"web.telegram.org", "t.me", "cdn.discordapp.com", "discord.com"} {
+		if plan.Provider(host) != "google" {
+			t.Errorf("missing chat service %q", host)
+		}
+	}
+	for _, host := range []string{"google.com", "googleapis.com", "youtube.com", "github.com", "steampowered.com",
+		"notchatgpt.com", "chatgpt.com.invalid", "chatgpt.com:443", "https://api.chatgpt.com", "x..chatgpt.com",
+		".chatgpt.com", "-invalid.chatgpt.com", "user@a.chatgpt.com", "chatgpt.com..", "127.0.0.1"} {
+		if p := plan.Provider(host); p != "" {
+			t.Errorf("%s matched %q", p, host)
+		}
+	}
+	domains := plan.Domains()
+	if !slices.Contains(domains, "chatgpt.com") || !slices.Contains(domains, "discord.com") ||
+		slices.Contains(domains, "youtube.com") || !slices.Equal(domains, plan.Domains()) {
+		t.Fatal(domains)
+	}
+	domains[0] = "changed"
+	if plan.Domains()[0] == "changed" {
+		t.Fatal("returned mutable category storage")
+	}
+}
+
+func TestCatalogDisjoint(t *testing.T) {
+	for _, c := range Categories {
+		plan := Plan{c.ID: {Provider: "cloudflare"}}
+		for _, sample := range c.samples {
+			if plan.Provider(sample) == "" {
+				t.Errorf("sample %q outside %s", sample, c.ID)
+			}
+		}
+		for _, other := range Categories {
+			if c.ID == other.ID {
+				continue
+			}
+			for _, name := range other.Domains {
+				if plan.Provider(name) != "" {
+					t.Errorf("%q belongs to both %s and %s", name, c.ID, other.ID)
+				}
+			}
+		}
+	}
+}
+
+func TestInvalidChoices(t *testing.T) {
+	for _, choices := range []map[string]string{nil, {}, {"ai": ""}, {"ai": "https://example.org"},
+		{"ai": "auto", "example.org": "google"}, {"games": "Google"}} {
+		if plan, err := selectWith(t.Context(), choices, nil); plan != nil || err == nil {
+			t.Fatal(choices, plan, err)
+		}
+	}
+}
+
+func TestCoverageThenLatency(t *testing.T) {
+	choices := map[string]string{"ai": "auto", "dev": "quad9"}
+	var mu sync.Mutex
+	calls := make(map[string]int)
+	lookup := func(ctx context.Context, provider, host string) (time.Duration, bool) {
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) > lookupTimeout {
+			t.Error("DNS probe is missing a deadline")
+		}
+		mu.Lock()
+		calls[provider]++
+		mu.Unlock()
+		switch host {
+		case "github.com", "gitlab.com":
+			if provider != "quad9" {
+				t.Errorf("manual selection sent %s to %s", host, provider)
+			}
+			return time.Millisecond, true
+		case "chatgpt.com", "claude.ai":
+			switch provider {
+			case "google":
+				return time.Millisecond, host == "claude.ai"
+			case "cloudflare":
+				return 29 * time.Millisecond, true
+			case "quad9":
+				if host == "chatgpt.com" {
+					return 10 * time.Millisecond, true
+				}
+				return 40 * time.Millisecond, true
+			}
+		}
+		t.Errorf("unexpected query %s / %s", provider, host)
+		return 0, false
+	}
+	plan, err := selectWith(t.Context(), choices, lookup)
+	if err != nil || len(plan) != 2 || plan["ai"] != (Result{Provider: "quad9", Passed: 2, Total: 2, Ms: 25}) ||
+		plan["dev"].Provider != "quad9" || calls["google"] != 2 || calls["cloudflare"] != 2 || calls["quad9"] != 4 {
+		t.Fatal(plan, calls, err)
+	}
+}
+
+func TestStableTiesAndPartialAvailability(t *testing.T) {
+	plan, err := selectWith(t.Context(), map[string]string{"video": "auto"}, func(ctx context.Context, provider, host string) (time.Duration, bool) {
+		return 100 * time.Microsecond, host == "i.ytimg.com"
+	})
+	if err != nil || plan["video"] != (Result{Provider: "google", Passed: 1, Total: 2, Ms: 1}) {
+		t.Fatal(plan, err)
+	}
+}
+
+func TestNoPartialPlan(t *testing.T) {
+	for _, mode := range []string{"auto", "google"} {
+		plan, err := selectWith(t.Context(), map[string]string{"chat": mode, "games": "quad9"}, func(ctx context.Context, provider, host string) (time.Duration, bool) {
+			return time.Millisecond, provider == "quad9" && strings.HasPrefix(host, "store.")
+		})
+		if plan != nil || err == nil || !strings.Contains(err.Error(), "Общение") {
+			t.Fatal(plan, err)
+		}
+	}
+}
+
+func TestConcurrencyAndCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if plan, err := Select(canceled(ctx), map[string]string{"ai": "auto"}); plan != nil || !errors.Is(err, context.Canceled) {
+		t.Fatal(plan, err)
+	}
+	choices := make(map[string]string)
+	for _, c := range Categories {
+		choices[c.ID] = "auto"
+	}
+	var calls atomic.Int32
+	started := make(chan struct{})
+	lookup := func(ctx context.Context, provider, host string) (time.Duration, bool) {
+		if calls.Add(1) == maxConcurrent {
+			close(started)
+		}
+		<-ctx.Done()
+		return 0, false
+	}
+	go func() {
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+		}
+		cancel()
+	}()
+	plan, err := selectWith(ctx, choices, lookup)
+	if plan != nil || !errors.Is(err, context.Canceled) || calls.Load() != maxConcurrent {
+		t.Fatal(plan, err, calls.Load())
+	}
+}
+
+func canceled(ctx context.Context) context.Context {
+	ctx, cancel := context.WithCancel(ctx)
+	cancel()
+	return ctx
+}

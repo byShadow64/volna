@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Волна · Панель управления</title>
+  <link rel="icon" href="/volna.svg">
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+<svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="star" viewBox="0 0 24 24"><path d="M10 3c1.4 7 2.4 8.3 9 10-6.6 1.4-7.6 2.5-9 9-1.6-6.5-2.6-7.6-9-9 6.4-1.7 7.4-3 9-10ZM19 2v6m-3-3h6"/></symbol>
+  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></symbol>
+  <symbol id="moon" viewBox="0 0 24 24"><path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"/></symbol>
+  <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.8 2.8 0 1 1 4.4 2.35c-1 .65-1.7 1.1-1.7 2.15m0 3h.01"/></symbol>
+  <symbol id="exit" viewBox="0 0 24 24"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m5-13 5 5-5 5m5-5H9"/></symbol>
+  <symbol id="power" viewBox="0 0 24 24"><path d="M12 2v9m-6.1-6.1a9 9 0 1 0 12.2 0"/></symbol>
+  <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
+  <symbol id="pc" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></symbol>
+  <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h9m5 0h4"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></symbol>
+  <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+  <symbol id="compare" viewBox="0 0 24 24"><path d="M4 20v-6m6 6V7m6 13V4m6 16v-9"/></symbol>
+  <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l14-8z"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="ok" viewBox="0 0 24 24"><path d="m4 12 5 5 11-11"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="yt-mark" viewBox="0 0 32 32"><rect x="1" y="6" width="30" height="20" rx="6" fill="#ff0033"/><path d="m13 11 8 5-8 5z" fill="white"/></symbol>
+  <symbol id="dc-mark" viewBox="0 0 32 32"><path fill="#5865f2" d="M7 6.7a25 25 0 0 1 5.7-1.8l.8 1.7a22 22 0 0 1 5 0l.8-1.7A25 25 0 0 1 25 6.7c3.5 5.1 4.9 10.1 4.4 15.1a22 22 0 0 1-7.5 3.9l-1.6-2.5a15 15 0 0 0 2.4-1.2l-.6-.5a16.1 16.1 0 0 1-12.2 0l-.6.5a15 15 0 0 0 2.4 1.2l-1.6 2.5a22 22 0 0 1-7.5-3.9C2 16.8 3.5 11.8 7 6.7"/><g fill="white"><ellipse cx="11.5" cy="16.3" rx="2.2" ry="2.7"/><ellipse cx="20.5" cy="16.3" rx="2.2" ry="2.7"/></g></symbol>
+</svg>
+<header><nav>
+  <div class="brand"><img src="/volna.svg" alt="" width="34" height="34"><b>Волна</b><span id="version"></span></div>
+  <div id="pages"><button id="dashboardTab" aria-pressed="true">Обзор</button><button id="dnsTab" aria-pressed="false">DNS по категориям<i hidden></i></button></div>
+  <button class="icon" id="theme" title="Сменить тему" aria-label="Сменить тему"><svg><use href="#moon"/></svg></button>
+  <button class="icon" id="helpButton" title="Справка" aria-label="Справка"><svg><use href="#help"/></svg></button>
+  <button class="flat" id="exitButton" title="Остановить и закрыть Волну"><svg><use href="#exit"/></svg>Выход</button>
+</nav></header>
+<main>
+ <div id="dashboard">
+ <section class="hero" id="hero">
+   <svg class="art" viewBox="0 0 1040 216" preserveAspectRatio="none" aria-hidden="true">
+    <defs><linearGradient id="tide"><stop stop-color="#4781ff" stop-opacity="0"/><stop offset=".32" stop-color="#468bff"/><stop offset=".62" stop-color="#94f9ff"/><stop offset="1" stop-color="#769aff"/></linearGradient></defs>
+    <g id="waves" stroke="url(#tide)" fill="none"></g>
+   </svg>
+   <div class="info">
+    <div class="statusline"><i></i><span id="modeName">Локальная панель</span></div>
+    <h1 id="status">Подключение…</h1>
+    <p id="subtitle" role="status">Загружаем настройки Волны</p>
+    <button id="tuneButton" disabled><svg><use href="#star"/></svg>Автонастройка</button>
+   </div>
+   <button id="powerButton" disabled><span><svg><use href="#power"/></svg></span><b>Включить</b></button>
+ </section>
+ </div>
+ <section id="dnsPage" hidden>
+   <div class="dns-intro">
+     <div><h1>DNS по категориям</h1><p>Волна проверит DNS в вашей сети и выберет сервер для каждой категории.</p></div>
+     <div class="tabs" aria-label="Где применять DNS">
+       <button id="dnsBrowser"><svg><use href="#globe"/></svg>Браузер</button>
+       <button id="dnsWindows"><svg><use href="#pc"/></svg>Windows</button>
+     </div>
+   </div>
+   <div class="card dns-card">
+     <div class="between"><h2><svg><use href="#sliders"/></svg>Категории</h2><button class="flat" id="chooseAll">Авто для всех</button></div>
+     <div id="dnsList"></div>
+     <p class="hint" id="scopeHint"></p>
+     <div class="between dns-actions"><button class="secondary" id="dnsOff">Отключить DNS Волны</button><button class="primary" id="dnsApply"><svg><use href="#ok"/></svg>Проверить и применить</button></div>
+   </div>
+   <p class="hint dns-note">В режиме «Авто» запросы к двум тестовым доменам в каждой категории отправляются по HTTPS в Google, Cloudflare и Quad9. DNS не меняет IP-адрес и не снимает региональные ограничения по IP.</p>
+ </section>
+ <div id="notice" hidden role="status"><span></span><button class="small" id="cancel" hidden>Отменить</button></div>
+ <div id="running" hidden><div><b>Отдельное окно браузера</b><div id="pac"></div></div><button id="open" class="primary"><svg><use href="#arrow"/></svg>Открыть сайты</button></div>
+ <div class="grid" id="cards">
+  <section class="card">
+   <h2><svg><use href="#sliders"/></svg>Подключение</h2>
+   <div class="tabs" role="group" aria-label="Режим работы">
+    <button id="native"><svg><use href="#globe"/></svg>Браузер</button>
+    <button id="system"><svg><use href="#pc"/></svg>Система</button>
+   </div>
+   <div class="service-list">
+    <label><svg class="logo"><use href="#yt-mark"/></svg>YouTube<input type="checkbox" id="youtube" checked><i></i></label>
+    <label><svg class="logo"><use href="#dc-mark"/></svg>Discord<input type="checkbox" id="discord" checked><i></i></label>
+   </div>
+   <label for="profile" class="label">Профиль</label>
+   <div class="select"><select id="profile" aria-describedby="hint"></select><svg><use href="#down"/></svg></div>
+   <p class="hint" id="hint"></p>
+   <button id="referenceButton" class="flat" title="Запомнить доступность и время отклика без Волны">Контрольный замер</button>
+   <button class="secondary wide" id="compareButton"><svg><use href="#compare"/></svg>Сравнить профили</button>
+  </section>
+  <section class="card">
+   <h2><svg><use href="#pulse"/></svg>Проверка сети<button class="icon" title="Скачать отчёт в JSON" aria-label="Скачать отчёт в JSON" id="downloadButton" disabled><svg><use href="#download"/></svg></button></h2>
+   <div id="metrics"></div>
+   <div id="reference" hidden></div>
+   <div id="results"></div>
+   <p class="hint" id="caption"></p>
+   <button class="primary wide" id="checkButton"><svg><use href="#play"/></svg>Проверить сейчас</button>
+  </section>
+ </div>
+ <footer><span><svg><use href="#lock"/></svg>Управление только на этом устройстве</span><button class="flat" id="how"><svg><use href="#help"/></svg> Справка</button></footer>
+</main>
+<dialog id="helpDialog">
+ <form method="dialog"><button class="icon" aria-label="Закрыть"><svg><use href="#close"/></svg></button></form>
+ <h2>Как пользоваться Волной</h2>
+ <h3>В браузере</h3>
+ <p>Выберите сервисы, нажмите «Включить» и откройте сайты в отдельном окне Edge или Chrome. Обычные окна сохранят прежние настройки. В Windows запускайте Волну без прав администратора.</p>
+ <p>После смены сервисов или перезапуска Волны закройте все её отдельные окна браузера и откройте их заново. Для ручной настройки используйте адрес PAC из панели.</p>
+ <h3>Во всей системе</h3>
+ <p>Для настольных приложений и голосовой связи Discord закройте Волну и запустите Volna.exe от имени администратора в Windows x64. Выберите «Система» и установите zapret2. Проверяются SHA-256 архива и шести файлов.</p>
+ <h3>Автонастройка</h3>
+ <p>Одна кнопка запускает подбор и включает проверенную комбинацию. Каждый сервис может работать со своим профилем или без него. Выбор зависит от доли успешных запросов, медианы и самого медленного ответа. Волна сравнит результаты на новой серии из пяти попыток. Во время настройки возможны краткие разрывы соединений.</p>
+ <h3>DNS по категориям</h3>
+ <p>Во вкладке DNS укажите категории и нажмите «Проверить и применить». Для всей Windows нужны права администратора. Правила DNS действуют независимо от кнопки питания профиля и удаляются при выходе. После смены категорий перезапустите отдельное окно браузера.</p>
+ <h3>Сравнение с другой программой</h3>
+ <p>Остановите профиль Волны, включите другую программу и нажмите «Контрольный замер». Дождитесь результата. Выключите другую программу и нажмите «Сравнить профили» для тех же сервисов. Контрольный результат сохранится до выхода из Волны.</p>
+ <h3>Сравнение профилей</h3>
+ <p>Волна временно приостанавливает активный профиль, проверяет доступ без него и по очереди тестирует профили. После сравнения она возвращает прежний режим. Для каждого адреса нужны два успешных ответа из трёх.</p>
+ <p>Результаты показывают доступность по HTTPS и время до начала загрузки. Качество видео, QUIC и голосовой связи проверяйте отдельно. Профиль «Защищённый DNS» отправляет имена выбранных сайтов в Google по HTTPS.</p>
+ <h3>Завершение</h3>
+ <p>Кнопка «Выход» останавливает профиль и закрывает Волну. Пока открыта консоль, можно вернуться в панель по личной ссылке из неё.</p>
+</dialog>
+<dialog id="exitDialog">
+ <h2>Завершить работу?</h2>
+ <p>Волна остановит профиль и отключит свои правила DNS. Отдельное окно браузера нужно будет закрыть вручную.</p>
+ <div class="actions"><button id="stay" class="secondary">Остаться</button><button id="quit" class="primary">Завершить</button></div>
+</dialog>
+</body>
+</html>

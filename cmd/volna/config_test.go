@@ -1,0 +1,95 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/byShadow64/volna/internal/profiles"
+)
+
+func expectSelection(t *testing.T, path string, admin bool, profile string, services ...string) {
+	t.Helper()
+	got := load(path, admin)
+	if got.Profile != profile || !slices.Equal(got.Services, services) {
+		t.Fatalf("admin=%v: got %+v, want %s %v", admin, got, profile, services)
+	}
+}
+
+func TestDefaultsAndInvalidConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "selection.json")
+	expectSelection(t, path, false, "local", "youtube", "discord")
+	expectSelection(t, path, true, "split", "youtube", "discord")
+	for name, data := range map[string]string{
+		"empty":             "",
+		"truncated":         `{"profile":"secure","services":[`,
+		"wrong type":        `{"profile":"secure","services":"youtube"}`,
+		"invalid profile":   `{"profile":"missing","services":["youtube"]}`,
+		"unknown service":   `{"profile":"secure","services":["example.invalid"]}`,
+		"duplicate service": `{"profile":"secure","services":["discord","discord"]}`,
+		"unknown field":     `{"profile":"secure","services":["discord"],"other":true}`,
+		"second object":     `{"profile":"secure","services":["discord"]}{}`,
+		"trailing garbage":  `{"profile":"secure","services":["discord"]}x`,
+		"too large":         `{"profile":"secure","services":["discord"]}` + strings.Repeat(" ", 1024),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			expectSelection(t, path, false, "local", "youtube", "discord")
+			expectSelection(t, path, true, "split", "youtube", "discord")
+		})
+	}
+}
+
+func TestSaveAndReload(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "Настройки Волны", "selection.json")
+	selection := profiles.Selection{Profile: "secure", Services: []string{"discord"}}
+	if err := save(path, selection); err != nil {
+		t.Fatal(err)
+	}
+	expectSelection(t, path, false, "secure", "discord")
+	expectSelection(t, path, true, "secure", "discord")
+
+	if fi, err := os.Stat(path); err != nil || !fi.Mode().IsRegular() {
+		t.Fatalf("expected regular file: %v", err)
+	} else if runtime.GOOS != "windows" && fi.Mode().Perm()&0077 != 0 {
+		t.Fatalf("selection is accessible to other users: %s", fi.Mode())
+	}
+
+	selection.Profile = "combined"
+	if err := save(path, selection); err != nil {
+		t.Fatal(err)
+	}
+	expectSelection(t, path, true, "combined", "discord")
+	expectSelection(t, path, false, "local", "youtube", "discord")
+
+	selection.Services = []string{"invalid"}
+	if err := save(path, selection); err == nil {
+		t.Fatal("saved invalid selection")
+	}
+	expectSelection(t, path, true, "combined", "discord")
+	if entries, err := os.ReadDir(filepath.Dir(path)); err != nil || len(entries) != 1 {
+		t.Fatalf("unexpected files: %v (%v)", entries, err)
+	}
+}
+
+func TestSaveFailureCleansTemporaryFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "selection.json")
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	expectSelection(t, path, false, "local", "youtube", "discord")
+	sel := profiles.Selection{Profile: "local", Services: []string{"youtube"}}
+	if err := save(path, sel); err == nil {
+		t.Fatal("replaced directory with a file")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || !entries[0].IsDir() || entries[0].Name() != "selection.json" {
+		t.Fatalf("lost original or leaked temporary file: %v (%v)", entries, err)
+	}
+}

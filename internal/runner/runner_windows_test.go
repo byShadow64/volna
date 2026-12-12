@@ -1,0 +1,63 @@
+package runner
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+const sentinel = `тест "&" путь с пробелами\`
+
+// A copy of the test binary stands in for winws2. No driver or elevation needed.
+func TestEngineHelper(t *testing.T) {
+	if filepath.Base(os.Args[0]) != "winws2.exe" {
+		t.Skip("helper only")
+	}
+	if os.Args[len(os.Args)-1] != sentinel {
+		os.Exit(23)
+	}
+	if err := os.WriteFile("ready", nil, 0600); err != nil {
+		os.Exit(24)
+	}
+	time.Sleep(20 * time.Second)
+}
+
+func TestWindowsProcess(t *testing.T) {
+	src, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "Папка с пробелами")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "winws2.exe"), bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Start(t.Context(), dir, []string{"-test.run=^TestEngineHelper$", "--", sentinel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Stop()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "ready")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no marker from child, err=%v", p.Err())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := p.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Err(); err != nil {
+		t.Fatal(err)
+	}
+}

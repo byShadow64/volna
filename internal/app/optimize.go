@@ -1,0 +1,151 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/byShadow64/volna/internal/probe"
+	"github.com/byShadow64/volna/internal/profiles"
+	"github.com/byShadow64/volna/internal/tune"
+)
+
+func (c *Controller) candidates(profile string) []profiles.Option {
+	if profiles.Native(profile) && c.sys.Proxy {
+		return profiles.BrowserOptions[:1]
+	}
+	return profiles.For(profile)
+}
+
+// Each pass tests every requested service concurrently, with one active
+// engine at a time. Return without leaving a candidate enabled on success.
+func (c *Controller) screen(ctx context.Context, services []string, options []profiles.Option) (probe.Report, []probe.Report, error) {
+	if c.sys.Preflight != nil {
+		if err := c.sys.Preflight(); err != nil {
+			return probe.Report{}, nil, err
+		}
+	}
+	total := len(options) + 1
+	c.progress(fmt.Sprintf("1 из %d · Без профиля", total))
+	baseline, err := c.measure(ctx, Direct, services, 3)
+	if err != nil {
+		return baseline, nil, err
+	}
+	reports := make([]probe.Report, len(options))
+	for i, opt := range options {
+		if ctx.Err() != nil {
+			return baseline, nil, ctx.Err()
+		}
+		c.progress(fmt.Sprintf("%d из %d · %s", i+2, total, opt.Name))
+		sel := profiles.Selection{Profile: opt.ID, Services: services}
+		if err := c.start(ctx, sel); err != nil {
+			return baseline, nil, fmt.Errorf("%s: %w", opt.Name, err)
+		}
+		reports[i], err = c.measure(ctx, opt.ID, services, 3)
+		if err != nil {
+			return baseline, nil, err
+		}
+		if err = c.stop(); err != nil {
+			return baseline, nil, err
+		}
+	}
+	return baseline, reports, nil
+}
+
+// Optimize first discovers a route per service. The fresh confirmation pass
+// tests the combined plan, not an extrapolation from separate winners.
+func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, original *profiles.Selection) (msg string, err error) {
+	services := wanted.Services
+	if err = c.stop(); err != nil {
+		return "", err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			if problem := c.restore(original); problem != nil {
+				err = errors.Join(err, problem)
+			}
+		}
+	}()
+	opts := c.candidates(wanted.Profile)
+	baseline, reports, err := c.screen(ctx, services, opts)
+	if err != nil {
+		return "", err
+	}
+	plan := profiles.Selection{Profile: profiles.SmartSystem, Services: services, Routes: map[string]string{}}
+	if profiles.Native(wanted.Profile) {
+		plan.Profile = profiles.SmartBrowser
+	}
+	useful := false
+	for _, service := range services {
+		plan.Routes[service] = Direct
+		if win := tune.Choose(baseline, reports, service); win >= 0 {
+			plan.Routes[service] = opts[win].ID
+			useful = true
+		}
+	}
+	if !useful {
+		if baseline.Passed == 0 {
+			return "Нет стабильного результата. Проверьте сеть и DNS. Настройки сохранены без изменений.", nil
+		}
+		return "Профили не дали устойчивого выигрыша. Оставили прежние настройки.", nil
+	}
+	if err = plan.Validate(); err != nil {
+		return "", err
+	}
+	// A changing network can make the first baseline artificially slow. Repeat
+	// it and, when available, the user's current configuration before switching.
+	c.progress("Повторная проверка без профиля · 5 попыток")
+	fresh, err := c.measure(ctx, "verify-direct", services, 5)
+	if err != nil {
+		return "", err
+	}
+	var old *probe.Report
+	if original != nil && len(services) == len(original.Services) && slices.Contains(services, original.Services[0]) {
+		c.progress("Проверяем исходный профиль · 5 попыток")
+		if err = c.start(ctx, *original); err != nil {
+			return "", err
+		}
+		report, problem := c.measure(ctx, "verify-previous", services, 5)
+		if problem != nil {
+			return "", problem
+		}
+		old = &report
+		if err = c.stop(); err != nil {
+			return "", err
+		}
+	}
+	c.progress("Проверяем общую стратегию · 5 попыток")
+	if err = c.start(ctx, plan); err != nil {
+		return "", err
+	}
+	joint, err := c.measure(ctx, plan.Profile, services, 5)
+	if err != nil {
+		return "", err
+	}
+	if !tune.Confirm(joint, fresh, services) || (old != nil && !tune.Confirm(joint, *old, services)) {
+		return "Повторный тест не подтвердил улучшение. Вернули прежние настройки.", nil
+	}
+	c.mu.Lock()
+	if ctx.Err() != nil {
+		c.mu.Unlock()
+		return "", ctx.Err()
+	}
+	select {
+	case <-c.proc.Done():
+		c.mu.Unlock()
+		return "", errors.New("Стратегия остановилась во время проверки")
+	default:
+	}
+	c.state.Busy = "committing"
+	c.state.Plan = &plan
+	c.state.Best = plan.Profile
+	c.restarted = false
+	committed = true
+	c.mu.Unlock()
+	if c.sys.Remember != nil && c.sys.Remember(plan) != nil {
+		return "Стратегия включена, но записать настройки на диск не удалось.", nil
+	}
+	return "Автонастройка завершена. Проверенная стратегия включена и сохранена.", nil
+}
