@@ -934,6 +934,21 @@ def system_media(results):
             browser.close()
 
 
+def ai_client_tls(results):
+    # A separate Windows process checks only TLS with normal certificate and
+    # hostname validation. No login, cookies, app tokens or messages.
+    context = ssl.create_default_context()
+    for host in ("desktop.chat.openai.com", "auth.openai.com", "ws.chatgpt.com",
+                 "claude.ai", "api.anthropic.com"):
+        label = "System / AI client TLS / " + host
+        try:
+            with socket.create_connection((host, 443), timeout=5) as raw:
+                with context.wrap_socket(raw, server_hostname=host) as stream:
+                    results.record(label, True, f"{stream.version()} verified, no account or app session")
+        except OSError as error:
+            results.record(label, False, type(error).__name__)
+
+
 def system_profile(session, results, combined=False):
     """Use only the published app's normal installer and start/stop controls."""
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
@@ -969,6 +984,7 @@ def system_profile(session, results, combined=False):
                     raise RuntimeError("Port check disrupted active DNS or system profile")
             results.record("System and Windows DNS", True, "All five categories applied twice with all three services active")
             capture(results, "System with category DNS", session.perform("check", **params), services)
+            ai_client_tls(results)
         system_media(results)
         if session.perform("state")["active"] != params:
             raise RuntimeError("System profile stopped during media checks")
