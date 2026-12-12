@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 
@@ -142,6 +143,19 @@ func exchange(ctx context.Context, c *http.Client, provider string, q dns.Messag
 	reply.Questions = q.Questions
 	reply.Authorities = nil
 	reply.Additionals = nil
+	// RFC 8484 §5.1. Account for time already spent in the HTTP cache
+	// before publishing records to either the OS or the browser resolver.
+	if age := resp.Header.Get("Age"); age != "" {
+		seconds, err := strconv.ParseUint(strings.TrimSpace(age), 10, 32)
+		for i := range reply.Answers {
+			h := &reply.Answers[i].Header
+			if err != nil || seconds >= uint64(h.TTL) {
+				h.TTL = 0 // Unknown or exhausted freshness. Do not cache.
+			} else {
+				h.TTL -= uint32(seconds)
+			}
+		}
+	}
 	return reply, nil
 }
 

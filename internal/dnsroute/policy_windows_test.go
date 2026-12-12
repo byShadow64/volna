@@ -18,7 +18,24 @@ func TestHostedWindowsPolicy(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" || os.Getenv("VOLNA_NRPT_TEST") != "1" {
 		t.Skip("requires an opted-in disposable GitHub runner")
 	}
-	const zone = "volna-integration.test"
+	t.Run("Default", func(t *testing.T) {
+		checkWindowsPolicy(t, "volna-integration.test", false)
+	})
+	t.Run("OccupiedLoopback", func(t *testing.T) {
+		// Hold only the original TCP endpoint. Windows must resolve via
+		// the chosen alternative even when UDP on .1 would be available.
+		occupied, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 53})
+		if err == nil {
+			defer occupied.Close()
+		} else {
+			t.Logf("primary endpoint already unavailable: %v", err)
+		}
+		checkWindowsPolicy(t, "volna-fallback.test", true)
+	})
+}
+
+func checkWindowsPolicy(t *testing.T, zone string, fallback bool) {
+	t.Helper()
 	names := []string{zone, "media." + zone}
 	server, err := listen(53, mock(t, providers["google"], func(m *dns.Message) {
 		if m.Questions[0].Type != dns.TypeA {
@@ -36,7 +53,11 @@ func TestHostedWindowsPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer server.Close()
-	undo, err := nrpt.Apply([]string{zone})
+	t.Logf("Testing Windows DNS via %s", server.Addr())
+	if fallback && server.Addr().Addr().String() == "127.0.0.1" {
+		t.Fatal("selected the occupied endpoint")
+	}
+	undo, err := nrpt.Apply([]string{zone}, server.Addr())
 	if err != nil {
 		t.Fatal(err)
 	}

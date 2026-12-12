@@ -16,7 +16,6 @@ import (
 	"github.com/byShadow64/volna/internal/bundle"
 	"github.com/byShadow64/volna/internal/catalog"
 	"github.com/byShadow64/volna/internal/native"
-	"github.com/byShadow64/volna/internal/nrpt"
 	"github.com/byShadow64/volna/internal/panel"
 	"github.com/byShadow64/volna/internal/probe"
 	"github.com/byShadow64/volna/internal/profiles"
@@ -42,15 +41,14 @@ func run() error {
 	admin := runtime.GOOS == "windows" && runner.IsAdmin()
 	var base string
 	var err error
+	var cleanupErr error
 	if admin {
 		release, err := lock()
 		if err != nil {
 			return err
 		}
 		defer release()
-		if err := nrpt.Cleanup(); err != nil {
-			fmt.Fprintln(os.Stderr, "Проверка правил DNS:", err)
-		}
+		cleanupErr = cleanupDNS()
 		base, err = engineBase()
 		if err != nil {
 			return err
@@ -146,6 +144,10 @@ func run() error {
 			}
 			return process, nil
 		},
+	}
+	if cleanupErr != nil {
+		sys.StartupError = cleanupErr.Error()
+		sys.RetryDNSCleanup = cleanupDNS
 	}
 	core := panel.Panel{
 		Controller: app.New(sys), Address: nativeHub.Address,

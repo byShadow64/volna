@@ -191,3 +191,13 @@ func TestLiveReportCompleteness(t *testing.T) {
 		}
 	}
 }
+
+func TestRecoveryMustBeStableForEveryNewlyWorkingHost(t *testing.T) {
+	base := report(row(page, 0, 5, 4000, 0), row(image, 0, 5, 4000, 0))
+	for _, n := range []int{3, 4, 5} {
+		candidate := report(row(page, n, 5, 210, 260), row(image, 5, 5, 150, 200))
+		if Confirm(candidate, base, []string{"youtube"}) != (n >= 4) {
+			t.Fatalf("incorrect verification with %d/5 and 5/5", n)
+		}
+	}
+}

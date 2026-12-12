@@ -2,13 +2,25 @@ package nrpt
 
 import (
 	"errors"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
+
+var primary = netip.MustParseAddrPort("127.0.0.1:53")
+
+func TestRejectInvalidEndpoint(t *testing.T) {
+	for _, value := range []string{"127.0.0.1:5353", "127.0.0.5:53", "0.0.0.0:53", "192.168.1.1:53", "[::1]:53", "[::ffff:127.0.0.1]:53"} {
+		if _, err := apply("example.org", netip.MustParseAddrPort(value), nil); !errors.Is(err, errGuard) {
+			t.Fatal(value, err)
+		}
+	}
+}
 
 func TestDomainList(t *testing.T) {
 	got, err := domainList([]string{"ExAmPle.Org", "example.org", "cdn.example.com"})
@@ -52,11 +64,18 @@ $script:rules += [PSCustomObject]@{
     Name='{99999999-2222-3333-4444-555555555555}'; Namespace=$env:VOLNA_TEST_SCOPE
     NameServers='127.0.0.1'; DisplayName='Volna temporary DNS'; Comment='unrelated'
 }
-if ($env:VOLNA_TEST_MODE -eq 'stale') {
+if ($env:VOLNA_TEST_MODE -in @('stale','fallback','changed-v1','changed-v2')) {
+    $addr = '127.0.0.1'
+    $version = 'v1/'
+    if ($env:VOLNA_TEST_MODE -in @('fallback','changed-v2')) {
+        $version = 'v2/127.0.0.3/'
+        $addr = '127.0.0.3'
+    }
+    if ($env:VOLNA_TEST_MODE -like 'changed-*') { $addr = '127.0.0.2' }
     $script:rules += [PSCustomObject]@{
         Name='{11111111-2222-3333-4444-555555555555}'; Namespace='.example.org'
-        NameServers='127.0.0.1'; DisplayName='Volna temporary DNS'
-        Comment='github.com/byShadow64/volna/nrpt/v1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+        NameServers=$addr; DisplayName='Volna temporary DNS'
+        Comment=('github.com/byShadow64/volna/nrpt/' + $version + 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
     }
 }
 `
@@ -101,7 +120,7 @@ const (
 
 func TestGuard(t *testing.T) {
 	f, log := mockShell(t, "", ".other.org")
-	stop, err := apply("example.org", f)
+	stop, err := apply("example.org", primary, f)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,15 +138,28 @@ func TestGuard(t *testing.T) {
 	}
 }
 
+func TestGuardUsesBoundAddress(t *testing.T) {
+	for _, server := range []string{"127.0.0.2", "127.0.0.3", "127.0.0.4"} {
+		f, log := mockShell(t, "", ".other.org")
+		stop, err := apply("example.org", netip.MustParseAddrPort(server+":53"), f)
+		if err != nil {
+			t.Fatal(server, err)
+		}
+		if err := stop(); err != nil || log() != strings.Replace(add, "127.0.0.1", server, 1)+remove {
+			t.Fatal(server, log(), err)
+		}
+	}
+}
+
 func TestRefuseConflicts(t *testing.T) {
 	for _, scope := range []string{".", ".org", "EXAMPLE.org", ".cdn.example.org", "prefix."} {
 		f, log := mockShell(t, "", scope)
-		if _, err := apply("example.org", f); !errors.Is(err, errConflict) || log() != "" {
+		if _, err := apply("example.org", primary, f); !errors.Is(err, errConflict) || log() != "" {
 			t.Fatalf("scope %q: %v, %q", scope, err, log())
 		}
 	}
 	f, log := mockShell(t, "policy", ".other.org")
-	if _, err := apply("example.org", f); !errors.Is(err, errConflict) || log() != "" {
+	if _, err := apply("example.org", primary, f); !errors.Is(err, errConflict) || log() != "" {
 		t.Fatalf("effective policy: %v, %q", err, log())
 	}
 }
@@ -135,15 +167,73 @@ func TestRefuseConflicts(t *testing.T) {
 func TestRollback(t *testing.T) {
 	for _, mode := range []string{"partial", "ignored"} {
 		f, log := mockShell(t, mode, ".other.org")
-		if _, err := apply("example.org", f); err == nil || log() != add+remove {
+		if _, err := apply("example.org", primary, f); err == nil || log() != add+remove {
 			t.Fatalf("%s: %v, %q", mode, err, log())
 		}
 	}
 }
 
+func TestRollbackRetriesOnlyFailedCleanup(t *testing.T) {
+	var releases, cleanups int
+	stop := rollback(func() error {
+		releases++
+		return errGuard
+	}, func() error {
+		cleanups++
+		if cleanups == 1 {
+			return errTimeout
+		}
+		return nil
+	})
+	if err := stop(); !errors.Is(err, errCleanup) {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := stop(); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if releases != 1 || cleanups != 2 {
+		t.Fatalf("releases %d, cleanups %d", releases, cleanups)
+	}
+}
+
+func TestRollbackNeverRetriesSuccessfulRelease(t *testing.T) {
+	var releases int
+	stop := rollback(func() error {
+		releases++
+		return nil
+	}, func() error {
+		t.Error("unexpected fallback cleanup")
+		return nil
+	})
+	for range 2 {
+		if err := stop(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if releases != 1 {
+		t.Fatal(releases)
+	}
+}
+
 func TestStaleOnly(t *testing.T) {
-	f, log := mockShell(t, "stale", ".other.org")
-	if err := cleanup(f); err != nil || log() != remove {
-		t.Fatalf("%v %q", err, log())
+	for _, mode := range []string{"stale", "fallback"} {
+		f, log := mockShell(t, mode, ".other.org")
+		if err := cleanup(f); err != nil || log() != remove {
+			t.Fatalf("%s: %v %q", mode, err, log())
+		}
+	}
+	for _, mode := range []string{"changed-v1", "changed-v2"} {
+		f, log := mockShell(t, mode, ".other.org")
+		if err := cleanup(f); err == nil || log() != "" {
+			t.Fatalf("changed address %s: %v %q", mode, err, log())
+		}
 	}
 }

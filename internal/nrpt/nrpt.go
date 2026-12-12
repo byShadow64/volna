@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"errors"
 	"io"
+	"net/netip"
 	"os/exec"
 	"slices"
 	"strings"
@@ -47,21 +48,27 @@ func domainList(domains []string) (string, error) {
 }
 
 // Apply returns an idempotent rollback function. Call it before closing DNS.
-func Apply(domains []string) (func() error, error) {
+func Apply(domains []string, server netip.AddrPort) (func() error, error) {
 	list, err := domainList(domains)
 	if err != nil {
 		return nil, err
 	}
-	return apply(list, command)
+	return apply(list, server, command)
 }
 
 type factory func(string) (*exec.Cmd, error)
 
-func apply(list string, build factory) (func() error, error) {
+func apply(list string, server netip.AddrPort, build factory) (func() error, error) {
+	switch server.String() {
+	case "127.0.0.1:53", "127.0.0.2:53", "127.0.0.3:53", "127.0.0.4:53":
+	default:
+		return nil, errGuard
+	}
 	cmd, err := build(list)
 	if err != nil {
 		return nil, err
 	}
+	cmd.Env = append(cmd.Env, "VOLNA_NRPT_SERVER="+server.Addr().String())
 	release, err := run(cmd, true)
 	if err != nil {
 		if !errors.Is(err, errConflict) && !errors.Is(err, errIgnored) && cleanup(build) != nil {
@@ -69,14 +76,29 @@ func apply(list string, build factory) (func() error, error) {
 		}
 		return nil, err
 	}
-	// If PowerShell was interrupted before its finally block, retry with a
-	// fresh guard. Report success only when it is safe to close the listener.
-	return sync.OnceValue(func() error {
-		if release() != nil && cleanup(build) != nil {
-			return errCleanup
+	return rollback(release, func() error { return cleanup(build) }), nil
+}
+
+// Stop the original guard once. If it was interrupted before its finally
+// block, allow subsequent calls to retry cleanup until it succeeds.
+func rollback(release, retry func() error) func() error {
+	var mu sync.Mutex
+	var done bool
+	return func() error {
+		mu.Lock()
+		defer mu.Unlock()
+		if release != nil {
+			done = release() == nil
+			release = nil
+		}
+		if !done {
+			if retry() != nil {
+				return errCleanup
+			}
+			done = true
 		}
 		return nil
-	}), nil
+	}
 }
 
 func cleanup(build factory) error {

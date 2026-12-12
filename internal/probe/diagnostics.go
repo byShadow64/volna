@@ -14,6 +14,11 @@ import (
 // Only fixed codes, statuses and local text may reach the diagnostic report.
 type issue struct{ code, text string }
 
+var (
+	errProxyAuth   = errors.New("Прокси с авторизацией не поддерживается")
+	errProxyConfig = errors.New("Ошибка настройки прокси")
+)
+
 type tunnelFailure int
 
 // Keep the CONNECT status before net/http replaces it with the proxy's
@@ -58,6 +63,10 @@ func describe(err error) issue {
 	switch {
 	case errors.Is(err, context.Canceled):
 		return issue{"cancelled", "Проверка отменена"}
+	case errors.Is(err, errProxyAuth):
+		return issue{"proxyAuth", errProxyAuth.Error()}
+	case errors.Is(err, errProxyConfig):
+		return issue{"proxyConfig", errProxyConfig.Error()}
 	case errors.As(err, &tunnel):
 		return issue{fmt.Sprintf("proxy_%d", int(tunnel)), tunnel.Error()}
 	case errors.As(err, &network) && network.Timeout():

@@ -140,6 +140,10 @@ func assess(before, after map[string]measurement) (score, bool) {
 		}
 		// At least 2/3 in screening or 4/5 in verification. A single
 		// extra success out of five cannot by itself justify a change.
+		// A second, reliable host cannot validate a 3/5 recovery here.
+		if !old.working && cur.rate < 66 {
+			return score{}, false
+		}
 		if cur.rate >= 66 && (!old.working || cur.rate-old.rate >= 25) {
 			s.gain = true
 		}

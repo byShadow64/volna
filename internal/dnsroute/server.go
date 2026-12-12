@@ -7,11 +7,15 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
+	"strconv"
 	"sync"
 	"time"
 
 	dns "golang.org/x/net/dns/dnsmessage"
 )
+
+var errListen = errors.New("Не удалось запустить DNS Windows. Порт 53 занят или доступ к нему запрещён. Выберите режим «Браузер».")
 
 type Server struct {
 	ctx         context.Context
@@ -36,21 +40,33 @@ func listen(port int, c *http.Client, choose func(string) Route) (*Server, error
 	if choose == nil {
 		return nil, errProvider
 	}
-	tcp, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
-	if err != nil {
-		return nil, err
+	config := dnsListenConfig()
+	for _, host := range [...]string{"127.0.0.1", "127.0.0.2", "127.0.0.3", "127.0.0.4"} {
+		tcp, err := config.Listen(context.Background(), "tcp4", net.JoinHostPort(host, strconv.Itoa(port)))
+		if err != nil {
+			continue
+		}
+		// NRPT sends both protocols to one address. Hold TCP while acquiring
+		// UDP and release it before trying the next loopback address.
+		udp, err := config.ListenPacket(context.Background(), "udp4", tcp.Addr().String())
+		if err != nil {
+			tcp.Close()
+			continue
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		s := &Server{ctx: ctx, cancel: cancel, tcp: tcp.(*net.TCPListener), udp: udp.(*net.UDPConn), client: c, selectRoute: choose, workers: make(chan struct{}, 48)}
+		s.wg.Add(2)
+		go s.serveUDP()
+		go s.serveTCP()
+		return s, nil
 	}
-	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: tcp.Addr().(*net.TCPAddr).Port})
-	if err != nil {
-		tcp.Close()
-		return nil, err
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	s := &Server{ctx: ctx, cancel: cancel, tcp: tcp, udp: udp, client: c, selectRoute: choose, workers: make(chan struct{}, 48)}
-	s.wg.Add(2)
-	go s.serveUDP()
-	go s.serveTCP()
-	return s, nil
+	return nil, errListen
+}
+
+// Addr is the IPv4 loopback endpoint held by both TCP and UDP.
+func (s *Server) Addr() netip.AddrPort {
+	addr := s.tcp.Addr().(*net.TCPAddr).AddrPort()
+	return netip.AddrPortFrom(addr.Addr().Unmap(), addr.Port())
 }
 
 func (s *Server) Close() error {

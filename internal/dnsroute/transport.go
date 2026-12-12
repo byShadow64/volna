@@ -76,11 +76,14 @@ func (t *providerTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	}
 	proxy, err := t.selectProxy(req)
 	if err != nil {
-		return nil, err
+		return nil, errProvider
 	}
 	if proxy != nil {
-		// Preserve the full original hostname and the default transport's proxy
-		// semantics, including proxy authentication, CONNECT and TLS validation.
+		// The environment selector already applied NO_PROXY. Reject userinfo
+		// before net/http can send it with CONNECT. Never retry directly.
+		if proxy.User != nil {
+			return nil, errDNS
+		}
 		return t.proxied.RoundTrip(req)
 	}
 	ctx := context.WithValue(req.Context(), requestContextKey{}, req.Context())

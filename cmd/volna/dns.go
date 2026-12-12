@@ -11,6 +11,15 @@ import (
 	"github.com/byShadow64/volna/internal/resolver"
 )
 
+// The caller holds the system mutex. Cleanup also acquires the guard's
+// independent mutex, so a previous instance can finish releasing its lease.
+func cleanupDNS() error {
+	if err := nrpt.Cleanup(); err != nil {
+		return fmt.Errorf("Не удалось проверить временные правила DNS Windows. %w", err)
+	}
+	return nil
+}
+
 func enableDNS(h *native.Hub, admin bool, plan catalog.Plan, scope string) (func() error, error) {
 	if scope == "browser" {
 		for _, host := range plan.Domains() {
@@ -28,9 +37,9 @@ func enableDNS(h *native.Hub, admin bool, plan catalog.Plan, scope string) (func
 	}
 	dns, err := dnsroute.Listen(plan.Route)
 	if err != nil {
-		return nil, fmt.Errorf("не удалось открыть локальный DNS на 127.0.0.1:53: %w", err)
+		return nil, err
 	}
-	undo, err := nrpt.Apply(plan.Domains())
+	undo, err := nrpt.Apply(plan.Domains(), dns.Addr())
 	if err != nil {
 		_ = dns.Close()
 		return nil, err

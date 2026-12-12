@@ -3,17 +3,22 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $display = 'Volna temporary DNS'
-$prefix = 'github.com/byShadow64/volna/nrpt/v1/'
-$loopback = '127.0.0.1'
+$prefix = 'github.com/byShadow64/volna/nrpt/'
+$loopback = $env:VOLNA_NRPT_SERVER
 
 function Find-Owned([string]$lease) {
     foreach ($r in Get-DnsClientNrptRule) {
-        if ($r.DisplayName -cne $display -or
-            $r.Comment -cnotmatch '^github[.]com/byShadow64/volna/nrpt/v1/[0-9a-f]{32}$' -or
-            ($lease -and $r.Comment -cne $lease)) { continue }
+        if ($r.DisplayName -cne $display -or ($lease -and $r.Comment -cne $lease)) { continue }
+        # A v1 lease was only ever valid for .1. New fallback leases record
+        # their exact address so a changed rule is never mistaken for ours.
+        if ($r.Comment -cmatch '^github[.]com/byShadow64/volna/nrpt/v1/[0-9a-f]{32}\z') {
+            $expected = '127.0.0.1'
+        } elseif ($r.Comment -cmatch '^github[.]com/byShadow64/volna/nrpt/v2/(127[.]0[.]0[.][234])/[0-9a-f]{32}\z') {
+            $expected = $Matches[1]
+        } else { continue }
         # Do not delete a rule which someone has since repurposed.
         if ($r.Name -notmatch '^[{]?[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}[}]?$' -or
-            (@($r.NameServers) -join ',') -ne $loopback -or
+            (@($r.NameServers) -join ',') -ne $expected -or
             $r.DirectAccessEnabled -eq $true -or $r.DnsSecEnabled -eq $true) { throw 'Changed rule' }
         $r
     }
@@ -68,6 +73,7 @@ try {
     if (!$env:VOLNA_NRPT_DOMAINS) {
         Remove-Owned ''
     } else {
+        if ($loopback -notin @('127.0.0.1', '127.0.0.2', '127.0.0.3', '127.0.0.4')) { throw 'Invalid DNS endpoint' }
         $domains = $env:VOLNA_NRPT_DOMAINS.Split(',')
         if ((Test-Overlap @(Get-DnsClientNrptRule) $domains) -or
             (Test-Overlap @(Get-DnsClientNrptPolicy -Effective) $domains)) {
@@ -75,7 +81,8 @@ try {
             throw 'Conflicting policy'
         }
         $names = @(foreach ($d in $domains) { $d; '.' + $d })
-        $lease = $prefix + [Guid]::NewGuid().ToString('N')
+        $tag = if ($loopback -eq '127.0.0.1') { 'v1/' } else { 'v2/' + $loopback + '/' }
+        $lease = $prefix + $tag + [Guid]::NewGuid().ToString('N')
         $null = Add-DnsClientNrptRule -Namespace $names -NameServers $loopback -DisplayName $display -Comment $lease
         if (@(Find-Owned $lease).Count -ne 1) { throw 'Unexpected local rule' }
         # A domain policy can silently supersede locally created rules.

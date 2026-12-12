@@ -153,6 +153,42 @@ func TestDNSReplacementRollback(t *testing.T) {
 	}
 }
 
+func TestBrowserDNSAtomicReplacement(t *testing.T) {
+	var events []string
+	c, _ := setup(t, System{
+		SelectDNS: dnsPlan,
+		EnableDNS: func(plan catalog.Plan, scope string) (func() error, error) {
+			provider := plan["ai"].Provider
+			events = append(events, "set "+provider)
+			if provider == "cloudflare" {
+				return nil, errors.New("replacement failed")
+			}
+			return func() error {
+				events = append(events, "remove "+provider)
+				return nil
+			}, nil
+		},
+	})
+	for _, provider := range []string{"google", "google", "quad9"} {
+		begin(t, c, dnsRequest("browser", provider))
+		if s := finish(t, c); s.Error != "" || s.Scope != "browser" || s.DNS["ai"].Provider != provider {
+			t.Fatal(s)
+		}
+	}
+	begin(t, c, dnsRequest("browser", "cloudflare"))
+	if s := finish(t, c); s.Error != "replacement failed" || s.Scope != "browser" || s.DNS["ai"].Provider != "quad9" {
+		t.Fatalf("failed replacement disturbed the previous plan: %+v", s)
+	}
+	begin(t, c, Request{Action: "dns-off"})
+	if s := finish(t, c); s.Error != "" || s.Scope != "" || len(s.DNS) != 0 {
+		t.Fatal(s)
+	}
+	want := []string{"set google", "set google", "set quad9", "set cloudflare", "remove quad9"}
+	if !slices.Equal(events, want) {
+		t.Fatalf("unexpected intermediate removal or rollback: %v", events)
+	}
+}
+
 func TestDNSCancelWhileSelecting(t *testing.T) {
 	for _, action := range []string{"cancel", "close"} {
 		t.Run(action, func(t *testing.T) {

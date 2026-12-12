@@ -7,7 +7,7 @@
 или 4.8.1. Среда .NET Framework поставляется отдельно от Волны.
 
 В сетевое ядро `app/Volna.Core.exe` входят стандартная библиотека и среда выполнения
-[Go](https://go.dev/), [golang.org/x/net](https://pkg.go.dev/golang.org/x/net@v0.50.0) и [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys@v0.41.0).
+[Go](https://go.dev/), [golang.org/x/net](https://pkg.go.dev/golang.org/x/net@v0.65.0) и [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys@v0.51.0).
 Для них действует [лицензия BSD-3-Clause](licenses/go.txt). При распространении
 сборки сохраняйте этот текст вместе с программой.
 

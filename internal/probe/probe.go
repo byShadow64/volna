@@ -90,8 +90,23 @@ func route(t *http.Transport, addr netip.AddrPort, directHosts []string) {
 }
 
 func newTransport() *http.Transport {
+	return transportFor(http.ProxyFromEnvironment)
+}
+
+func transportFor(selectProxy func(*http.Request) (*url.URL, error)) *http.Transport {
 	return &http.Transport{
-		Proxy:                  http.ProxyFromEnvironment,
+		Proxy: func(req *http.Request) (*url.URL, error) {
+			// Honor NO_PROXY first. A selected proxy with userinfo would
+			// otherwise make net/http send Proxy-Authorization automatically.
+			p, err := selectProxy(req)
+			if err != nil {
+				return nil, errProxyConfig
+			}
+			if p != nil && p.User != nil {
+				return nil, errProxyAuth
+			}
+			return p, nil
+		},
 		OnProxyConnectResponse: tunnelCheck(nil),
 		MaxResponseHeaderBytes: 64 << 10,
 		DisableKeepAlives:      true, // Exercise a new connection for every measurement.

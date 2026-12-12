@@ -21,6 +21,9 @@ type Process interface {
 }
 
 type System struct {
+	StartupError    string
+	RetryDNSCleanup func() error
+
 	EnableDNS func(catalog.Plan, string) (func() error, error)
 	SelectDNS func(context.Context, map[string]string) (catalog.Plan, error)
 	PingDNS   func(context.Context) ([]catalog.Result, error)
@@ -84,7 +87,9 @@ type Controller struct {
 }
 
 func New(sys System) *Controller {
-	return &Controller{sys: sys, state: State{Supported: sys.Supported, Ready: sys.Ready(), Proxy: sys.Proxy}}
+	return &Controller{sys: sys, state: State{
+		Supported: sys.Supported, Ready: sys.Ready(), Proxy: sys.Proxy, Error: sys.StartupError,
+	}}
 }
 
 func (c *Controller) update(f func(*State)) {
@@ -238,6 +243,18 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 		preview, err = c.sys.SelectDNS(ctx, r.DNS)
 		msg = "Проверка DNS завершена. Настройки не изменены."
 	case "dns":
+		// Retry failed startup maintenance before replacing any working DNS.
+		// Once successful, never sweep rules while this session owns a lease.
+		if r.Scope == "windows" && c.sys.RetryDNSCleanup != nil {
+			c.progress("Проверяем временные правила DNS Windows…")
+			if err = c.sys.RetryDNSCleanup(); err != nil {
+				break
+			}
+			c.sys.RetryDNSCleanup = nil
+			if err = ctx.Err(); err != nil {
+				break
+			}
+		}
 		err = c.configureDNS(ctx, r)
 		msg = "DNS по категориям включён"
 	case "dns-off":

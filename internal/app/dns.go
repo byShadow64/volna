@@ -37,6 +37,12 @@ func (c *Controller) configureDNS(ctx context.Context, r Request) error {
 	old, scope := c.state.DNS, c.state.Scope
 	c.state.Busy, c.state.Progress = "committing", "Применяем правила DNS…"
 	c.mu.Unlock()
+	// Browser plans are replaced atomically by Hub.SetDNS. An intermediate
+	// empty plan would disconnect unchanged tunnels and drop their DNS caches.
+	// On error applyDNS retains the previous plan and its disable callback.
+	if scope == "browser" && r.Scope == "browser" {
+		return c.applyDNS(plan, r.Scope)
+	}
 	if err = c.stopDNS(); err != nil {
 		return err
 	}
