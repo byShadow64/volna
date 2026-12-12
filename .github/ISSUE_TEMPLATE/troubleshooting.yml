@@ -16,7 +16,7 @@ body:
     attributes:
       label: Версии Волны и Windows
       description: Укажите версию выпуска или имя архива Волны. Для проблем с интерфейсом добавьте масштаб экрана, для проблем с браузером — его название и версию.
-      placeholder: Волна 0.2.1, Windows 11 24H2, масштаб 125%, Edge
+      placeholder: Волна 0.2.2, Windows 11 24H2, масштаб 125%, Edge
   - type: dropdown
     id: mode
     attributes:
