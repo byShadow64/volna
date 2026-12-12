@@ -939,7 +939,10 @@ def ai_client_tls(results):
     # hostname validation. No login, cookies, app tokens or messages.
     context = ssl.create_default_context()
     context.set_alpn_protocols(["h2", "http/1.1"])
-    for host in ("desktop.chat.openai.com", "auth.openai.com", "ws.chatgpt.com",
+    # Vendor allowlists include both desktop names. Distinguish an
+    # unavailable optional hostname from the web, auth and streaming paths.
+    for host in ("desktop.chat.openai.com", "desktop.chatgpt.com", "chatgpt.com",
+                 "auth.openai.com", "ws.chatgpt.com", "api.openai.com",
                  "claude.ai", "api.anthropic.com", "api2.cursor.sh", "api3.cursor.sh",
                  "api4.cursor.sh", "marketplace.visualstudio.com"):
         label = "System / AI client TLS / " + host
