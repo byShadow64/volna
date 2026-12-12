@@ -239,7 +239,7 @@ var englishText = map[string]string{
 	"недопустимый запрос DNS":                                                                                              "Invalid DNS request",
 	"неизвестный провайдер DNS":                                                                                            "Unknown DNS provider",
 	"DNS Windows не запущен. Порт 53 недоступен. Выберите «Браузер».":                                                      "Could not start Windows DNS. Port 53 is unavailable. Select Browser.",
-	"Windows запретила открыть порт 53 для DNS. Выберите «Браузер».":                                                        "Windows denied access to port 53 for DNS. Select Browser.",
+	"Windows запретила открыть порт 53 для DNS. Выберите «Браузер».":                                                       "Windows denied access to port 53 for DNS. Select Browser.",
 	"Обнаружен конфликт с действующими правилами DNS или запущена другая копия Волны":                                      "Existing DNS rules conflict with Volna, or another instance of Volna is running.",
 	"Windows не применила локальные правила DNS. Проверьте групповые политики":                                             "Windows did not apply the local DNS rules. Check Group Policy.",
 	"Не удалось подтвердить удаление временных правил DNS. Повторно запустите Волну от имени администратора":               "Could not confirm removal of temporary DNS rules. Restart Volna as administrator.",

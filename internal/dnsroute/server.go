@@ -115,6 +115,9 @@ func (f *listenFailures) record(network string, err error) {
 	if errors.As(err, &code) {
 		stage = strings.TrimSpace(stage + " " + strconv.FormatUint(uint64(code), 10))
 	}
+	if stage == "" {
+		stage = "unknown"
+	}
 	if code != 10013 { // WSAEACCES
 		f.otherCode = true
 	}
@@ -147,7 +150,7 @@ func (f listenFailures) diagnostic(owners string) error {
 			}
 		}
 		if len(steps) != 0 {
-			parts = append(parts, strings.TrimSpace(network+" "+strings.Join(steps, " ")))
+			parts = append(parts, network+" "+strings.Join(steps, " "))
 		}
 	}
 	if len(parts) == 0 {
@@ -156,7 +159,8 @@ func (f listenFailures) diagnostic(owners string) error {
 	detail := strings.Join(parts, ", ")
 	const limit = 192 // ASCII only
 	if len(detail) > limit {
-		cut := strings.LastIndex(detail[:limit-3], ", ")
+		prefix := detail[:limit-3]
+		cut := max(strings.LastIndex(prefix, ", "), strings.LastIndex(prefix, " PID "))
 		if cut < 0 {
 			cut = limit - 3
 		}

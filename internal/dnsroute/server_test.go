@@ -166,7 +166,8 @@ func testLoopbackExhausted(t *testing.T, block string) {
 		t.Fatal("unexpected listener beyond the fixed loopback pool")
 	}
 	if pauses != 1 || !errors.Is(err, errListen) || !strings.Contains(err.Error(), "Браузер") ||
-		strings.Count(err.Error(), "TCP4 bind ") != 1 || strings.Contains(err.Error(), "127.0.") {
+		strings.Count(err.Error(), "TCP4 ") != 1 || strings.Contains(err.Error(), "127.0.") ||
+		(!strings.Contains(err.Error(), "TCP4 bind ") && !strings.Contains(err.Error(), "TCP4 listen ")) {
 		t.Fatalf("pauses=%d, error=%v", pauses, err)
 	}
 	// Simulate a transient conflict ending during the only retry delay.
@@ -216,14 +217,14 @@ func TestListenFailureDiagnostics(t *testing.T) {
 func TestListenFailureDetailLimit(t *testing.T) {
 	var f listenFailures
 	for i := range 5 {
-		f.record("TCP4", os.NewSyscallError("setsockopt", syscall.Errno(3000000000+i)))
+		f.record("TCP4", os.NewSyscallError("setsockopt", syscall.Errno(1000000000+i)))
 	}
 	var owners []string
 	for i := range 6 {
 		owners = append(owners, "UDP6 PID "+strconv.Itoa(1000000000+i))
 	}
 	msg := f.diagnostic(strings.Join(owners, ", ")).Error()
-	if len(msg) > len(errListen.Error())+3+192 || !strings.HasSuffix(msg, "...)") {
+	if len(msg) > len(errListen.Error())+3+192 || !strings.HasSuffix(msg, "...)") || !strings.Contains(msg, "UDP6 PID 1000000000") {
 		t.Fatalf("unbounded diagnostic: %s", msg)
 	}
 }
