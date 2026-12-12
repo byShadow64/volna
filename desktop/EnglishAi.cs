@@ -28,13 +28,14 @@ namespace Volna
             map["Проверка прервана. Повторите попытку."] = "Check interrupted. Try again.";
             map["Не удалось открыть порт 19088 для браузера. Закройте другие окна «Доступ к ИИ» и повторите проверку."] = "Could not open port 19088 for the browser. Close other AI access windows and try again.";
             map["Не удалось применить выбранные маршруты. Повторите проверку."] = "Could not apply the selected routes. Check again.";
-            map["Сайт отклонил регион. Смена DNS не изменит внешний IP или регион аккаунта."] = "The site rejected your region. Changing DNS does not change your public IP or account region.";
+            map["Доступ ограничен по региону. Смена DNS не изменит внешний IP или регион аккаунта."] = "Access is restricted by region. Changing DNS does not change your public IP or account region.";
             map["Откройте нужный сайт в отдельном окне Edge или Chrome."] = "Open a site in a separate Edge or Chrome window.";
             map["Для сайта задан прокси. Прямая проверка пропущена."] = "A proxy is configured for this site. Skipped the direct check.";
             map["Не удалось подтвердить доступ. Проверьте сеть и повторите замер."] = "Could not verify access. Check your connection and try again.";
             map["Нет доступных сайтов. Проверьте прокси и разрешение переадресации TCP."] = "No sites available. Check the proxy and TCP forwarding.";
             map["Браузер не открылся. Установите Edge или Chrome в Program Files."] = "Could not open the browser. Install Edge or Chrome in Program Files.";
             map["Открыть"] = "Open";
+            map["Недоступно в регионе"] = "Region restricted";
             map["Волна · Доступ к ИИ"] = "Volna · AI access";
             map["Доступ к ИИ"] = "AI access";
             map["Адрес сервера"] = "Server address";

@@ -14,6 +14,17 @@ import (
 	"github.com/byShadow64/volna/internal/netguard"
 )
 
+type FamilyCheck struct {
+	Ms        int    `json:"ms"`
+	Successes int    `json:"successes"`
+	Attempts  int    `json:"attempts"`
+	Problem   string `json:"problem,omitempty"`
+}
+
+func familyCheck(r Result) *FamilyCheck {
+	return &FamilyCheck{Ms: r.Ms, Successes: r.Successes, Attempts: r.Attempts, Problem: r.Problem}
+}
+
 // CheckAIDirect compares two independent requests per family and site.
 // Interactive pages are a fallback for the browser, never a successful check.
 func CheckAIDirect(ctx context.Context) (Report, map[string]string) {
@@ -137,6 +148,8 @@ func checkAIDirect(ctx context.Context, v4, v6 http.RoundTripper) (Report, map[s
 			best, family = pair[1], "tcp6"
 		}
 		rows[i] = best.row
+		rows[i].IPv4 = familyCheck(pair[0].row)
+		rows[i].IPv6 = familyCheck(pair[1].row)
 		if best.available {
 			families[best.row.Host] = family
 		}

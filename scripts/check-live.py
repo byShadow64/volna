@@ -202,7 +202,7 @@ def ai_https(results, host):
         conn.connect()
         results.record(label, True, f"{conn.sock.version()} certificate and hostname verified")
         label = f"AI window / HTTPS response / {host}"
-        conn.request("GET", "/", headers={"Host": host})
+        conn.request("GET", "/welcome" if host == "aistudio.google.com" else "/", headers={"Host": host})
         with conn.getresponse() as response:
             results.record(label, 200 <= response.status < 400, f"HTTP {response.status}, no redirects followed")
     except (OSError, http.client.HTTPException) as error:

@@ -34,7 +34,11 @@ func TestAIAndDiscordTargets(t *testing.T) {
 		case "cdn.discordapp.com":
 			return response(200, "image/png", "\x89PNG\r\n\x1a\n"), nil
 		case "discord.com", "chatgpt.com", "claude.ai", "gemini.google.com", "aistudio.google.com", "www.perplexity.ai":
-			if req.URL.Path != "/" {
+			path := "/"
+			if req.URL.Host == "aistudio.google.com" {
+				path = "/welcome"
+			}
+			if req.URL.Path != path {
 				t.Error(req.URL.Path)
 			}
 			resp := response(200, "text/html", "<html><title>Home</title><a>Log in</a></html>")

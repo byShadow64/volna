@@ -8,7 +8,7 @@ function Test-AiAccess([Reflection.Assembly]$Assembly) {
     $serializer = [Web.Script.Serialization.JavaScriptSerializer]::new()
     $fixture = @'
 {"ai":{"total":5,"passed":1,"results":[
-  {"host":"chatgpt.com","ok":true,"ms":76},
+  {"host":"chatgpt.com","ok":true,"ms":76,"ipv4":{"attempts":2,"problem":"region"},"ipv6":{"attempts":2,"successes":2,"ms":76}},
   {"host":"claude.ai","problem":"region"},
   {"host":"gemini.google.com","problem":"login"},
   {"host":"aistudio.google.com","problem":"challenge"},
@@ -33,11 +33,13 @@ function Test-AiAccess([Reflection.Assembly]$Assembly) {
                 }
                 $null = $type.GetMethod('Render', $flags).Invoke($panel, @($reply))
                 $rows = $type.GetField('rows',$flags).GetValue($panel)
-                if ($rows.Count -ne 5 -or $rows['chatgpt.com'].Text.Text -notmatch 'IPv6' -or
+                if ($rows['chatgpt.com'].Text.ToolTip -notmatch 'IPv4.+0/2' -or
+                    $rows['chatgpt.com'].Text.ToolTip -notmatch 'IPv6.+2/2.+76' -or
+                    $rows.Count -ne 5 -or $rows['chatgpt.com'].Text.Text -notmatch 'IPv6' -or
                     $rows['gemini.google.com'].Text.Text -notmatch 'IPv4' -or !$rows['gemini.google.com'].Open.IsEnabled -or
                     !$rows['aistudio.google.com'].Open.IsEnabled -or $rows['claude.ai'].Open.IsEnabled -or
                     $rows['www.perplexity.ai'].Open.IsEnabled -or
-                    ($english -ne ((Get-UiElement 'Message').Text -match 'rejected your region'))) {
+                    ($english -ne ((Get-UiElement 'Message').Text -match 'restricted by region'))) {
                     throw 'Incorrect AI route, access controls or regional notice.'
                 }
                 Save-UiView "ai-access-auto-$suffix"

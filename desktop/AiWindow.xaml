@@ -4,7 +4,7 @@
         WindowStartupLocation="CenterScreen" Background="{DynamicResource Paper}" Language="ru-RU"
         FontFamily="Segoe UI" FontSize="14" Foreground="{DynamicResource Ink}"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
-  <ScrollViewer Name="Root" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+  <ScrollViewer Name="Root" Background="{DynamicResource Paper}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <StackPanel Margin="20,18">
       <StackPanel.Resources>
         <Style TargetType="TextBox">

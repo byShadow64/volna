@@ -85,6 +85,8 @@ namespace Volna
 
     internal sealed class Result
     {
+        public Result ipv4 { get; set; }
+        public Result ipv6 { get; set; }
         public string service { get; set; }
         public string host { get; set; }
         public bool ok { get; set; }

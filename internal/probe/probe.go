@@ -24,15 +24,18 @@ type Report struct {
 }
 
 type Result struct {
-	Service   string `json:"service"`
-	Host      string `json:"host"`
-	OK        bool   `json:"ok"`
-	Ms        int    `json:"ms"`
-	Detail    string `json:"detail"`
-	Problem   string `json:"problem,omitempty"` // Last failure category on unsuccessful rows.
-	Attempts  int    `json:"attempts"`
-	Successes int    `json:"successes"`
-	TailMs    int    `json:"tailMs"` // Slowest successful response. Zero if none succeeded.
+	// Present only in the separate AI window. No IP addresses or page text.
+	IPv4      *FamilyCheck `json:"ipv4,omitempty"`
+	IPv6      *FamilyCheck `json:"ipv6,omitempty"`
+	Service   string       `json:"service"`
+	Host      string       `json:"host"`
+	OK        bool         `json:"ok"`
+	Ms        int          `json:"ms"`
+	Detail    string       `json:"detail"`
+	Problem   string       `json:"problem,omitempty"` // Last failure category on unsuccessful rows.
+	Attempts  int          `json:"attempts"`
+	Successes int          `json:"successes"`
+	TailMs    int          `json:"tailMs"` // Slowest successful response. Zero if none succeeded.
 }
 
 type endpoint struct {
@@ -52,7 +55,9 @@ var targets = []endpoint{
 	{"ai", "chatgpt.com", "/", "text/html"},
 	{"ai", "claude.ai", "/", "text/html"},
 	{"ai", "gemini.google.com", "/", "text/html"},
-	{"ai", "aistudio.google.com", "/", "text/html"},
+	// The root redirects signed-out visitors here. Probe this fixed public
+	// page directly without accepting arbitrary Location URLs.
+	{"ai", "aistudio.google.com", "/welcome", "text/html"},
 	{"ai", "www.perplexity.ai", "/", "text/html"},
 }
 

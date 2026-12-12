@@ -96,7 +96,7 @@ The proxy auto-configuration (PAC) script sends requests for selected domains th
 ### Auto
 
 1. Leave **Auto** selected and click **Check sites**. Volna runs two rounds of HTTPS checks for ChatGPT, Claude, Gemini, Google AI Studio and Perplexity over IPv4 and IPv6. It selects an address family for each site independently.
-2. Review the result for the site you want. A sign-in request or browser challenge means the service responded. Complete that step on the website.
+2. Hover over a result to compare the IPv4 and IPv6 responses. A sign-in request or browser challenge means the service responded. Complete that step on the website.
 3. Once Volna confirms a route, click **Open** next to the site. It opens in a separate Edge or Chrome window. Volna sets a proxy auto-configuration (PAC) script for this browser profile. Your regular browser windows and other applications keep their existing settings.
 
 **Auto** uses system DNS and public destination addresses. If an environment variable specifies an external proxy for a site, Volna skips the direct check. Choosing IPv4 or IPv6 does not change your account region.

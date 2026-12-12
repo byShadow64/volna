@@ -176,6 +176,14 @@ namespace Volna
             }
         }
 
+        private static string FamilyStatus(string family, Result sample)
+        {
+            string value = String.IsNullOrEmpty(sample.problem) ? sample.ms + English.T(" мс") :
+                sample.problem.StartsWith("http_", StringComparison.Ordinal) ? "HTTP " + sample.problem.Substring(5)
+                : Desktop.ShortProblem(sample);
+            return family + "  ·  " + sample.successes + "/" + sample.attempts + "  ·  " + value;
+        }
+
         private void Render(Reply reply)
         {
             if (reply?.ai?.results?.Length != rows.Count || reply.ai.total != rows.Count ||
@@ -194,11 +202,17 @@ namespace Volna
                 bool allowed = direct ? (route == "tcp4" || route == "tcp6") :
                     result.ok || manual || result.problem == "http_403" || result.problem == "http_429";
                 allowed &= String.IsNullOrEmpty(reply.error);
-                string text = result.ok ? result.ms + English.T(" мс") : Desktop.ShortProblem(result);
+                string text = result.ok ? result.ms + English.T(" мс") :
+                    result.problem == "region" ? English.T("Недоступно в регионе") : Desktop.ShortProblem(result);
                 if (route == "tcp4" || route == "tcp6") text = (route == "tcp4" ? "IPv4" : "IPv6") + "  ·  " + text;
                 var row = rows[result.host];
                 row.Text.Text = text;
-                row.Text.ToolTip = result.ok ? result.host : Desktop.NextStep(result.problem);
+                string detail = result.ok ? result.host : Desktop.NextStep(result.problem);
+                if (result.ipv4 != null && result.ipv6 != null)
+                    detail += Environment.NewLine + FamilyStatus("IPv4", result.ipv4)
+                        + Environment.NewLine + FamilyStatus("IPv6", result.ipv6);
+                row.Text.ToolTip = detail;
+                AutomationProperties.SetHelpText(row.Text, detail);
                 row.Text.SetResourceReference(TextBlock.ForegroundProperty, result.ok ? "Good" : manual ? "Accent" : "Bad");
                 row.Open.IsEnabled = allowed;
                 any |= allowed;
@@ -210,7 +224,7 @@ namespace Volna
             else if (!String.IsNullOrEmpty(reply.error))
                 Message(English.T("Не удалось применить выбранные маршруты. Повторите проверку."), true);
             else if (reply.ai.results.Any(x => x.problem == "region"))
-                Message(English.T("Сайт отклонил регион. Смена DNS не изменит внешний IP или регион аккаунта."), true);
+                Message(English.T("Доступ ограничен по региону. Смена DNS не изменит внешний IP или регион аккаунта."), true);
             else if (any)
                 Message(English.T("Откройте нужный сайт в отдельном окне Edge или Chrome."));
             else if (reply.ai.results.Any(x => x.problem == "proxy"))
@@ -274,6 +288,7 @@ namespace Volna
             {
                 row.Text.Text = "—";
                 row.Text.ToolTip = null;
+                AutomationProperties.SetHelpText(row.Text, "");
                 row.Text.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
                 row.Open.IsEnabled = false;
             }

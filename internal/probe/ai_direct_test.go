@@ -71,6 +71,11 @@ func TestAIDirectParallelRecheck(t *testing.T) {
 	if got.Total != 5 || got.Passed != 2 || !maps.Equal(routes, want) || len(attempts) != 10 {
 		t.Fatalf("report %+v, routes %v, attempts %v", got, routes, attempts)
 	}
+	if got.Results[0].IPv4.Successes != 2 || got.Results[0].IPv6.Problem != "login" ||
+		got.Results[1].IPv4.Problem != "region" || got.Results[1].IPv6.Successes != 2 ||
+		got.Results[4].IPv4.Successes != 1 || got.Results[4].IPv4.Attempts != 2 {
+		t.Fatal("missing comparison between the two families")
+	}
 	for i, problem := range []string{"", "", "login", "challenge", "region"} {
 		row := got.Results[i]
 		if row.Host != Hosts()[4+i] || row.Service != "ai" || row.Attempts != 2 ||
