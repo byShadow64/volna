@@ -367,13 +367,13 @@ def system_media(results):
                 page.goto("http://127.0.0.1/")
                 stats = page.evaluate("""async () => {
                     const a = new RTCPeerConnection({iceServers: []});
-                    const b = new RTCPeerConnection({iceServers: []});
+                    const b = new RTCPeerConnection({iceServers: [], encodedInsertableStreams: true});
                     // Feed 20 ms frames of 500 Hz PCM without any audio hardware.
                     const source = new MediaStreamTrackGenerator({kind: "audio"});
                     const writer = source.writable.getWriter();
                     const tone = Float32Array.from({length: 960}, (_, i) => 0.5 * Math.sin(i * Math.PI / 48));
                     const wait = n => new Promise(resolve => setTimeout(resolve, n));
-                    let running = true, reader, sending, receiving, energy = 0;
+                    let running = true, sending, energy = 0, samples = 0, decoded = 0, failed = false;
                     async function sendAudio() {
                         for (let timestamp = 0; running; timestamp += 20000) {
                             const pcm = new AudioData({format: "f32", sampleRate: 48000,
@@ -383,17 +383,27 @@ def system_media(results):
                             await wait(20);
                         }
                     }
-                    async function readAudio(track) {
-                        reader = new MediaStreamTrackProcessor({track}).readable.getReader();
-                        while (running) {
-                            const {value: pcm, done} = await reader.read();
-                            if (done) break;
+                    // A VM without a playback device can leave the native audio
+                    // renderer idle. Decode the remote Opus payloads directly.
+                    const decoder = new AudioDecoder({
+                        error: () => { failed = true; },
+                        output: pcm => {
                             try {
                                 const channel = new Float32Array(pcm.numberOfFrames);
                                 pcm.copyTo(channel, {planeIndex: 0, format: "f32-planar"});
                                 for (const sample of channel) energy += sample * sample;
+                                samples += channel.length;
+                                decoded++;
                             } finally { pcm.close(); }
                         }
+                    });
+                    decoder.configure({codec: "opus", sampleRate: 48000, numberOfChannels: 1});
+                    function decodeOpus(frame, controller) {
+                        if (running && frame.data.byteLength) {
+                            decoder.decode(new EncodedAudioChunk({type: "key", data: frame.data,
+                                timestamp: Math.round(frame.timestamp * 1000 / 48)}));
+                        }
+                        controller.enqueue(frame);
                     }
                     const canvas = document.createElement('canvas');
                     canvas.width=160; canvas.height=90;
@@ -410,15 +420,22 @@ def system_media(results):
                         return pc.localDescription;
                     }
                     try {
-                        a.addTrack(source);
+                        const audioSender = a.addTrack(source);
+                        const codecs = RTCRtpSender.getCapabilities("audio").codecs
+                            .filter(c => c.mimeType.toLowerCase() === "audio/opus");
+                        if (!codecs.length) throw new Error("Missing Opus");
+                        a.getTransceivers().find(t => t.sender === audioSender).setCodecPreferences(codecs);
                         sending = sendAudio();
                         a.addTrack(stream.getVideoTracks()[0]);
                         const sink = document.createElement('video');
                         sink.muted = true; sink.autoplay = true;
                         sink.srcObject = new MediaStream();
                         b.ontrack = e => {
+                            const {readable, writable} = e.receiver.createEncodedStreams();
+                            let frames = readable;
                             if (e.track.kind === "video") sink.srcObject.addTrack(e.track);
-                            else receiving = readAudio(e.track);
+                            else frames = readable.pipeThrough(new TransformStream({transform: decodeOpus}));
+                            frames.pipeTo(writable).catch(() => { if (running) failed = true; });
                         };
                         await b.setRemoteDescription(await description(a,await a.createOffer()));
                         await a.setRemoteDescription(await description(b,await b.createAnswer()));
@@ -433,23 +450,27 @@ def system_media(results):
                                 if (r.type==="candidate-pair" && r.state==="succeeded" && r.nominated)
                                     udp=stats.get(r.localCandidateId)?.protocol==="udp";
                             }
-                            if (audio>=50 && energy>0 && video>=20 && udp) break;
+                            // Opus can decode digital silence to tiny nonzero
+                            // floats. Require mean square above -40 dBFS.
+                            if (failed || (audio>=50 && energy>samples*0.0001 && video>=20 && udp)) break;
                         }
-                        return {audio, video, udp, energy};
+                        return {audio, video, udp, decoded, failed, energy: samples ? energy / samples : 0};
                     } finally {
                         running = false;
                         clearInterval(paint);
-                        if (reader) await reader.cancel();
-                        await Promise.all([sending, receiving]);
+                        await sending;
                         await writer.close();
                         a.close(); b.close();
+                        if (decoder.state !== "closed") decoder.close();
                         stream.getTracks().forEach(t=>t.stop());
                     }
                 }""")
-                passed = stats["audio"] >= 50 and stats["energy"] > 0 and stats["video"] >= 20 and stats["udp"]
+                passed = (stats["audio"] >= 50 and stats["energy"] > 0.0001 and stats["video"] >= 20
+                          and stats["udp"] and not stats["failed"])
                 results.record("System / local WebRTC", passed,
                                f"UDP={stats['udp']}, {stats['audio']} audio packets, "
-                               f"received energy={stats['energy']:.4g}, {stats['video']} decoded frames. "
+                               f"{stats['decoded']} decoded Opus frames, mean square={stats['energy']:.4g}, "
+                               f"{stats['video']} decoded video frames. "
                                "Local peers only, no Discord call.")
             except BrowserError as error:
                 results.record("System / local WebRTC", False, type(error).__name__)
