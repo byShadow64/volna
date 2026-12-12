@@ -57,9 +57,23 @@ namespace Volna
             {
                 var r = offered;
                 if (r == null || version != r.Version) return null;
-                return Digest(Encoding.ASCII.GetBytes(FormattableString.Invariant(
-                    $"{r.Version}|{r.id}|{r.Archive.id}|{r.Archive.size}|{r.Archive.digest}|{r.Hashes.id}|{r.Hashes.size}|{r.Hashes.digest}")));
+                return Key(r);
             }
+        }
+
+        private static string Key(Release r) => Digest(Encoding.ASCII.GetBytes(FormattableString.Invariant(
+            $"{r.Version}|{r.id}|{r.Archive.id}|{r.Archive.size}|{r.Archive.digest}|{r.Hashes.id}|{r.Hashes.size}|{r.Hashes.digest}")));
+
+        // The helper has no in-memory offer. Revalidate the exact release
+        // approved by the desktop with one metadata request, not two.
+        public static Task<UpdatePayload> DownloadApprovedAsync(string current, string key, CancellationToken token)
+        {
+            return Guarded(90, token, async (client, ct) =>
+            {
+                var release = await FetchRelease(client, ct).ConfigureAwait(false);
+                Require(Newer(current, release.Version) && Key(release) == key);
+                return await DownloadImages(client, release, ct).ConfigureAwait(false);
+            });
         }
 
         public static async Task<UpdatePayload> DownloadAsync(string current, string expected, CancellationToken token)
@@ -77,11 +91,16 @@ namespace Volna
             {
                 var release = await FetchRelease(client, ct).ConfigureAwait(false);
                 CheckOffer(original, release, current, expected);
-                var hashes = await Fetch(client, release.Hashes.download, (int)release.Hashes.size, ct).ConfigureAwait(false);
-                CheckAsset(release.Hashes, hashes);
-                var archive = await Fetch(client, release.Archive.download, (int)release.Archive.size, ct).ConfigureAwait(false);
-                return Verify(release, hashes, archive, ct);
+                return await DownloadImages(client, release, ct).ConfigureAwait(false);
             }).ConfigureAwait(false);
+        }
+
+        private static async Task<UpdatePayload> DownloadImages(HttpClient client, Release release, CancellationToken ct)
+        {
+            var hashes = await Fetch(client, release.Hashes.download, (int)release.Hashes.size, ct).ConfigureAwait(false);
+            CheckAsset(release.Hashes, hashes);
+            var archive = await Fetch(client, release.Archive.download, (int)release.Archive.size, ct).ConfigureAwait(false);
+            return Verify(release, hashes, archive, ct);
         }
 
         private static async Task<T> Guarded<T>(int seconds, CancellationToken token,

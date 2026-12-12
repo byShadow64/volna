@@ -9,7 +9,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Volna
 {
-    // Called with ordinary user privileges after the core has stopped.
+    // Called with ordinary user privileges. Only Install requires a stopped core.
     // No names or paths are taken from the downloaded archive or version.
     internal static class UpdateFiles
     {
@@ -54,13 +54,14 @@ namespace Volna
             throw new IOException(English.T("Windows не удалось открыть файл обновления."), new Win32Exception(error));
         }
 
-        private static string Identify(SafeFileHandle handle, bool directory = false)
+        private static string Identify(SafeFileHandle handle, bool directory = false, bool writable = false)
         {
             FileDetails info;
             Require(handle != null);
             Require(GetFileInformationByHandle(handle, out info));
             Require((info.Attributes & FileAttributes.ReparsePoint) == 0 &&
                 ((info.Attributes & FileAttributes.Directory) != 0) == directory);
+            if (writable) Require((info.Attributes & FileAttributes.ReadOnly) == 0);
             if (!directory) Require(info.Links == 1 && (info.IndexLow | info.IndexHigh) != 0);
             return info.Volume.ToString("X8") + info.IndexHigh.ToString("X8") + info.IndexLow.ToString("X8");
         }
@@ -104,6 +105,45 @@ namespace Volna
             public void Dispose()
             {
                 foreach (var dir in handles) dir.Dispose();
+            }
+        }
+
+        // Request the rights needed to rename or replace an image, without
+        // marking it for deletion. A running copy can deny shared deletes
+        // until shutdown, so a sharing violation alone cannot decide this.
+        private static string CheckImage(string path)
+        {
+            SafeFileHandle image;
+            try { image = Open(path, ReadData | Delete); }
+            catch (IOException ex) when ((ex.InnerException as Win32Exception)?.NativeErrorCode == 32)
+            {
+                image = Open(path, ReadAttributes);
+            }
+            using (image) return Identify(image, writable: true);
+        }
+
+        private static void CheckStaging(string target)
+        {
+            // Exercise create, write and delete rights on a new sibling only.
+            // DeleteOnClose binds cleanup to this handle even if the app exits.
+            string path = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            using (var probe = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite,
+                FileShare.None, 4096, FileOptions.DeleteOnClose))
+                Identify(probe.SafeFileHandle);
+        }
+
+        public static void CheckDestination(string executable)
+        {
+            Require(String.Equals(Path.GetFileName(executable), "Volna.exe", StringComparison.OrdinalIgnoreCase));
+            using (var folders = new Folders(Path.GetDirectoryName(executable)))
+            {
+                Require(String.Equals(executable, folders.Desktop, StringComparison.OrdinalIgnoreCase));
+                string desktop = CheckImage(folders.Desktop);
+                // Windows also supports case-sensitive directories.
+                if (executable != folders.Desktop) Require(Id(executable) == desktop);
+                CheckImage(folders.Core);
+                CheckStaging(folders.Desktop);
+                CheckStaging(folders.Core);
             }
         }
 

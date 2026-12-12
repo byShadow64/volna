@@ -1,7 +1,7 @@
 using System;
-using System.Reflection;
+using System.Threading;
 using System.Runtime.InteropServices;
-using System.Text.RegularExpressions;
+
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -11,7 +11,7 @@ namespace Volna
     internal sealed partial class Desktop
     {
         private bool restartAfterUpdate;
-        private string transferOffer, initialOffer;
+        private UpdateLink preparedLink;
         private bool CanUpdate => state != null && !Busy && !closing && !disconnected && !preparingElevation;
 
         private Window CreateUpdateDialog(string version)
@@ -20,7 +20,7 @@ namespace Volna
             dialog.Title = English.T("Обновление Волны");
             ((TextBlock)dialog.FindName("Question")).Text = English.T("Обновить Волну до версии ") + version + "?";
             ((TextBlock)dialog.FindName("DialogHint")).Text =
-                English.T("Волна остановит профиль, отключит свои правила DNS и перезапустится без прав администратора. После обновления подключение можно включить вручную.");
+                English.T("Волна проверит файлы до отключения профиля и DNS. После установки приложение откроется без прав администратора. Подключение можно включить вручную.");
             var later = (Button)dialog.FindName("StopAndExit");
             var install = (Button)dialog.FindName("SendToTray");
             later.Content = English.T("Позже");
@@ -35,61 +35,102 @@ namespace Volna
             string target = pendingUpdate?.Version ?? manualOffer;
             if (target == null || !CanUpdate || decidingClose || updateRequest != null) return;
             decidingClose = true;
+            updateTimer.Stop();
+            bool ready = false;
             try
             {
-                if (CreateUpdateDialog(target).ShowDialog() != true) return;
-            }
-            finally { decidingClose = false; }
-            if (!CanUpdate || target != (pendingUpdate?.Version ?? manualOffer)) return;
-            if (updateRestricted)
-            {
-                transferOffer = ReleaseFeed.OfferKey(target);
-                if (transferOffer == null)
-                {
-                    Navigate("Help");
-                    manualOffer = null;
-                    UpdateState(English.T("Выпуск изменился. Проверьте обновления заново."));
-                    return;
-                }
-                ExitAfterConfirmation();
-                return;
-            }
-            if (pendingUpdate == null)
-            {
-                Navigate("Help");
-                await CheckUpdates(target);
-                if (page != "Help") return;
-            }
-            if (pendingUpdate?.Version == target) RestartForUpdate();
-        }
+                if (CreateUpdateDialog(target).ShowDialog() != true || !CanUpdate ||
+                    target != (pendingUpdate?.Version ?? manualOffer)) return;
 
-        private void RestartForUpdate()
-        {
-            // A new task or user action during download takes precedence.
-            if (pendingUpdate == null || !CanUpdate || decidingClose || !Window.IsVisible) return;
+                // Only this modal operation can request the restart. Switching
+                // pages or a background poll cannot silently drop the request.
+                using (var request = new CancellationTokenSource())
+                {
+                    var dialog = CreateProgressDialog(target);
+                    string problem = null;
+                    dialog.Closing += (_, e) => { if (!ready) request.Cancel(); };
+                    Task prepare = null;
+                    async Task Prepare()
+                    {
+                        try
+                        {
+                            if (updateRestricted)
+                                preparedLink = await PrepareWorker(target, request.Token);
+                            else
+                            {
+                                try { await Task.Run(() => UpdateFiles.CheckDestination(Launcher), request.Token); }
+                                catch (OperationCanceledException) { throw; }
+                                catch (Exception) { throw new InvalidOperationException(UpdateProblem(DestinationBlocked)); }
+                                if (pendingUpdate == null)
+                                {
+                                    var package = await Task.Run(() =>
+                                        ReleaseFeed.DownloadAsync(BuildInfo.Version, target, request.Token));
+                                    request.Token.ThrowIfCancellationRequested();
+                                    pendingUpdate = package;
+                                }
+                            }
+                            request.Token.ThrowIfCancellationRequested();
+                            ready = true;
+                        }
+                        catch (OperationCanceledException) { }
+                        catch (TimeoutException) { problem = UpdateProblem(DownloadTimedOut); }
+                        catch (InvalidOperationException ex) { problem = ex.Message; }
+                        catch (Exception) { problem = UpdateProblem(0); }
+                        finally { if (dialog.IsVisible) dialog.Close(); }
+                    }
+                    dialog.ContentRendered += (_, e) => { if (prepare == null) prepare = Prepare(); };
+                    dialog.ShowDialog();
+                    if (prepare != null) await prepare;
+                    if (!ready || !CanUpdate)
+                    {
+                        preparedLink?.Dispose();
+                        preparedLink = null;
+                        if (!ready)
+                        {
+                            manualOffer = null;
+                            pendingUpdate = null;
+                        }
+                        Navigate("Help");
+                        UpdateState(problem ?? (ready ? OfferLabel() : English.T("Обновление отменено")));
+                        return;
+                    }
+                }
+            }
+            finally
+            {
+                decidingClose = false;
+                if (!ready && pendingUpdate == null)
+                    ScheduleUpdateCheck(TimeSpan.FromHours(12).TotalSeconds);
+            }
             restartAfterUpdate = true;
             ExitAfterConfirmation();
         }
 
-        private static string ReadOfferArgument(string[] args)
-            => args.Length == 2 && args[0] == "--update" && Regex.IsMatch(args[1], @"\A[a-f0-9]{64}\z")
-                ? args[1] : null;
-
-        private async Task ResumeUpdate()
+        private Window CreateProgressDialog(string version)
         {
-            Navigate("Help");
-            if (updateRestricted)
-            {
-                UpdateState(English.T("Для установки откройте Волну, удерживая Shift"));
-                return;
-            }
-            await CheckUpdates(null, initialOffer);
-            if (page == "Help") RestartForUpdate();
+            var dialog = CreateDecisionDialog();
+            dialog.Title = English.T("Обновление Волны");
+            ((TextBlock)dialog.FindName("Question")).Text = English.T("Подготовка версии ") + version;
+            ((TextBlock)dialog.FindName("DialogHint")).Text =
+                English.T("Проверяем файлы и доступ к папке приложения. До конца проверки подключение останется активным.");
+            var cancel = (Button)dialog.FindName("StopAndExit");
+            var install = (Button)dialog.FindName("SendToTray");
+            install.Visibility = Visibility.Collapsed;
+            install.IsDefault = false;
+            Grid.SetColumnSpan(cancel, 3);
+            cancel.Content = English.T("Отменить");
+            cancel.Click += (_, e) => dialog.DialogResult = false;
+            var bar = new ProgressBar { Height = 4, Margin = new Thickness(0, 20, 0, 0),
+                IsIndeterminate = motion, Value = motion ? 0 : 100, BorderThickness = new Thickness(0) };
+            bar.SetResourceReference(Control.ForegroundProperty, "Accent");
+            bar.SetResourceReference(Control.BackgroundProperty, "Soft");
+            var panel = (StackPanel)((TextBlock)dialog.FindName("DialogHint")).Parent;
+            panel.Children.Insert(panel.Children.Count - 1, bar);
+            return dialog;
         }
 
-        // Use the interactive desktop's Shell object. It launches only this
-        // executable with a fixed verb and a hex hash. The child checks its own
-        // rights before downloading, and again before replacing either file.
+        // Explorer starts only this executable with fixed-format arguments.
+        // No downloaded file is ever written or launched at elevated rights.
         [ComImport, Guid("85CB6900-4D95-11CF-960C-0080C7F4EE85"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
         private interface IShellWindows
         {
@@ -109,19 +150,30 @@ namespace Volna
             return desktop.Document.Application;
         }
 
-        private void LaunchOrdinaryUpdater()
+        private async Task<UpdateLink> PrepareWorker(string target, CancellationToken cancel)
         {
+            var key = ReleaseFeed.OfferKey(target);
+            if (key == null) throw new InvalidOperationException(UpdateProblem(InvalidRelease));
+            string nonce = Guid.NewGuid().ToString("N");
             try
             {
                 dynamic shell = DesktopShell();
-                shell.ShellExecute(Assembly.GetExecutingAssembly().Location, "--update " + transferOffer,
-                    InstallFolder, "open", 1);
+                shell.ShellExecute(Launcher, "--prepare " + key + " " + nonce, InstallFolder, "open", 1);
             }
-            catch (Exception)
+            catch (Exception) { throw new InvalidOperationException(UpdateProblem(0)); }
+            return await Task.Run(() =>
             {
-                MessageBox.Show(Window, English.T("Для установки откройте Волну, удерживая Shift"),
-                    English.T("Обновление Волны"), MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
+                UpdateLink link;
+                try { link = UpdateLink.Connect(nonce); }
+                catch (Exception) { throw new InvalidOperationException(UpdateProblem(0)); }
+                try
+                {
+                    byte code = link.Read(100000, cancel);
+                    if (code != ReadyToInstall) throw new InvalidOperationException(UpdateProblem(code));
+                    return link;
+                }
+                catch { link.Dispose(); throw; }
+            });
         }
     }
 }

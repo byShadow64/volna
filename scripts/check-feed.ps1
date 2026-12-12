@@ -68,11 +68,14 @@ function Test-ReleaseFeed([Reflection.Assembly]$Assembly) {
     try {
         $offered.SetValue($null, $release)
         $key = $feed.GetMethod('OfferKey').Invoke($null, @($version))
-        $argument = $Assembly.GetType('Volna.Desktop').GetMethod('ReadOfferArgument', $flags)
+        $argument = $Assembly.GetType('Volna.Desktop').GetMethod('ValidWorkerArguments', $flags)
+        $nonce = [Guid]::NewGuid().ToString('N')
         if ($key -cnotmatch '^[a-f0-9]{64}$' -or
-            $argument.Invoke($null, (,[string[]]@('--update',$key))) -cne $key -or
-            $argument.Invoke($null, (,[string[]]@('--update',"$key "))) -or
-            $argument.Invoke($null, (,[string[]]@('--update',$key,'extra'))) -or
+            !$argument.Invoke($null, (,[string[]]@('--prepare',$key,$nonce))) -or
+            $argument.Invoke($null, (,[string[]]@('--prepare',"$key ",$nonce))) -or
+            $argument.Invoke($null, (,[string[]]@('--prepare',$key,'extra'))) -or
+            $argument.Invoke($null, (,[string[]]@('--update',$key,$nonce))) -or
+            $argument.Invoke($null, (,[string[]]@('--prepare',$key,$nonce,'extra'))) -or
             $feed.GetMethod('OfferKey').Invoke($null, @('0.0.0'))) { throw 'Invalid update handoff.' }
         $meta.id = 42
         $meta.url = "$api/42"

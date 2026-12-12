@@ -1,7 +1,5 @@
 using Microsoft.Win32;
 using System;
-using System.IO;
-using System.Reflection;
 using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,7 +18,6 @@ namespace Volna
         private UpdatePayload pendingUpdate;
         private string manualOffer, downloading;
         private bool preparingElevation, updateRestricted;
-        private string InstallFolder => Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
 
         private static bool IsElevated()
         {
@@ -72,7 +69,7 @@ namespace Volna
             RefreshUpdateLabel();
             if (!updateRestricted)
                 _ = Task.Run(() => { try { UpdateFiles.Cleanup(InstallFolder); } catch (Exception) { } });
-            if (initialOffer == null && auto.IsChecked == true) ScheduleUpdateCheck(5);
+            if (auto.IsChecked == true) ScheduleUpdateCheck(5);
         }
 
         private bool CanDownloadUpdate(bool approved)
@@ -134,7 +131,7 @@ namespace Volna
             updateTimer.Start();
         }
 
-        private async Task CheckUpdates(string approved = null, string offerKey = null)
+        private async Task CheckUpdates()
         {
             if (closing || disconnected || updateRequest != null || pendingUpdate != null) return;
             updateTimer.Stop();
@@ -147,15 +144,11 @@ namespace Volna
 
                 try
                 {
-                    // A manual download must revalidate the exact release shown
-                    // on the first click. DownloadAsync performs that check.
-                    var next = approved ?? await Task.Run(() => ReleaseFeed.LatestAsync(BuildInfo.Version, request.Token));
+                    var next = await Task.Run(() => ReleaseFeed.LatestAsync(BuildInfo.Version, request.Token));
                     if (request != updateRequest || closing) return;
-                    if (offerKey != null && (next == null || ReleaseFeed.OfferKey(next) != offerKey))
-                        throw new InvalidOperationException(English.T("Выпуск изменился. Проверьте обновления заново."));
                     if (next == null)
                         message = English.T("Установлена последняя версия · ") + BuildInfo.Version;
-                    else if (!CanDownloadUpdate(approved != null || offerKey != null))
+                    else if (!CanDownloadUpdate(false))
                     {
                         manualOffer = next;
                         message = OfferLabel();
@@ -203,41 +196,34 @@ namespace Volna
 
         private async Task InstallOnExit()
         {
-            if (transferOffer != null && !preparingElevation)
+            if (preparingElevation || state == null) return;
+            byte result;
+            if (preparedLink != null)
             {
-                LaunchOrdinaryUpdater();
-                return;
-            }
-            var package = pendingUpdate;
-            if (package == null || preparingElevation || updateRestricted || state == null || state.supported) return;
-            Window.Title = English.T("Волна · Установка ") + package.Version;
-            try
-            {
-                await Task.Run(() =>
-                {
-                    if (IsElevated()) throw new UnauthorizedAccessException();
-                    UpdateFiles.Install(InstallFolder, package);
-                });
-            }
-            catch (Exception)
-            {
-                MessageBox.Show(Window, English.T("Не удалось установить обновление. Закройте другие копии Волны и проверьте доступ к папке приложения. При необходимости распакуйте последний выпуск целиком."),
-                    English.T("Обновление Волны"), MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-            if (restartAfterUpdate)
-            {
+                // This point is reached only after CloseAsync confirmed DNS
+                // cleanup and a clean core exit. A broken pipe never commits.
                 try
                 {
-                    using (var app = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
-                        Assembly.GetExecutingAssembly().Location, "--updated") { WorkingDirectory = InstallFolder, UseShellExecute = false }))
-                        if (app == null) throw new IOException();
+                    result = await Task.Run(() =>
+                    {
+                        preparedLink.Send(ConfirmStop);
+                        return preparedLink.Receive(30000);
+                    });
                 }
-                catch (Exception)
-                {
-                    MessageBox.Show(Window, English.T("Обновление установлено. Откройте Волну вручную."),
-                        English.T("Обновление Волны"), MessageBoxButton.OK, MessageBoxImage.Information);
-                }
+                catch (Exception) { result = 0; }
+            }
+            else
+            {
+                var package = pendingUpdate;
+                if (package == null || updateRestricted || state.supported) return;
+                Window.Title = English.T("Волна · Установка ") + package.Version;
+                result = await Task.Run(() => ApplyPackage(package, restartAfterUpdate));
+            }
+            if (result != Restarted)
+            {
+                Environment.ExitCode = 1;
+                MessageBox.Show(Window, UpdateProblem(result), English.T("Обновление Волны"),
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
     }

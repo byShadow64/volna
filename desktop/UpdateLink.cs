@@ -1,0 +1,75 @@
+using System;
+using System.IO;
+using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+namespace Volna
+{
+    // One byte in each direction per step. No paths, executable data, URLs
+    // or exception text cross the privilege boundary. The desktop is always
+    // the client, with impersonation disabled and no remote connections.
+    internal sealed class UpdateLink : IDisposable
+    {
+        private readonly PipeStream pipe;
+        private UpdateLink(PipeStream pipe) { this.pipe = pipe; }
+
+        private static string Name(string nonce)
+        {
+            if (nonce == null || !Regex.IsMatch(nonce, @"\A[a-f0-9]{32}\z"))
+                throw new ArgumentException(nameof(nonce));
+            return "Volna.Update." + nonce;
+        }
+
+        public static UpdateLink Connect(string nonce)
+        {
+            var client = new NamedPipeClientStream(".", Name(nonce), PipeDirection.InOut,
+                PipeOptions.Asynchronous, TokenImpersonationLevel.Anonymous);
+            try
+            {
+                client.Connect(12000);
+                return new UpdateLink(client);
+            }
+            catch { client.Dispose(); throw; }
+        }
+
+        public static UpdateLink Listen(string nonce)
+        {
+            string name = Name(nonce);
+            var acl = new PipeSecurity();
+            var remote = new SecurityIdentifier(WellKnownSidType.NetworkSid, null);
+            acl.AddAccessRule(new PipeAccessRule(remote, PipeAccessRights.FullControl, AccessControlType.Deny));
+            using (var user = WindowsIdentity.GetCurrent())
+                acl.AddAccessRule(new PipeAccessRule(user.User, PipeAccessRights.FullControl, AccessControlType.Allow));
+            var server = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+                PipeOptions.Asynchronous, 128, 128, acl);
+            try
+            {
+                var pending = server.BeginWaitForConnection(null, null);
+                if (!pending.AsyncWaitHandle.WaitOne(15000)) throw new TimeoutException();
+                server.EndWaitForConnection(pending);
+                return new UpdateLink(server);
+            }
+            catch { server.Dispose(); throw; }
+        }
+
+        public void Send(byte code) => pipe.WriteByte(code);
+
+        public byte Receive(int timeoutMs) => Read(timeoutMs, CancellationToken.None);
+
+        internal byte Read(int timeoutMs, CancellationToken cancel)
+        {
+            var bytes = new byte[1];
+            var pending = pipe.BeginRead(bytes, 0, 1, null, null);
+            if (WaitHandle.WaitAny(new[] {pending.AsyncWaitHandle, cancel.WaitHandle}, timeoutMs) == WaitHandle.WaitTimeout)
+                throw new TimeoutException();
+            cancel.ThrowIfCancellationRequested();
+            if (pipe.EndRead(pending) != 1) throw new EndOfStreamException();
+            return bytes[0];
+        }
+
+        public void Dispose() => pipe.Dispose();
+    }
+}

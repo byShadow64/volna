@@ -3,6 +3,7 @@
 function Test-UpdateFiles([Reflection.Assembly]$Assembly) {
     $ErrorActionPreference = 'Stop'
     $type = $Assembly.GetType('Volna.UpdateFiles', $true)
+    $check = $type.GetMethod('CheckDestination')
     $install = $type.GetMethod('Install')
     $cleanup = $type.GetMethod('Cleanup')
     $model = $Assembly.GetType('Volna.UpdatePayload', $true)
@@ -26,6 +27,18 @@ function Test-UpdateFiles([Reflection.Assembly]$Assembly) {
         return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
     }
 
+    function Assert-Destination([string]$Path, [switch]$Blocked) {
+        try { $null = $check.Invoke($null, @($Path.PSObject.BaseObject)) }
+        catch {
+            $cause = $_.Exception.GetBaseException()
+            if (-not $Blocked -or ($cause -isnot [IO.IOException] -and
+                $cause -isnot [UnauthorizedAccessException] -and
+                $cause -isnot [ComponentModel.Win32Exception])) { throw }
+            return
+        }
+        if ($Blocked) { throw "Preflight accepted an unsafe destination: $Path" }
+    }
+
     function Assert-UpdateBlocked([string]$Folder) {
         $blocked = $false
         try { $null = $install.Invoke($null, @($Folder.PSObject.BaseObject, $payload.PSObject.BaseObject)) }
@@ -42,6 +55,8 @@ function Test-UpdateFiles([Reflection.Assembly]$Assembly) {
     }
 
     try {
+        # The WPF assembly is loaded and its actual core is running.
+        Assert-Destination $source
         $null = [IO.Directory]::CreateDirectory($appDir)
         # findstr waits on redirected stdin without a window or network access.
         [IO.File]::Copy((Join-Path ([Environment]::SystemDirectory) 'findstr.exe'), $exe)
@@ -49,16 +64,56 @@ function Test-UpdateFiles([Reflection.Assembly]$Assembly) {
         [IO.File]::WriteAllText($keep, 'unrelated backup')
         $oldDesktop = Get-ImageDigest $exe
         $oldCore = Get-ImageDigest $core
+        Assert-Destination (Join-Path $root 'VOLNA.EXE')
+        $other = Join-Path $root 'Other.exe'
+        [IO.File]::Copy($exe, $other)
+        try { Assert-Destination $other -Blocked }
+        finally { [IO.File]::Delete($other) }
+        [IO.File]::Move($core, $other)
+        try { Assert-Destination $exe -Blocked }
+        finally { [IO.File]::Move($other, $core) }
 
         $junction = Join-Path $sandbox 'alias'
         $null = New-Item -ItemType Junction -Path $junction -Target $root
-        try { Assert-UpdateBlocked $junction }
+        try {
+            Assert-Destination (Join-Path $junction 'Volna.exe') -Blocked
+            Assert-UpdateBlocked $junction
+        }
         finally { [IO.Directory]::Delete($junction) }
 
         $link = Join-Path $sandbox 'linked.exe'
-        $null = New-Item -ItemType HardLink -Path $link -Target $core
-        try { Assert-UpdateBlocked $root }
-        finally { [IO.File]::Delete($link) }
+        foreach ($target in $exe, $core) {
+            $null = New-Item -ItemType HardLink -Path $link -Target $target
+            try {
+                Assert-Destination $exe -Blocked
+                Assert-UpdateBlocked $root
+            }
+            finally { [IO.File]::Delete($link) }
+            $attrs = [IO.File]::GetAttributes($target)
+            [IO.File]::SetAttributes($target, $attrs -bor [IO.FileAttributes]::ReadOnly)
+            try { Assert-Destination $exe -Blocked }
+            finally { [IO.File]::SetAttributes($target, $attrs) }
+        }
+
+        # Restrict only this temporary directory, never its children. The
+        # images are still readable and deletable, but staging must fail.
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        try {
+            $deny = [Security.AccessControl.FileSystemAccessRule]::new($identity.User,
+                [Security.AccessControl.FileSystemRights]::CreateFiles,
+                [Security.AccessControl.AccessControlType]::Deny)
+        }
+        finally { $identity.Dispose() }
+        foreach ($folder in $root, $appDir) {
+            $acl = [IO.Directory]::GetAccessControl($folder)
+            $acl.AddAccessRule($deny)
+            [IO.Directory]::SetAccessControl($folder, $acl)
+            try { Assert-Destination $exe -Blocked }
+            finally {
+                $acl.RemoveAccessRuleSpecific($deny)
+                [IO.Directory]::SetAccessControl($folder, $acl)
+            }
+        }
 
         $info = [Diagnostics.ProcessStartInfo]::new()
         $info.FileName = $exe
@@ -72,10 +127,20 @@ function Test-UpdateFiles([Reflection.Assembly]$Assembly) {
         $child = [Diagnostics.Process]::Start($info)
         if ($child.WaitForExit(350)) { throw 'The test executable exited before updating.' }
 
-        # This allows inspecting the old core, but denies ReplaceFile after
-        # the running executable has already been moved to its backup.
+        # Preflight tolerates live readers denying shared deletes. Install
+        # must still roll back if the core stays locked after shutdown.
         $lock = [IO.File]::Open($core, 'Open', 'Read', 'Read')
-        try { Assert-UpdateBlocked $root }
+        try {
+            $reader = [IO.File]::Open($exe, 'Open', 'Read', 'Read')
+            try { Assert-Destination $exe }
+            finally { $reader.Dispose() }
+            if ($child.HasExited -or (Get-ImageDigest $exe) -ne $oldDesktop -or
+                (Get-ImageDigest $core) -ne $oldCore -or [IO.Directory]::GetFiles($root).Length -ne 2 -or
+                [IO.Directory]::GetFiles($appDir).Length -ne 1) {
+                throw 'Preflight disturbed the running images or left staging files.'
+            }
+            Assert-UpdateBlocked $root
+        }
         finally { $lock.Dispose() }
         if ([IO.Directory]::GetFiles($root).Length -ne 2 -or [IO.Directory]::GetFiles($appDir).Length -ne 1) {
             throw 'Rollback left unexpected files.'
@@ -103,7 +168,7 @@ function Test-UpdateFiles([Reflection.Assembly]$Assembly) {
             [IO.File]::ReadAllText($marker) -ne 'not a Volna receipt') {
             throw 'Unowned files were changed during cleanup.'
         }
-        Write-Host 'Running executable update, rollback, link rejection and scoped cleanup passed.'
+        Write-Host 'Live preflight, running executable update, rollback, link rejection and scoped cleanup passed.'
     } finally {
         if ($null -ne $child) {
             if (-not $child.HasExited) {

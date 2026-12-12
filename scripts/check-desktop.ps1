@@ -269,6 +269,8 @@ try {
         Test-ReleaseFeed $assembly
         . "$PSScriptRoot/check-update-files.ps1"
         Test-UpdateFiles $assembly
+        . "$PSScriptRoot/check-update-link.ps1"
+        Test-UpdateLink $assembly
     }
     # Exercise both presentation modes even if the CI desktop defaults to
     # reduced motion. This changes only the test window, never Windows.

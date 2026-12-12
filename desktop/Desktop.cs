@@ -30,7 +30,7 @@ namespace Volna
         private string page = "Overview", error = "", powerAction;
         private int generation;
         private string lastSnapshot;
-        private bool revealPac;
+        private bool revealPac, updated;
 
         [STAThread]
         public static int Main(string[] args)
@@ -39,9 +39,13 @@ namespace Volna
             {
                 if (TryElevatedStartup(args)) return 0;
                 English.LoadPreference();
+                if (args.Length != 0 && args[0] == "--prepare") return RunUpdateWorker(args);
+                if (args.Length > 1 && args[0] == "--updated" &&
+                    (args.Length != 2 || args[1] != BuildInfo.Version))
+                    throw new InvalidDataException(English.T("После обновления запущена другая версия. Проверьте папку Волны и ярлык."));
                 var app = new Application();
                 var ui = new Desktop { startInTray = args.Length == 1 && args[0] == "--startup" };
-                ui.initialOffer = ReadOfferArgument(args);
+                ui.updated = args.Length > 0 && args[0] == "--updated";
                 if (!Preference("LightTheme")) ui.ToggleTheme();
                 ui.On("Theme", () => Remember("LightTheme", !ui.dark));
                 app.MainWindow = ui.Window;
@@ -287,6 +291,7 @@ namespace Volna
             }
             finally
             {
+                preparedLink?.Dispose();
                 client?.Dispose();
                 finished = true;
                 Window.Close();

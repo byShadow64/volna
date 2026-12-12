@@ -169,10 +169,16 @@ namespace Volna
             catch (Exception) { return false; }
         }
 
+        private async Task RestoreVersionBadge()
+        {
+            await Task.Delay(TimeSpan.FromSeconds(10));
+            if (!closing) Text("Version", "v" + BuildInfo.Version);
+        }
+
         private async Task LaunchAsync()
         {
             Intro splash = null;
-            if (initialOffer == null && !startInTray && motion && Get<CheckBox>("ShowIntro").IsChecked == true)
+            if (!updated && !startInTray && motion && Get<CheckBox>("ShowIntro").IsChecked == true)
             {
                 try { splash = new Intro(); splash.Show(); }
                 catch (Exception) { splash?.Skip(); splash = null; }
@@ -191,7 +197,11 @@ namespace Volna
                     if (!closing) Window.Show();
                 }
                 await ready;
-                if (initialOffer != null && !closing) await ResumeUpdate();
+                if (updated && !closing)
+                {
+                    Text("Version", English.T("Обновлено до ") + BuildInfo.Version);
+                    _ = RestoreVersionBadge();
+                }
                 if (startInTray && !closing && (!String.IsNullOrEmpty(state.error) || !HideToTray()))
                     Window.Show();
             }
