@@ -12,7 +12,27 @@ function Set-UiLanguage([bool]$English) {
     }
 }
 
+function Save-ServiceViews([string]$Suffix) {
+    Invoke-UiButton 'ProfilesTab'
+    foreach ($name in 'BrowserMode','SystemMode','EditServices','TuneDns','AutoCheck','Compare') {
+        Assert-UiButton $name
+    }
+    if ((Get-UiElement 'Hero').IsVisible -or (Get-UiElement 'DiagnosticsHead').IsVisible) {
+        throw 'Overlapping content on the profiles page.'
+    }
+    Save-UiView "profiles$Suffix"
+    Invoke-UiButton 'DiagnosticsTab'
+    foreach ($name in 'Check','DiagCompare') { Assert-UiButton $name }
+    if (-not (Get-UiElement 'ResultsPanel').IsVisible -or (Get-UiElement 'ProfilesPanel').IsVisible -or
+        -not (Get-UiElement 'TrafficChart').IsVisible -or (Get-UiElement 'Hero').IsVisible) {
+        throw 'Incorrect diagnostics page.'
+    }
+    Save-UiView "diagnostics$Suffix"
+    Invoke-UiButton 'OverviewTab'
+}
+
 function Test-EnglishLayout {
+    Save-ServiceViews ''
     # Copy feedback replaces the dynamic resource with a local value.
     # Exercise language refresh without touching the user's clipboard.
     $copy = Get-UiElement 'CopyPac'
@@ -26,6 +46,7 @@ function Test-EnglishLayout {
     }
     Wait-UiCondition { (Get-UiElement 'DownloadRate').Text -match '[0-9]' } 'English network counters'
     Save-UiView 'panel-en'
+    Save-ServiceViews '-en'
     Invoke-UiButton 'DnsTab'
     Save-UiView 'dns-en'
     Invoke-UiButton 'HelpTab'
@@ -36,6 +57,7 @@ function Test-EnglishLayout {
     Invoke-UiButton 'Theme'
     Wait-UiCondition { (Get-UiElement 'UploadRate').Text -match '[0-9]' } 'English upload counter'
     Save-UiView 'dark-en'
+    Save-ServiceViews '-dark-en'
     Invoke-UiButton 'Theme'
     Set-UiLanguage $false
     if ($copy.Content -cne $originalCopy) { throw 'The PAC button did not return to Russian.' }
@@ -139,11 +161,15 @@ function Test-AIProfile {
     }
     if ((Get-UiElement 'AiRoutes').IsVisible) { throw 'Standard profile has spurious per-site routes.' }
     Set-UiLanguage $true
+    Invoke-UiButton 'OverviewTab'
+    $aiRow = @((Get-UiElement 'HomeRows').Children | Where-Object { $_.Tag -eq 'ai' })
     if ((Get-UiElement 'Pac').Text -ne $activePac -or (Get-UiElement 'PowerLabel').Text -cne 'Stop' -or
-        (Get-UiElement 'Subtitle').Text -notmatch 'AI' -or -not (Get-UiElement 'Ai').IsChecked) {
+        -not (Get-UiElement 'Subtitle').IsVisible -or -not (Get-UiElement 'Ai').IsChecked -or
+        $aiRow.Count -ne 1 -or [Windows.Automation.AutomationProperties]::GetName($aiRow[0]) -notmatch '^AI') {
         throw 'Changing language disrupted the combined profile.'
     }
     Set-UiLanguage $false
+    Invoke-UiButton 'ProfilesTab'
     (Get-UiElement 'Ai').IsChecked = $false
     Invoke-UiButton 'Ai'
     Invoke-UiButton 'ApplyProfile'

@@ -12,7 +12,9 @@ namespace Volna
     {
         private const byte ReadyToInstall = 1, ConfirmStop = 2, Restarted = 3,
             NeedStandardUser = 4, DestinationBlocked = 5, NetworkFailed = 6,
-            DownloadTimedOut = 7, InstallFailed = 8, RestartFailed = 9, InvalidRelease = 10, ConfirmExit = 11;
+            DownloadTimedOut = 7, InstallFailed = 8, RestartFailed = 9, InvalidRelease = 10, ConfirmExit = 11,
+            ConfirmTray = 12, CancelDownload = 13;
+#if !VOLNA_SETUP
         private static string Launcher => Assembly.GetExecutingAssembly().Location;
         private static string InstallFolder => Path.GetDirectoryName(Launcher);
 
@@ -31,7 +33,7 @@ namespace Volna
                 case InvalidRelease:
                     return English.T("Не удалось подтвердить версию или целостность выпуска. Проверьте обновления заново.");
                 case RestartFailed:
-                    return English.T("Обновление установлено. Откройте Волну вручную.");
+                    return English.T("Не удалось запустить новую версию. Проверьте восстановление предыдущей версии.");
                 case InstallFailed:
                     return English.T("Не удалось установить обновление. Закройте другие копии Волны и проверьте доступ к папке приложения. При необходимости распакуйте последний выпуск целиком.");
                 default:
@@ -39,12 +41,12 @@ namespace Volna
             }
         }
 
-        // Windows starts this worker with standard rights. It
-        // never opens a main window, starts a core or changes any network rule.
+#endif
         private static bool ValidWorkerArguments(string[] args)
             => args.Length == 3 && args[0] == "--prepare" &&
                 Regex.IsMatch(args[1], @"\A[a-f0-9]{64}\z") && Regex.IsMatch(args[2], @"\A[a-f0-9]{32}\z");
 
+#if VOLNA_SETUP
         private static int RunUpdateWorker(string[] args)
         {
             if (!ValidWorkerArguments(args)) return 1;
@@ -67,7 +69,7 @@ namespace Volna
                         // Closing the progress dialog disconnects the pipe and
                         // cancels network work even while GitHub is responding.
                         var decision = link.WaitForReplyAsync();
-                        var fetch = ReleaseFeed.DownloadApprovedAsync(BuildInfo.Version, args[1], request.Token);
+                        var fetch = ReleaseFeed.PrepareAsync(InstallFolder, BuildInfo.Version, args[1], request.Token);
                         if (Task.WhenAny(fetch, decision).GetAwaiter().GetResult() != fetch)
                         {
                             request.Cancel();
@@ -82,8 +84,15 @@ namespace Volna
                         if (decision.IsCompleted) return 1;
                         link.Send(ReadyToInstall);
                         byte command = decision.GetAwaiter().GetResult();
-                        if (command != ConfirmStop && command != ConfirmExit) return 1;
-                        byte result = ApplyPackage(package, command == ConfirmStop);
+                        if (command == CancelDownload)
+                        {
+                            try { UpdateFiles.PutCache(InstallFolder, args[1], null); } catch { }
+                            return 0;
+                        }
+                        if (command != ConfirmStop && command != ConfirmExit && command != ConfirmTray) return 1;
+                        byte result = InstallWithProgress(package, command);
+                        if (result == Restarted)
+                            try { UpdateFiles.PutCache(InstallFolder, args[1], null); } catch { }
                         link.Send(result);
                         return result == Restarted ? 0 : 1;
                     }
@@ -92,29 +101,116 @@ namespace Volna
             catch (Exception) { return 1; } // The parent owns all user feedback.
         }
 
-        // Called only after the core confirms cleanup. Always relaunch the
-        // verified target, even on a case-sensitive filesystem.
-        private static byte ApplyPackage(UpdatePayload package, bool restart)
+#else
+        private static byte[] EmbeddedSetup()
         {
+            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Volna.Setup.exe"))
+            using (var reader = new BinaryReader(stream))
+            {
+                if (stream.Length < 4096 || stream.Length > 2 * 1024 * 1024) throw new InvalidDataException();
+                return reader.ReadBytes((int)stream.Length);
+            }
+        }
+
+        // Preserve the entry point expected by older launchers. Only the
+        // ordinary process can stage and run the matching embedded installer.
+        private static int RunUpdateWorker(string[] args)
+        {
+            if (!ValidWorkerArguments(args)) return 1;
+            byte code = NeedStandardUser;
             try
             {
-                if (IsElevated()) return NeedStandardUser;
-                UpdateFiles.CheckDestination(Launcher);
-                UpdateFiles.Install(InstallFolder, package, BuildInfo.Version + ".0", BuildInfo.CoreSHA256);
+                if (!IsElevated())
+                {
+                    code = DestinationBlocked;
+                    using (var worker = UpdateFiles.EnsureSetup(InstallFolder, EmbeddedSetup(), String.Join(" ", args)))
+                    {
+                        if (worker == null) throw new IOException();
+                        worker.WaitForExit();
+                        UpdateFiles.Cleanup(InstallFolder);
+                        return worker.ExitCode;
+                    }
+                }
             }
-            catch (Exception) { return InstallFailed; }
-            if (restart)
+            catch { }
+            try { using (var link = UpdateLink.Listen(args[2])) link.Send(code); }
+            catch { }
+            return 1;
+        }
+
+        private string startupConfirmation;
+        private static bool ValidRestart(string[] args) =>
+            args.Length == 1 || ((args.Length == 2 || args.Length == 3 || (args.Length == 4 && args[3] == "tray")) &&
+            args[1] == BuildInfo.Version && (args.Length == 2 || Regex.IsMatch(args[2], @"\A[a-f0-9]{32}\z")));
+
+        private void ReportStartup()
+        {
+            if (!updated || IsElevated()) return;
+            if (startupConfirmation != null)
             {
+                using (var ready = EventWaitHandle.OpenExisting(@"Local\Volna.Ready." + startupConfirmation))
+                    ready.Set();
+                startupConfirmation = null;
+            }
+            _ = Task.Run(() =>
+            {
+                // Both the launcher and the previous broker may still have
+                // their executable images mapped. Cleanup checks exact IDs.
+                foreach (var delay in new[] { 300, 1200, 4000, 10000 })
+                {
+                    Thread.Sleep(delay);
+                    try
+                    {
+                        if (File.Exists(Path.Combine(InstallFolder, ".volna-update.transaction"))) continue;
+                        UpdateFiles.EnsureSetup(InstallFolder, EmbeddedSetup(), null);
+                        UpdateFiles.Cleanup(InstallFolder);
+                        if (!File.Exists(Path.Combine(InstallFolder, ".volna-update.receipt"))) break;
+                    }
+                    catch { }
+                }
+            });
+        }
+
+        // This runs only on a real launch, before elevation and before any
+        // profile, DNS, UI or core is opened. An internal relaunch is not a
+        // user choosing to start Volna again.
+        private static bool HandlePendingStartup(string[] args)
+        {
+            bool tray = args.Length == 1 && args[0] == "--startup";
+            if (args.Length != 0 && !tray) return false;
+            if (!IsElevated())
+            {
+                if (UpdateFiles.Recover(InstallFolder))
+                {
+                    using (var app = Process.Start(new ProcessStartInfo(Launcher, tray ? "--startup" : "") {
+                        WorkingDirectory = InstallFolder, UseShellExecute = false }))
+                        return app != null;
+                }
                 try
                 {
-                    var path = Path.Combine(InstallFolder, "Volna.exe");
-                    using (var app = Process.Start(new ProcessStartInfo(path, "--updated " + package.Version) {
-                        WorkingDirectory = InstallFolder, UseShellExecute = false }))
-                        if (app == null) return RestartFailed;
+                    UpdateFiles.Cleanup(InstallFolder);
+                    UpdateFiles.EnsureSetup(InstallFolder, EmbeddedSetup(), null);
                 }
-                catch (Exception) { return RestartFailed; }
+                catch { } // Read-only portable installs remain usable.
             }
-            return Restarted;
+            string key = UpdateCache.Deferred(InstallFolder);
+            if (key == null) return false;
+            try
+            {
+                // A failed network check does not strand a user on startup.
+                using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+                using (var link = PrepareAsUser(key, deadline.Token, false).GetAwaiter().GetResult())
+                {
+                    // Consume the user's decision before changing any files.
+                    if (!UpdateCache.Defer(InstallFolder, null)) return false;
+                    link.Send(tray ? ConfirmTray : ConfirmStop);
+                    if (link.Receive(45000) == Restarted) return true;
+                }
+            }
+            catch (ReleaseFeed.VerificationFailure) { UpdateCache.Defer(InstallFolder, null); }
+            catch { }
+            return false;
         }
+#endif
     }
 }

@@ -109,6 +109,9 @@ type Controller struct {
 }
 
 func New(sys System) *Controller {
+	if sys.Memory != nil {
+		sys.Memory.read(time.Now()) // Prune expired records even without a new tune.
+	}
 	return &Controller{sys: sys, state: State{
 		Supported: sys.Supported, Ready: sys.Ready(), Proxy: sys.Proxy, Error: sys.StartupError,
 	}}
@@ -276,6 +279,9 @@ func (c *Controller) Start(req Request) error {
 	} else {
 		ctx, cancel = context.WithCancel(context.Background())
 	}
+	if req.Action == "check" && c.state.AutoManaged {
+		req.Symptoms = c.managed.Symptoms
+	}
 	if len(req.Symptoms) > 0 {
 		ctx = probe.WithSymptoms(ctx, req.Symptoms)
 	}
@@ -434,6 +440,9 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 	if ctx.Err() != nil && cancelled(err) && c.state.Busy != "committing" && c.state.Busy != "stop" {
 		msg = "Операция отменена"
 		err = nil
+		if ctx.Err() == context.DeadlineExceeded {
+			err = errors.New("Сеть не удалось проверить за три минуты. Повторите попытку.")
+		}
 		if r.Action == "check" {
 			c.clearCheckLocked()
 		}
@@ -653,7 +662,7 @@ func (c *Controller) Close() error {
 // A cancelled launch can include a separate cleanup or rollback failure.
 // Suppress cancellation only when every underlying error was cancellation.
 func cancelled(err error) bool {
-	if err == nil || err == context.Canceled {
+	if err == nil || err == context.Canceled || err == context.DeadlineExceeded {
 		return true
 	}
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {

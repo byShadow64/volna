@@ -32,6 +32,11 @@ namespace Volna
         public Selection plan { get; set; }
         public Report reference { get; set; }
         public Report[] measurements { get; set; }
+        public bool autoManaged { get; set; }
+        public string[] autoServices { get; set; }
+        public string autoScope { get; set; }
+        public string[] autoDns { get; set; }
+        public bool memoryHit { get; set; }
         public bool quickCheck { get; set; }
         public string[] tested { get; set; }
         public string best { get; set; }
@@ -89,6 +94,7 @@ namespace Volna
         public Result ipv6 { get; set; }
         public string service { get; set; }
         public string host { get; set; }
+        public string kind { get; set; }
         public bool ok { get; set; }
         public int ms { get; set; }
         public string detail { get; set; }

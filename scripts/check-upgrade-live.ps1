@@ -1,6 +1,6 @@
 # Exercise the old WPF entry point and its real in-place update on a disposable
 # GitHub Windows runner. Run with Windows PowerShell 5.1, without a GitHub token.
-param([ValidateSet('0.2.4', '0.2.5', '0.2.6', '0.2.7', '0.2.8')][string]$FromVersion = '0.2.4', [switch]$Worker)
+param([ValidateSet('0.2.4', '0.2.5', '0.2.6', '0.2.7', '0.2.8', '0.2.9')][string]$FromVersion = '0.2.4', [switch]$Worker)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -17,10 +17,11 @@ $pins = @{
     '0.2.6' = '86f9a305fb838607feec9900521c4a023ee751be99f5f627f02afbec0a30fead'
     '0.2.7' = '919f02699aa82673f717092e329c620b29270b715a603e5f3cba48832dd3cf20'
     '0.2.8' = 'd312cd9367c7359bad0067d4b250b2d7fa06c80977ad769604ff3a7d04bfcb06'
+    '0.2.9' = '6614a0c70627fe361080f0700cb60864793cc6c56753638b730f9bede11937e6'
 }
 # 0.2.6 shipped --prepare. Only earlier releases need a local test build
 # when explicitly exercising the worker instead of their --update entry point.
-$publishedWorker = $FromVersion -in '0.2.6', '0.2.7', '0.2.8'
+$publishedWorker = $FromVersion -in '0.2.6', '0.2.7', '0.2.8', '0.2.9'
 $useWorker = $publishedWorker -or $Worker
 $testElevatedShell = $Worker -and $FromVersion -eq '0.2.4'
 $installOnExit = $Worker -and $FromVersion -eq '0.2.5'
@@ -35,6 +36,7 @@ $root = if ($useWorker) {
 $folder = Join-Path $root 'install'
 $exe = Join-Path $folder 'Volna.exe'
 $core = Join-Path $folder 'app\Volna.Core.exe'
+$setup = Join-Path $folder 'app\Volna.Setup.exe'
 $launcher = Join-Path $root 'launch.ps1'
 $diagnosis = Join-Path $root 'preflight.txt'
 $ack = Join-Path $root 'started.txt'
@@ -132,9 +134,9 @@ public static class VolnaWorkerCheck {
 
 # Restrict process checks and cleanup to the two images in this test directory.
 function Get-UpgradeProcesses {
-    foreach ($process in Get-Process -Name 'Volna', 'Volna.Core' -ErrorAction SilentlyContinue) {
+    foreach ($process in Get-Process -Name 'Volna', 'Volna.Core', 'Volna.Setup' -ErrorAction SilentlyContinue) {
         try {
-            if ($process.MainModule.FileName -in @($exe, $core)) { $process }
+            if ($process.MainModule.FileName -in @($exe, $core, $setup)) { $process }
         } catch [InvalidOperationException] { } # Process exited during enumeration.
     }
 }
@@ -352,7 +354,8 @@ try {
     $stage = 'observe the original WPF process'
     $old = [Diagnostics.Process]::GetProcessById([int]$result)
     $null = $old.Handle
-    if ($old.MainModule.FileName -ne $exe) { throw 'Unexpected source process.' }
+    $expectedProcess = if ($testElevatedShell) { $setup } else { $exe }
+    if ($old.MainModule.FileName -ne $expectedProcess) { throw 'Unexpected source process.' }
     Write-Host "Started the v$installed WPF updater without administrator rights."
 
     if ($useWorker) {

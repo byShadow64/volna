@@ -79,20 +79,25 @@ function Test-QuickCheck {
             $window.UpdateLayout()
             $stamp = $type.GetField('checkedAt', $flags).GetValue($desktop)
             $last = $type.GetField('lastCheck', $flags).GetValue($desktop)
-            $caption = Get-UiElement 'Caption'
             $success = (Get-UiElement 'Notice').IsVisible -and (Get-UiElement 'Message').Text -ceq $message
             $valid = $case -in 'direct','active','all'
+            if ($case -eq 'active') { Save-UiView 'quick-check' }
+            if ($case -eq 'all') { Save-UiView 'quick-check-ai' }
+            $homeLatency = (Get-UiElement 'Latency').Text
+            Invoke-UiButton 'DiagnosticsTab'
+            $caption = Get-UiElement 'Caption'
             if ($valid) {
-                $status = if ($case -eq 'direct') { 'Отключено' } else { 'Профиль активен' }
+                $status = if ($case -eq 'direct') { 'Отключено' } else { 'Подключено' }
                 $total = if ($withAi) { 9 } else { 4 }
                 if (-not $success -or (Get-UiElement 'Status').Text -cne $status -or
                     -not [object]::ReferenceEquals($last, $report) -or $stamp -notmatch '^\d{2}:\d{2}:\d{2}$' -or
                     -not $caption.IsVisible -or -not $caption.Text.Contains($stamp) -or
+                    $homeLatency -notmatch '^85\s' -or
                     (Get-UiElement 'Passed').Text -cne "$total из $total" -or (Get-UiElement 'Results').Children.Count -ne $total) {
                     throw "Missing or inconsistent quick check result for $case."
                 }
             } elseif ($success -or $null -ne $last -or $stamp -or $caption.IsVisible -or
-                      (Get-UiElement 'Passed').Text -match '^\d') {
+                      $homeLatency -match '\d' -or (Get-UiElement 'Passed').Text -match '^\d') {
                 throw "A $case quick check was shown as successful."
             }
             foreach ($key in 'YoutubeHealth','DiscordHealth','AiHealth') {
@@ -106,12 +111,12 @@ function Test-QuickCheck {
                     throw "Stale $key after $case."
                 }
             }
-            if ($case -eq 'active') { Save-UiView 'quick-check' }
-            if ($case -eq 'all') { Save-UiView 'quick-check-ai' }
+            Invoke-UiButton 'OverviewTab'
         }
 
         # A stopped comparison may leave only its three-attempt direct
         # baseline. This must not turn into a live check after restoration.
+        Invoke-UiButton 'DiagnosticsTab'
         foreach ($action in 'compare','tune') {
             $sample = $json.Deserialize($data, $saved.state.GetType())
             foreach ($key in 'Native','System','Initial','categories','version','engine','supported','ready') {
@@ -142,6 +147,7 @@ function Test-QuickCheck {
 
         # A cancel request cannot roll back a decision the core already
         # committed. Keep the selector in sync without starting anything.
+        Invoke-UiButton 'ProfilesTab'
         $begin.Invoke($desktop, @('tune'))
         $begin.Invoke($desktop, @('cancel'))
         $selection = '{"profile":"smart-browser","services":["youtube","discord","ai"],"routes":{"youtube":"local","discord":"local","ai":"direct"}}'
@@ -159,6 +165,7 @@ function Test-QuickCheck {
         foreach ($key in $checked.Keys) { (Get-UiElement $key).IsChecked = $checked[$key] }
         $type.GetField('reportKey', $flags).SetValue($desktop, $null)
         $choose.Invoke($desktop, @($saved.browser, $savedProfile))
+        Invoke-UiButton 'OverviewTab'
         (Get-UiElement 'Scroll').ScrollToVerticalOffset($offset)
         Invoke-UiEvents
         if ($running) { $timer.Start() }

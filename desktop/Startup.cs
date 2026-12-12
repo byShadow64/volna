@@ -36,10 +36,10 @@ namespace Volna
             catch (System.Security.SecurityException) { return false; }
         }
 
-        private static bool RequestAdmin()
+        private static bool RequestAdmin(string flags = "--elevated")
         {
             var path = Assembly.GetExecutingAssembly().Location;
-            using (var next = Process.Start(new ProcessStartInfo(path, "--elevated") {
+            using (var next = Process.Start(new ProcessStartInfo(path, flags) {
                 UseShellExecute = true, Verb = "runas", WorkingDirectory = Path.GetDirectoryName(path)
             })) return next != null;
         }

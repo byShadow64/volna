@@ -1,4 +1,4 @@
-# Run after Test-EnglishLayout. Feed the two cards local measurements only,
+# Run after Test-EnglishLayout. Feed Diagnostics local measurements only,
 # without opening a connection, applying a recommendation or saving a report.
 function Test-Cards {
     $flags = [Reflection.BindingFlags]'NonPublic, Instance'
@@ -36,20 +36,21 @@ function Test-Cards {
         $previous = $last.GetValue($desktop)
         $checkedAt = $stamp.GetValue($desktop)
         try {
-            $window.Width = $window.MinWidth
+            $window.Width = 790
             $ai.IsChecked = $true
             $sample = $json.Deserialize($data, $original.GetType())
             foreach ($key in 'Native','System','Initial','categories','version','engine','supported','ready') {
                 $sample.$key = $original.$key
             }
             $state.SetValue($desktop, $sample)
-            $render.Invoke($desktop, $null)
-            Invoke-UiEvents
-            $window.UpdateLayout()
+            Invoke-UiButton 'DiagnosticsTab'
             Assert-UiButton 'Recommend'
             $cards = Get-UiElement 'Cards'
-            $compare = Get-UiElement 'Compare'
-            $y = $compare.TranslatePoint([System.Windows.Point]::new(0,0), $cards).Y
+            $head = Get-UiElement 'DiagnosticsHead'
+            $compare = Get-UiElement 'DiagCompare'
+            Assert-UiButton 'DiagCompare'
+            $origin = [System.Windows.Point]::new(0,0)
+            $y = $compare.TranslatePoint($origin, $head).Y
             $rows = (Get-UiElement 'Results').Children
             $rows[0].IsExpanded = $true
             $rows[1].IsExpanded = $true
@@ -57,7 +58,7 @@ function Test-Cards {
             $window.UpdateLayout()
             $detail = $rows[0].Content.Children[3].Child.Children[0]
             if ($detail.Text -notmatch '3999' -or $detail.TextWrapping -ne 'Wrap' -or $detail.ActualWidth -lt 200 -or
-                [Math]::Abs($compare.TranslatePoint([System.Windows.Point]::new(0,0), $cards).Y - $y) -gt 1) {
+                [Math]::Abs($compare.TranslatePoint($origin, $head).Y - $y) -gt 1) {
                 throw 'Compact comparison clipped a measurement or moved the Compare button.'
             }
             # A refusal from one route alone is insufficient if an alternate
@@ -103,9 +104,9 @@ function Test-Cards {
                 $rows[6].Child.Children[2].Text -notmatch $region -or $rows[7].Child.Children[2].Text -notmatch $region) {
                 throw 'Regional responses need one localized explanation naming both affected AI sites.'
             }
-            $origin = [System.Windows.Point]::new(0,0)
-            if ($advice.TranslatePoint($origin, $cards).Y -ge (Get-UiElement 'Check').TranslatePoint($origin, $cards).Y) {
-                throw 'Regional guidance must precede the network check results.'
+            $panel = Get-UiElement 'ResultsPanel'
+            if ($advice.TranslatePoint($origin, $cards).Y -lt $panel.TranslatePoint($origin, $cards).Y + $panel.ActualHeight - 1) {
+                throw 'Regional guidance overlaps the network check results.'
             }
             $advice.BringIntoView()
             if ($english) { Save-UiView 'checks-compact-en' } else { Save-UiView 'checks-compact' }
@@ -116,9 +117,7 @@ function Test-Cards {
             $state.SetValue($desktop, $original)
             $last.SetValue($desktop, $previous)
             $stamp.SetValue($desktop, $checkedAt)
-            $render.Invoke($desktop, $null)
-            (Get-UiElement 'Scroll').ScrollToTop()
-            Invoke-UiEvents
+            Invoke-UiButton 'OverviewTab'
             $timer.Start()
         }
     }

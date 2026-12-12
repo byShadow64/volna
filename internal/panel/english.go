@@ -119,16 +119,17 @@ var profileResults = map[string]string{
 }
 
 var englishText = map[string]string{
-	"Неверный идентификатор сети":                                   "Invalid network identifier.",
-	"Автоматическое восстановление для этого профиля отключено":     "Automatic recovery is off for this profile.",
-	"Проверьте выбранные симптомы":                                  "Check your selected symptoms.",
-	"Подготавливаем системный движок…":                              "Preparing the system engine…",
-	"Не удалось очистить историю сетей":                             "Could not clear network history.",
-	"История сетей очищена":                                         "Network history cleared.",
-	"Укажите отдельный общедоступный сайт вне встроенного каталога": "Enter a public site that is not already in the catalog.",
-	"Проверяем сохранённые настройки сети…":                         "Checking saved network settings…",
-	"Сеть не удалось проверить за три минуты. Повторите попытку.":   "Could not verify the connection within three minutes. Try again.",
-	"Не удалось сохранить историю сети":                             "Could not save network history.",
+	"Сетевой сбой не подтвердился. Подключение оставлено без изменений.": "The network issue could not be reproduced. Connection settings are unchanged.",
+	"Неверный идентификатор сети":                                        "Invalid network identifier.",
+	"Автоматическое восстановление для этого профиля отключено":          "Automatic recovery is off for this profile.",
+	"Проверьте выбранные симптомы":                                       "Check your selected symptoms.",
+	"Подготавливаем системный движок…":                                   "Preparing the system engine…",
+	"Не удалось очистить историю сетей":                                  "Could not clear network history.",
+	"История сетей очищена":                                              "Network history cleared.",
+	"Укажите отдельный общедоступный сайт вне встроенного каталога":      "Enter a public site that is not already in the catalog.",
+	"Проверяем сохранённые настройки сети…":                              "Checking saved network settings…",
+	"Сеть не удалось проверить за три минуты. Повторите попытку.":        "Could not verify the connection within three minutes. Try again.",
+	"Не удалось сохранить историю сети":                                  "Could not save network history.",
 
 	// Profile and category labels, descriptions and validation.
 	"Лёгкий":          "Light",

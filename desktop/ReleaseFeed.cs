@@ -76,6 +76,33 @@ namespace Volna
             });
         }
 
+        public static Task<UpdatePayload> PrepareAsync(string root, string current, string key, CancellationToken token)
+        {
+            return Guarded(90, token, async (client, ct) =>
+            {
+                var release = await FetchRelease(client, ct).ConfigureAwait(false);
+                Require(Newer(current, release.Version) && Key(release) == key);
+                byte[] hashes, zip;
+                if (UpdateCache.Read(root, key, (int)release.Hashes.size, (int)release.Archive.size, out hashes, out zip) &&
+                    Digest(hashes) == release.Hashes.digest.Substring(7) && Digest(zip) == release.Archive.digest.Substring(7))
+                    return Verify(release, hashes, zip, ct);
+
+                hashes = await Fetch(client, release.Hashes.download, (int)release.Hashes.size, ct).ConfigureAwait(false);
+                CheckAsset(release.Hashes, hashes);
+                zip = await Fetch(client, release.Archive.download, (int)release.Archive.size, ct).ConfigureAwait(false);
+                var package = Verify(release, hashes, zip, ct);
+                ct.ThrowIfCancellationRequested();
+                UpdateCache.Save(root, key, hashes, zip);
+                return package;
+            });
+        }
+
+        public static Task<bool> IsCurrentAsync(string key, CancellationToken token)
+        {
+            return Guarded(15, token, async (client, ct) =>
+                Key(await FetchRelease(client, ct).ConfigureAwait(false)) == key);
+        }
+
         public static async Task<UpdatePayload> DownloadAsync(string current, string expected, CancellationToken token)
         {
             Release original;

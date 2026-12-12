@@ -82,6 +82,10 @@ func (m *NetworkMemory) read(now time.Time) networkHistory {
 	if m == nil {
 		return h
 	}
+	dir, err := os.Lstat(filepath.Dir(m.Path))
+	if err != nil || dir.Mode().Type() != os.ModeDir {
+		return h
+	}
 	fi, err := os.Lstat(m.Path)
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxMemoryBytes {
 		return h
@@ -90,20 +94,25 @@ func (m *NetworkMemory) read(now time.Time) networkHistory {
 	if err != nil {
 		return h
 	}
-	defer f.Close()
 	opened, err := f.Stat()
 	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(fi, opened) || opened.Size() > maxMemoryBytes {
+		f.Close()
 		return h
 	}
 	b, err := io.ReadAll(io.LimitReader(f, maxMemoryBytes+1))
+	f.Close()
 	if err != nil || !strictjson.DecodeLimit(b, &h, maxMemoryBytes) || len(h.Entries) > maxNetworks {
 		return networkHistory{}
 	}
+	count := len(h.Entries)
 	h.Entries = slices.DeleteFunc(h.Entries, func(rec networkRecord) bool {
 		return rec.Version != m.Version || !validDigest(rec.Key) || !validDigest(rec.Selection) ||
 			rec.At.After(now) || now.Sub(rec.At) >= memoryLifetime || rec.DNS.Validate() != nil ||
 			len(rec.Timings) == 0 || len(rec.Timings) > 128
 	})
+	if len(h.Entries) < count {
+		_ = m.store(h)
+	}
 	return h
 }
 
@@ -141,6 +150,13 @@ func (m *NetworkMemory) store(h networkHistory) error {
 func (m *NetworkMemory) forget() error {
 	if m == nil {
 		return nil
+	}
+	dir, err := os.Lstat(filepath.Dir(m.Path))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil || dir.Mode().Type() != os.ModeDir {
+		return errors.New("invalid history folder")
 	}
 	fi, err := os.Lstat(m.Path)
 	if os.IsNotExist(err) {

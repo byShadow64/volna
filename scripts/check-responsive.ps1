@@ -1,8 +1,7 @@
-# Called on the initial Overview. Only switch language and page in the UI.
+# Called on the initial Overview. Exercise the live page layout and navigation.
 # The active profile, HTTPS reports and DNS replies below live in WPF alone.
 function Test-ResponsiveUI {
     $flags = [Reflection.BindingFlags]'NonPublic, Instance'
-    $render = $type.GetMethod('Render', $flags)
     $advice = $type.GetMethod('NextStep', [Reflection.BindingFlags]'NonPublic, Static')
     $timer = $type.GetField('timer', $flags).GetValue($desktop)
     $generation = $type.GetField('generation', $flags)
@@ -45,6 +44,87 @@ function Test-ResponsiveUI {
             throw "Incorrect network check button or accessible name in $lang, compact=$Compact."
         }
     }
+    function Assert-Reachable([string[]]$names) {
+        foreach ($name in $names) {
+            $item = Get-UiElement $name
+            $item.BringIntoView()
+            Invoke-UiEvents
+            $window.UpdateLayout()
+            Assert-NarrowView $name
+            $rect = Get-NarrowBounds $item
+            $viewport = Get-NarrowBounds $scroll
+            if ($rect.Top -lt $viewport.Top - 1 -or $rect.Bottom -gt $viewport.Bottom + 1 -or
+                $scroll.ScrollableWidth -gt 1) {
+                throw "Cannot scroll to $name in $lang, bounds $rect, viewport $viewport."
+            }
+        }
+    }
+    function Test-CompactPages {
+        $fit = $type.GetMethod('FitToArea', [Reflection.BindingFlags]'NonPublic, Static')
+        $minimum = [System.Windows.Size]::new(790,480)
+        $originalMin = [System.Windows.Size]::new($window.MinWidth,$window.MinHeight)
+        $size = [System.Windows.Size]::new($window.Width,$window.Height)
+        $canAnimate = $type.GetField('motionAvailable', $flags).GetValue($desktop)
+        $motion = $type.GetMethod('ConfigureMotion', $flags)
+        $dark = $type.GetField('dark', $flags)
+        $initialDark = $dark.GetValue($desktop)
+        try {
+            # Test final geometry without sampling a transition halfway through.
+            $motion.Invoke($desktop, @($false))
+            foreach ($useDark in $false,$true) {
+                if ($dark.GetValue($desktop) -ne $useDark) { Invoke-UiButton 'Theme' }
+                foreach ($area in @(
+                    [System.Windows.Size]::new(660,700)
+                    [System.Windows.Size]::new(790,480)
+                    [System.Windows.Size]::new(899,719)
+                    [System.Windows.Size]::new(900,720)
+                )) {
+                    $fit.Invoke($null, @($window, $minimum, $area, $area))
+                    Invoke-UiButton 'OverviewTab'
+                    Assert-NarrowView 'OverviewTab','ProfilesTab','DiagnosticsTab','DnsTab','Theme','HelpTab'
+                    $stage = (Get-UiElement 'DialStage').ActualHeight
+                    if (($stage -lt 200) -ne ($window.ActualHeight -lt 720) -or
+                        $stage -ne (Get-UiElement 'WaveStage').ActualHeight) {
+                        throw "Power dial and wave are misaligned at $area."
+                    }
+                    $previous = 0
+                    foreach ($tab in 'Overview','Profiles','Dns','Diagnostics') {
+                        $button = Get-UiElement ($tab + 'Tab')
+                        $label = Get-UiElement ($tab + 'MenuLabel')
+                        $bounds = Get-NarrowBounds $button
+                        if ($label.IsVisible -ne ($window.ActualWidth -ge 900) -or
+                            $bounds.Left -lt $previous - 1 -or
+                            -not [System.Windows.Automation.AutomationProperties]::GetName($button)) {
+                            throw "Menu layout failed for $tab in $lang at $area."
+                        }
+                        $previous = $bounds.Right
+                    }
+                    if ($previous -gt (Get-NarrowBounds (Get-UiElement 'Theme')).Left + 1) {
+                        throw "Menu overlaps the theme control in $lang at $area."
+                    }
+                    if ($area.Width -ge 899) { continue }
+                    Assert-Reachable 'Power','Tune','Rates','HomeCheck'
+                    Invoke-UiButton 'ProfilesTab'
+                    Assert-Reachable 'Youtube','Discord','Ai','TuneDns','Profile','AutoCheck','Compare'
+                    Invoke-UiButton 'DiagnosticsTab'
+                    Assert-Reachable 'TrafficChart','DiagCompare','Check'
+                    Assert-CheckLabel $false
+                    Invoke-UiButton 'DnsTab'
+                    Assert-Reachable 'DnsPing','AutoAll','PingGrid'
+                    Invoke-UiButton 'HelpTab'
+                    Assert-Reachable 'Motion','Startup','Russian','EnglishUI'
+                }
+            }
+        } finally {
+            $window.MinWidth = $originalMin.Width
+            $window.MinHeight = $originalMin.Height
+            $window.Width = $size.Width
+            $window.Height = $size.Height
+            if ($dark.GetValue($desktop) -ne $initialDark) { Invoke-UiButton 'Theme' }
+            Invoke-UiButton 'OverviewTab'
+            $motion.Invoke($desktop, @($canAnimate))
+        }
+    }
 
     $answers = @(
         @{service='youtube'; host='www.youtube.com'; ok=$true; ms=1120; attempts=5; successes=5; tailMs=2178}
@@ -74,7 +154,7 @@ function Test-ResponsiveUI {
     } | ConvertTo-Json -Compress -Depth 8
     $json = [System.Web.Script.Serialization.JavaScriptSerializer]::new()
     try {
-        $window.Width = $window.MinWidth
+        $window.Width = 790
         $window.Height = 700
         foreach ($lang in 'ru','en') {
             Set-UiLanguage ($lang -eq 'en')
@@ -95,19 +175,39 @@ function Test-ResponsiveUI {
             foreach ($name in $checked.Keys) { (Get-UiElement $name).IsChecked = $true }
             Invoke-UiButton 'OverviewTab'
             Save-UiView "narrow-$lang-overview"
-            Assert-NarrowView 'OverviewTab','DnsTab','HelpTab','Message','CopyProblem','Subtitle','Power','Tune','Rates'
-            Assert-CheckLabel $true
-            Assert-UiAiRoutes $trial.active
+            Assert-NarrowView 'OverviewTab','ProfilesTab','DiagnosticsTab','DnsTab','HelpTab','Message','CopyProblem','Subtitle','Power','Tune','Rates'
             $message = Get-UiElement 'Message'
+            $hero = Get-NarrowBounds (Get-UiElement 'Hero')
             $power = Get-NarrowBounds (Get-UiElement 'Power')
             $rates = Get-NarrowBounds (Get-UiElement 'Rates')
             if ($message.Text -cne $trial.error -or $message.ActualHeight -lt 1.7 * $message.FontSize -or
-                $rates.Right -gt $power.Left + 1 -or (Get-UiElement 'Subtitle').Text -notmatch 'YouTube.+Discord') {
-                throw "Error text did not wrap, routes are missing or traffic overlaps the switch in $lang."
+                [Math]::Abs($hero.Left + $hero.Right - $power.Left - $power.Right) -gt 2 -or
+                $rates.Top -lt $power.Bottom - 1 -or (Get-UiElement 'HomeRows').Children.Count -lt 3) {
+                throw "Error text, service list or centered switch layout failed in $lang."
             }
 
             $trial.error = ''
-            $render.Invoke($desktop, $null)
+            Invoke-UiButton 'ProfilesTab'
+            Save-UiView "narrow-$lang-profiles"
+            Assert-NarrowView 'AiHealth','DiscordHealth','YoutubeHealth'
+            Assert-UiAiRoutes $trial.active
+            Invoke-UiButton 'DiagnosticsTab'
+            Save-UiView "narrow-$lang-diagnostics"
+            Assert-NarrowView 'TrafficChart','DiagCompare'
+            if ((Get-UiElement 'DetailServices').Children.Count -lt 3) { throw "Missing service details in $lang." }
+            Assert-Reachable 'Check'
+            Assert-CheckLabel $false
+            $header = Get-UiElement 'CheckHeader'
+            try {
+                foreach ($limit in 389,390) {
+                    $header.MaxWidth = $limit
+                    $window.UpdateLayout()
+                    Assert-CheckLabel ($limit -lt 390)
+                }
+            } finally {
+                $header.ClearValue([System.Windows.FrameworkElement]::MaxWidthProperty)
+                $window.UpdateLayout()
+            }
             $results = Get-UiElement 'Results'
             $expander = $results.Children[0]
             $expander.IsExpanded = $true
@@ -115,7 +215,6 @@ function Test-ResponsiveUI {
             $top = $results.TranslatePoint([System.Windows.Point]::new(0,0), $scroll).Y
             $scroll.ScrollToVerticalOffset($scroll.VerticalOffset + $top - 22)
             Save-UiView "narrow-$lang-results"
-            Assert-NarrowView 'AiHealth','DiscordHealth','YoutubeHealth'
             if (-not $expander.IsExpanded -or $expander.Content.Children.Count -ne 9) {
                 throw "Missing expanded HTTPS results in $lang."
             }
@@ -140,21 +239,23 @@ function Test-ResponsiveUI {
             $window.Width = 1068
             $window.Height = 815
             $type.GetField('networkChanged', $flags).SetValue($desktop, $true)
-            $render.Invoke($desktop, $null)
-            $scroll.ScrollToTop()
+            Invoke-UiButton 'OverviewTab'
             Save-UiView "ai-change-$lang"
-            Assert-NarrowView 'Notice','Message','Check'
+            Assert-NarrowView 'Notice','Message','HomeCheck'
+            Assert-UiButton 'HomeCheck'
+            Invoke-UiButton 'DiagnosticsTab'
             Assert-UiButton 'Check'
-            Assert-CheckLabel $false
+            Save-UiView "ai-change-$lang-diagnostics"
             if ($results.Children.Count -ne 9 -or (Get-UiElement 'AiHealth').Text -match 'HTTPS') {
                 throw 'Stale addresses or AI counter after a network change.'
             }
             $type.GetField('networkChanged', $flags).SetValue($desktop, $false)
-            $window.Width = $window.MinWidth
+            $window.Width = 790
             $window.Height = 700
 
             $type.GetField('pingCancelled', $flags).SetValue($desktop, $false)
             $type.GetMethod('FinishPings', $flags).Invoke($desktop, $null)
+            Test-CompactPages
             # Exercise the longest provider name and the unsaved draft notice.
             # Suppress the selection handler and never press Test or Apply.
             $type.GetField('syncingDns', $flags).SetValue($desktop, $true)
@@ -204,5 +305,5 @@ function Test-ResponsiveUI {
         Invoke-UiEvents
         $type.GetMethod('Schedule', $flags).Invoke($desktop, $null)
     }
-    Write-Host 'Narrow Russian and English views passed with synthetic HTTPS and DNS results.'
+    Write-Host 'Both themes and languages passed at 660x700, 790x480 and menu breakpoints with synthetic HTTPS and DNS results.'
 }

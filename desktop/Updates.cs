@@ -15,9 +15,8 @@ namespace Volna
         private string UpdatePreference => updateRestricted ? "AdminUpdateChecks" : "AutoUpdate";
         private readonly DispatcherTimer updateTimer = new DispatcherTimer();
         private CancellationTokenSource updateRequest;
-        private UpdatePayload pendingUpdate;
         private string manualOffer, downloading;
-        private bool preparingElevation, updateRestricted;
+        private bool preparingElevation, updateRestricted, deferredOffer;
 
         private static bool IsElevated()
         {
@@ -27,13 +26,14 @@ namespace Volna
 
         private void InitializeUpdates()
         {
+            InitializeUpdatePrompt();
             var auto = Get<CheckBox>("AutoUpdate");
-            var install = Get<CheckBox>("AutoInstall");
-            On("HeaderUpdate", async () => await UpdateNow());
+            On("HeaderUpdate", () => { if (HasPreparedUpdate) Navigate("Help"); else _ = UpdateNow(); });
             On("UpdateNow", async () => await UpdateNow());
             On("CheckUpdate", () =>
             {
-                if (updateRequest != null || HasPreparedUpdate)
+                if (HasPreparedUpdate) DeferUpdate();
+                else if (updateRequest != null || deferredOffer)
                 {
                     StopUpdateCheck();
                     UpdateState(English.T("Обновление отменено"));
@@ -43,25 +43,20 @@ namespace Volna
             updateTimer.Tick += (s,e) =>
             {
                 updateTimer.Stop();
-                if (auto.IsChecked != true || HasPreparedUpdate || updateRequest != null) return;
+                if (auto.IsChecked != true || HasPreparedUpdate || updateRequest != null || deferredOffer) return;
                 if (decidingClose) { ScheduleUpdateCheck(60); return; }
                 _ = CheckUpdates();
             };
-            // An elevated process must never deploy a downloaded program.
-            // A user preference can disable checks but cannot grant permissions.
+            // Respect the previous user's choice for both startup modes.
+            // Legacy "install on exit" consent is never reused.
             updateRestricted = true;
             try
             {
                 updateRestricted = state.supported || IsElevated();
                 using (var key = Registry.CurrentUser.OpenSubKey(UpdateSettings))
-                {
-                    // Do not introduce background requests for elevated launches
-                    // until this user explicitly opts in to release checks.
-                    auto.IsChecked = (key?.GetValue(UpdatePreference) ?? (updateRestricted ? 0 : 1)).Equals(1);
-                    install.IsChecked = updateRestricted && (key?.GetValue("AdminInstallOnExit") ?? 0).Equals(1);
-                }
+                    auto.IsChecked = (key?.GetValue(UpdatePreference) ?? 1).Equals(1);
             }
-            catch (Exception) { auto.IsChecked = install.IsChecked = false; }
+            catch { auto.IsChecked = false; }
             auto.Click += (sender,args) =>
             {
                 bool enabled = auto.IsChecked == true;
@@ -70,22 +65,12 @@ namespace Volna
                 UpdateState(saved ? OfferLabel() : English.T("Настройка действует до закрытия окна"));
                 if (enabled && !closing) ScheduleUpdateCheck(1);
             };
-            install.Click += (sender, args) =>
-            {
-                if (!updateRestricted) return;
-                bool enabled = install.IsChecked == true;
-                if (!enabled) StopUpdateCheck();
-                bool saved = Remember("AdminInstallOnExit", enabled);
-                UpdateState(saved ? OfferLabel() : English.T("Настройка действует до закрытия окна"));
-                if (enabled && !closing) ScheduleUpdateCheck(1);
-            };
             RefreshUpdateLabel();
-            if (!updateRestricted)
-                _ = Task.Run(() => { try { UpdateFiles.Cleanup(InstallFolder); } catch (Exception) { } });
             if (auto.IsChecked == true) ScheduleUpdateCheck(5);
         }
 
         private Task<byte> installerResponse;
+        private bool HasPreparedUpdate => preparedLink != null;
 
         private void ForgetInstaller()
         {
@@ -105,8 +90,6 @@ namespace Volna
         private async Task ObserveInstaller(UpdateLink link, Task<byte> response)
         {
             await response;
-            // Publish after the ready state even if the worker has already
-            // exited. A canceled or replaced worker no longer owns this UI.
             await Task.Yield();
             if (closing || preparedLink != link) return;
             ForgetInstaller();
@@ -114,13 +97,20 @@ namespace Volna
             ScheduleUpdateCheck(TimeSpan.FromHours(12).TotalSeconds);
         }
 
-        private bool HasPreparedUpdate => pendingUpdate != null || preparedLink != null;
-
-        private bool CanPrepareInBackground() => updateRestricted && Get<CheckBox>("AutoUpdate").IsChecked == true &&
-            Get<CheckBox>("AutoInstall").IsChecked == true;
-
-        private bool CanDownloadUpdate(bool approved)
-            => !updateRestricted && (approved || Get<CheckBox>("AutoUpdate").IsChecked == true);
+        private void DeferUpdate()
+        {
+            if (closing || decidingClose || !HasPreparedUpdate || manualOffer == null) return;
+            string key = ReleaseFeed.OfferKey(manualOffer);
+            if (key == null || !UpdateCache.Defer(InstallFolder, key))
+            {
+                Navigate("Help");
+                UpdateState(English.T("Не удалось сохранить выбор. Повторите попытку."));
+                return;
+            }
+            deferredOffer = true;
+            ForgetInstaller();
+            UpdateState(OfferLabel());
+        }
 
         private void UpdateState(string message)
         {
@@ -130,59 +120,55 @@ namespace Volna
 
         private string OfferLabel()
         {
-            if (HasPreparedUpdate)
-                return English.T("Версия ") + (pendingUpdate?.Version ?? manualOffer) + English.T(" установится при выходе");
+            if (HasPreparedUpdate || deferredOffer)
+                return English.T("Версия ") + manualOffer + (deferredOffer
+                    ? English.T(" установится при следующем запуске") : English.T(" загружена"));
             if (manualOffer != null) return English.T("Доступна версия ") + manualOffer;
             if (updateRequest != null)
                 return downloading == null ? English.T("Проверка выпуска…") : English.T("Загрузка ") + downloading + "…";
-            return English.T("Версия ") + BuildInfo.Version +
-                (updateRestricted && !CanPrepareInBackground() ? English.T(" · Установка с подтверждением") : "");
+            return English.T("Версия ") + BuildInfo.Version;
         }
 
         private void RefreshUpdateLabel()
         {
             var auto = Get<CheckBox>("AutoUpdate");
-            auto.Content = updateRestricted ? English.T("Автопроверка") : English.T("Автообновление");
-            auto.ToolTip = updateRestricted
-                ? English.T("Искать новые версии на GitHub каждые 12 часов.")
-                : English.T("Загружать стабильные выпуски с GitHub и устанавливать при выходе");
+            auto.Content = English.T("Автообновление");
+            auto.ToolTip = English.T("Проверять GitHub при запуске и каждые 12 часов. Скачивать новые версии и спрашивать об установке.");
             System.Windows.Automation.AutomationProperties.SetHelpText(auto, (string)auto.ToolTip);
             UpdateState(OfferLabel());
         }
 
         private void RenderUpdateControls()
         {
-            Show("AutoInstall", updateRestricted);
-            Enable("AutoInstall", updateRestricted && Get<CheckBox>("AutoUpdate").IsChecked == true);
-            string target = pendingUpdate?.Version ?? manualOffer;
-            bool available = target != null && updateRequest == null;
-            bool header = available && page != "Help";
-            Show("UpdateDot", available);
+            bool available = manualOffer != null && updateRequest == null;
+            bool header = available && page != "Help" && !deferredOffer;
+            Show("UpdateDot", available && !deferredOffer);
             Show("VersionBadge", !header);
             Show("HeaderUpdate", header);
-            Show("UpdateNow", available);
-            bool ready = available && CanUpdate;
-            Enable("HeaderUpdate", ready);
-            Enable("UpdateNow", ready);
-            string hint = available ? English.T("Доступна версия ") + target : English.T("Настройки и справка");
+            Show("UpdateNow", available && !deferredOffer);
+            Enable("HeaderUpdate", available && CanUpdate);
+            Enable("UpdateNow", available && CanUpdate);
+            Get<Button>("UpdateNow").Content = HasPreparedUpdate ? English.T("Установить") : English.T("Загрузить");
+            string hint = available ? OfferLabel() : English.T("Настройки и справка");
             Get<Button>("HelpTab").ToolTip = hint;
             Get<Button>("HeaderUpdate").ToolTip = hint;
-            Show("CheckUpdate", manualOffer == null || HasPreparedUpdate);
-            Get<Button>("CheckUpdate").Content = updateRequest != null || HasPreparedUpdate
-                ? English.T("Отменить") : English.T("Проверить");
+            Show("CheckUpdate", !available || HasPreparedUpdate || deferredOffer);
+            Get<Button>("CheckUpdate").Content = HasPreparedUpdate ? English.T("Позже")
+                : updateRequest != null || deferredOffer ? English.T("Отменить") : English.T("Проверить");
+            RefreshUpdatePrompt();
         }
 
         private void ScheduleUpdateCheck(double seconds)
         {
             updateTimer.Stop();
-            if (closing || disconnected || Get<CheckBox>("AutoUpdate").IsChecked != true || HasPreparedUpdate) return;
+            if (closing || disconnected || deferredOffer || Get<CheckBox>("AutoUpdate").IsChecked != true || HasPreparedUpdate) return;
             updateTimer.Interval = TimeSpan.FromSeconds(seconds);
             updateTimer.Start();
         }
 
         private async Task CheckUpdates()
         {
-            if (closing || disconnected || updateRequest != null || HasPreparedUpdate) return;
+            if (closing || disconnected || updateRequest != null || HasPreparedUpdate || deferredOffer) return;
             updateTimer.Stop();
             manualOffer = null;
             using (var request = new CancellationTokenSource())
@@ -191,14 +177,13 @@ namespace Volna
                 UpdateState(English.T("Проверка выпуска…"));
                 string message = null;
                 bool invalid = false;
-
                 try
                 {
                     var next = await Task.Run(() => ReleaseFeed.LatestAsync(BuildInfo.Version, request.Token));
                     if (request != updateRequest || closing) return;
                     if (next == null)
                         message = English.T("Установлена последняя версия · ") + BuildInfo.Version;
-                    else if (CanPrepareInBackground())
+                    else
                     {
                         downloading = next;
                         RefreshUpdateLabel();
@@ -206,21 +191,6 @@ namespace Volna
                         if (request != updateRequest || closing) { link.Dispose(); return; }
                         TrackInstaller(link);
                         manualOffer = next;
-                        message = OfferLabel();
-                    }
-                    else if (!CanDownloadUpdate(false))
-                    {
-                        manualOffer = next;
-                        message = OfferLabel();
-                    }
-                    else
-                    {
-                        downloading = next;
-                        RefreshUpdateLabel();
-                        await CheckInstallLocation(request.Token);
-                        var payload = await Task.Run(() => ReleaseFeed.DownloadAsync(BuildInfo.Version, next, request.Token));
-                        if (request != updateRequest || closing) return;
-                        pendingUpdate = payload;
                         message = OfferLabel();
                     }
                 }
@@ -253,39 +223,34 @@ namespace Volna
             active?.Cancel();
             if (!closing)
             {
+                if (deferredOffer) UpdateCache.Defer(InstallFolder, null);
+                deferredOffer = false;
+                if (preparedLink != null)
+                    try { preparedLink.Send(CancelDownload); } catch { }
                 ForgetInstaller();
-                pendingUpdate = null;
                 ScheduleUpdateCheck(TimeSpan.FromHours(12).TotalSeconds);
             }
         }
 
         private async Task InstallOnExit()
         {
-            if (preparingElevation || state == null) return;
+            if (!restartAfterUpdate || preparingElevation || state == null || preparedLink == null) return;
             byte result;
-            if (preparedLink != null)
+            // CloseAsync has already confirmed DNS cleanup and a clean core
+            // exit. Only this explicit confirmation allows the file swap.
+            try
             {
-                // This point is reached only after CloseAsync confirmed DNS
-                // cleanup and a clean core exit. A broken pipe never commits.
-                try
-                {
-                    var response = installerResponse;
-                    if (response.IsCompleted) throw new InvalidOperationException(UpdateProblem(0));
-                    await Task.Run(() => preparedLink.Send(restartAfterUpdate ? ConfirmStop : ConfirmExit));
-                    result = await Task.WhenAny(response, Task.Delay(30000)) == response ? await response : (byte)0;
-                }
-                catch (Exception) { result = 0; }
+                var response = installerResponse;
+                if (response.IsCompleted) throw new InvalidOperationException(UpdateProblem(0));
+                Window.Hide();
+                await Task.Run(() => preparedLink.Send(ConfirmStop));
+                result = await Task.WhenAny(response, Task.Delay(45000)) == response ? await response : (byte)0;
             }
-            else
-            {
-                var package = pendingUpdate;
-                if (package == null || updateRestricted || state.supported) return;
-                Window.Title = English.T("Волна · Установка ") + package.Version;
-                result = await Task.Run(() => ApplyPackage(package, restartAfterUpdate));
-            }
+            catch { result = 0; }
             if (result != Restarted)
             {
                 Environment.ExitCode = 1;
+                Window.Show();
                 MessageBox.Show(Window, UpdateProblem(result), English.T("Обновление Волны"),
                     MessageBoxButton.OK, MessageBoxImage.Warning);
             }

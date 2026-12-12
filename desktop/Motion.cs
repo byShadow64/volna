@@ -61,7 +61,7 @@ namespace Volna
         {
             Get<Canvas>("Ribbon").RenderTransform = ribbonMotion;
             Get<Canvas>("Surge").RenderTransform = surgeMotion;
-            foreach (var name in new[] { "Youtube", "Discord", "Ai", "TuneDns", "AutoCheck", "Motion", "ShowIntro", "Startup", "AskAdmin", "AutoUpdate", "AutoInstall" })
+            foreach (var name in new[] { "Youtube", "Discord", "Ai", "TuneDns", "AutoCheck", "AutoRepair", "Motion", "ShowIntro", "Startup", "AskAdmin", "AutoUpdate" })
             {
                 var toggle = Get<CheckBox>(name);
                 toggle.Checked += MoveThumb;
@@ -130,7 +130,21 @@ namespace Volna
             if (!motionSetup) return;
             bool visible = motion && !closing && !disconnected && page == "Overview" &&
                 Window.IsVisible && Window.WindowState != WindowState.Minimized;
-            SetFlow(visible && state != null && (state.active != null || state.dns != null));
+            SetFlow(visible && state != null && (state.active != null || state.dns != null || state.autoManaged));
+            var halo = Get<Ellipse>("Halo");
+            if (flowing || (visible && state != null && Busy))
+            {
+                if (!halo.HasAnimatedProperties)
+                {
+                    var pulse = new DoubleAnimation(.35, 1, TimeSpan.FromSeconds(1.7)) {
+                        AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever,
+                        EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+                    };
+                    Timeline.SetDesiredFrameRate(pulse, 30);
+                    halo.BeginAnimation(UIElement.OpacityProperty, pulse);
+                }
+            }
+            else if (halo.HasAnimatedProperties) halo.BeginAnimation(UIElement.OpacityProperty, null);
             if (flowing) visible = false;
             bool cycle = visible && state != null && Busy;
             void Animate(TranslateTransform layer, DependencyProperty axis, double distance, int duration)
@@ -177,38 +191,36 @@ namespace Volna
             // Frozen Beziers form two ribbons with independent motion. Only
             // the containing transforms are animated, never the individual paths.
             var grad = new LinearGradientBrush { StartPoint = new Point(0,0), EndPoint = new Point(1,0) };
-            grad.GradientStops.Add(new GradientStop(Colors.Transparent, 0));
-            grad.GradientStops.Add(new GradientStop(Color.FromRgb(54,158,255), .32));
-            grad.GradientStops.Add(new GradientStop(Color.FromRgb(158,247,255), .62));
-            grad.GradientStops.Add(new GradientStop(Color.FromRgb(169,171,255), 1));
+            grad.GradientStops.Add(new GradientStop(Color.FromArgb(110,40,90,246), 0));
+            grad.GradientStops.Add(new GradientStop(Color.FromRgb(25,109,255), .20));
+            grad.GradientStops.Add(new GradientStop(Color.FromRgb(12,219,251), .44));
+            grad.GradientStops.Add(new GradientStop(Color.FromRgb(67,240,255), .56));
+            grad.GradientStops.Add(new GradientStop(Color.FromRgb(28,114,252), .80));
+            grad.GradientStops.Add(new GradientStop(Color.FromArgb(120,58,87,255), 1));
             grad.Freeze();
-            var ribbon = Get<Canvas>("Ribbon");
-            var surge = Get<Canvas>("Surge");
-            for (int i = 0; i <= 52; i++)
+            foreach (bool back in new[] { true, false })
             {
-                double t = i / 52.0;
-                var curve = new StreamGeometry();
-                using (var c = curve.Open())
+                var group = Get<Canvas>(back ? "Surge" : "Ribbon");
+                int lines = back ? 25 : 42;
+                for (int i = 0; i < lines; i++)
                 {
-                    c.BeginFigure(new Point(139, 178 + 78*t), false, false);
-                    c.BezierTo(new Point(335,231-153*t), new Point(424,2+296*t), new Point(590,129-55*t), true, false);
-                    c.BezierTo(new Point(756,256-406*t), new Point(797,-73+361*t), new Point(1105,170-204*t), true, false);
+                    double t = (double)i / (lines - 1);
+                    double k = back ? 1 - t : t;
+                    double wave = back ? -.69 : 1;
+                    var curve = new StreamGeometry();
+                    using (var c = curve.Open())
+                    {
+                        double Y(double offset) => 98 + wave * offset;
+                        c.BeginFigure(new Point(-54,Y(-54 + k*64)), false, false);
+                        c.BezierTo(new Point(90,Y(182 - 190*k)), new Point(216,Y(-174 + 213*k)), new Point(320,Y(-43 + 89*k)), true, true);
+                        c.BezierTo(new Point(419,Y(86 - 65*k)), new Point(445,Y(24 - 48*k)), new Point(512,Y(4 - 8*k)), true, true);
+                        c.BezierTo(new Point(610,Y(8 + 43*k)), new Point(644,Y(-144 + 133*k)), new Point(762,Y(-44 + 104*k)), true, true);
+                        c.BezierTo(new Point(892,Y(72 + 33*k)), new Point(935,Y(63 - 241*k)), new Point(1080,Y(-62 + 63*k)), true, true);
+                    }
+                    curve.Freeze();
+                    group.Children.Add(new Path { Data = curve, Stroke = grad, StrokeThickness = back ? .86 : 1.15,
+                        Opacity = back ? .10 + .18*t : .19 + .51*Math.Pow(1-t, 1.5) });
                 }
-                curve.Freeze();
-                ribbon.Children.Add(new Path { Data = curve, Stroke = grad, StrokeThickness = 1, Opacity = .8-.48*t });
-            }
-            for (int i = 0; i < 17; i++)
-            {
-                double t = i / 16.0;
-                var curve = new StreamGeometry();
-                using (var c = curve.Open())
-                {
-                    c.BeginFigure(new Point(175, 118+90*t), false, false);
-                    c.BezierTo(new Point(370, 327-128*t), new Point(532, 58-180*t), new Point(683, 86+33*t), true, false);
-                    c.BezierTo(new Point(834, 114+246*t), new Point(953, 224-241*t), new Point(1100, 93-162*t), true, false);
-                }
-                curve.Freeze();
-                surge.Children.Add(new Path { Data = curve, Stroke = grad, StrokeThickness = .85, Opacity = .12+.21*t });
             }
         }
 

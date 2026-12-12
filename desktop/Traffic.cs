@@ -5,6 +5,7 @@ using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Threading;
 
 namespace Volna
@@ -13,14 +14,20 @@ namespace Volna
     {
         private readonly DispatcherTimer trafficTimer = new DispatcherTimer(DispatcherPriority.Background);
         private TrafficSample lastTraffic;
+        private ulong lastTrafficLink;
         private int trafficEpoch, trafficNetwork;
         private bool readingTraffic;
+        private readonly TrafficHistory trafficHistory = new TrafficHistory();
+        private TrafficChart trafficChart;
 
         private void StartTraffic()
         {
-            var rates = Get<FrameworkElement>("Rates");
+            var host = Get<Border>("TrafficChart");
+            trafficChart = new TrafficChart(trafficHistory);
+            host.Child = trafficChart;
+            trafficChart.IsVisibleChanged += ChartVisibilityChanged;
             SetTrafficTip();
-            rates.IsVisibleChanged += TrafficVisibilityChanged;
+            Window.IsVisibleChanged += TrafficVisibilityChanged;
             Window.StateChanged += TrafficWindowChanged;
             trafficTimer.Interval = TimeSpan.FromSeconds(1);
             trafficTimer.Tick += TrafficTick;
@@ -29,8 +36,18 @@ namespace Volna
 
         private void SetTrafficTip()
         {
-            Get<FrameworkElement>("Rates").ToolTip = English.T("Загрузка и отдача всех приложений Windows через основной интерфейс.\n") +
+            string tip = English.T("Загрузка и отдача всех приложений Windows через основной интерфейс.\n") +
                 English.T("Показана текущая активность. Тест пропускной способности не запускается.");
+            Get<FrameworkElement>("Rates").ToolTip = tip;
+            if (trafficChart == null) return;
+            trafficChart.SetLabels(tip);
+            if (trafficTimer.IsEnabled && trafficHistory.Count > 0)
+            {
+                var latest = trafficHistory[trafficHistory.Count - 1];
+                DisplayRate(Get<TextBlock>("DownloadRate"), latest.Download, false);
+                DisplayRate(Get<TextBlock>("UploadRate"), latest.Upload, false);
+            }
+            RefreshTrafficChart();
         }
 
         private void StopTraffic()
@@ -39,8 +56,21 @@ namespace Volna
             trafficTimer.Stop();
             trafficTimer.Tick -= TrafficTick;
             Window.StateChanged -= TrafficWindowChanged;
-            Get<FrameworkElement>("Rates").IsVisibleChanged -= TrafficVisibilityChanged;
+            Window.IsVisibleChanged -= TrafficVisibilityChanged;
+            if (trafficChart != null) trafficChart.IsVisibleChanged -= ChartVisibilityChanged;
+            trafficHistory.Clear();
             lastTraffic = default;
+        }
+
+        private void ChartVisibilityChanged(object sender, DependencyPropertyChangedEventArgs args) => RefreshTrafficChart();
+
+        private void RefreshTrafficChart()
+        {
+            if (trafficChart == null) return;
+            if (!trafficChart.IsVisible || Window.WindowState == WindowState.Minimized || closing)
+                trafficChart.Pause();
+            else
+                trafficChart.Update(dark, false);
         }
 
         private void TrafficVisibilityChanged(object sender, DependencyPropertyChangedEventArgs args) => UpdateTraffic();
@@ -49,13 +79,16 @@ namespace Volna
 
         private void UpdateTraffic()
         {
-            bool visible = !closing && Window.WindowState != WindowState.Minimized && Get<FrameworkElement>("Rates").IsVisible;
+            // Keep one sampler across tabs. Navigating away from the overview
+            // must not interrupt the diagnostics timeline.
+            bool visible = !closing && Window.WindowState != WindowState.Minimized && Window.IsVisible;
             if (visible == trafficTimer.IsEnabled) return;
             trafficEpoch++;
             lastTraffic = default;
             Text("DownloadRate", "—");
             Text("UploadRate", "—");
             trafficTimer.IsEnabled = visible;
+            RefreshTrafficChart();
             if (visible) _ = SampleTraffic();
         }
 
@@ -71,26 +104,52 @@ namespace Volna
             finally { readingTraffic = false; }
 
             if (closing || epoch != trafficEpoch) return;
-            if (network != networkVersion) current = default;
+            if (network != networkVersion)
+            {
+                network = networkVersion;
+                current = default;
+            }
+            // A missing reading (sleep, tray, no default route) invalidates
+            // the delta. Remember the adapter identity across such gaps.
+            if (network != trafficNetwork || current.Link != 0 && lastTrafficLink != 0 && current.Link != lastTrafficLink)
+                trafficHistory.Clear();
+            if (current.Link != 0) lastTrafficLink = current.Link;
             var previous = network == trafficNetwork ? lastTraffic : default;
             double seconds = (current.Time - previous.Time) / (double)Stopwatch.Frequency;
-            Text("DownloadRate", TrafficRate(previous.Link, current.Link, previous.In, current.In, seconds));
-            Text("UploadRate", TrafficRate(previous.Link, current.Link, previous.Out, current.Out, seconds));
+            double down = TrafficHistory.Rate(previous.Link, current.Link, previous.In, current.In, seconds);
+            double up = TrafficHistory.Rate(previous.Link, current.Link, previous.Out, current.Out, seconds);
+            trafficHistory.Add((current.Link == 0 ? Stopwatch.GetTimestamp() : current.Time) /
+                (double)Stopwatch.Frequency, down, up);
+            DisplayRate(Get<TextBlock>("DownloadRate"), down, motion);
+            DisplayRate(Get<TextBlock>("UploadRate"), up, motion);
+            if (trafficChart.IsVisible) trafficChart.Update(dark, motion);
             lastTraffic = current;
             trafficNetwork = network;
         }
 
-        private static string TrafficRate(ulong oldLink, ulong link, ulong before, ulong after, double seconds)
+        private static void DisplayRate(TextBlock target, double rate, bool animate)
         {
-            // Drop intervals spanning a disconnect, counter reset or system sleep.
-            if (link == 0 || link != oldLink || after < before || !(seconds > 0 && seconds <= 5)) return "—";
-            double rate = (after - before) / seconds;
+            string value = RateLabel(rate);
+            if (target.Text == value) return;
+            target.Text = value;
+            if (animate && target.IsVisible)
+                target.BeginAnimation(UIElement.OpacityProperty, Ease(.77, 1, 180));
+        }
+
+        private static string TrafficRate(ulong oldLink, ulong link, ulong before, ulong after, double seconds)
+            => RateLabel(TrafficHistory.Rate(oldLink, link, before, after, seconds));
+
+        private static string RateLabel(double rate)
+        {
+            if (Double.IsNaN(rate)) return "—";
             string unit = English.T(" Б/с");
             if (rate >= 1024) { rate /= 1024; unit = English.T(" КБ/с"); }
             if (rate >= 1024) { rate /= 1024; unit = English.T(" МБ/с"); }
             if (rate >= 1024) { rate /= 1024; unit = English.T(" ГБ/с"); }
-            return rate.ToString(rate < 100 ? "0.#" : "0", CultureInfo.GetCultureInfo(English.Enabled ? "en-US" : "ru-RU")) + unit;
+            return rate.ToString(rate < 100 ? "0.#" : rate < 10000 ? "0" : "0.#E+0", TrafficCulture) + unit;
         }
+
+        private static CultureInfo TrafficCulture => CultureInfo.GetCultureInfo(English.Enabled ? "en-US" : "ru-RU");
 
         private struct TrafficSample
         {

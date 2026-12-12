@@ -123,7 +123,9 @@ namespace Volna
                 return new Dictionary<string,string>();
             var zones = dnsEdited ? Zones() : dnsRows.Keys.ToDictionary(key => key, key => "auto");
             if (state.dns != null)
-                foreach (var id in state.dns.Keys) zones.Remove(id);
+                foreach (var id in state.dns.Keys)
+                    if (state.autoDns?.Contains(id) != true) zones.Remove(id);
+                    else if (!dnsEdited) zones[id] = "auto";
             return zones;
         }
 

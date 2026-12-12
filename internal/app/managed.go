@@ -48,9 +48,6 @@ func (c *Controller) prepareLocked(req *Request) error {
 		req.Symptoms = maps.Clone(c.managed.Symptoms)
 		req.Scope, req.DNS = c.managed.Scope, maps.Clone(c.managed.DNS)
 	}
-	if req.Action == "check" && c.state.AutoManaged && len(req.Symptoms) == 0 && sameServices(req.Services, c.state.AutoServices) {
-		req.Symptoms = c.managed.Symptoms
-	}
 	if !validSymptoms(req.Symptoms, req.Services) {
 		return errors.New("Проверьте выбранные симптомы")
 	}
@@ -82,6 +79,9 @@ func (c *Controller) runTune(ctx context.Context, r Request, original *profiles.
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err != nil || c.closed || c.stopPending || (ctx.Err() != nil && c.state.Busy != "committing") {
+		if c.stopPending || original != nil && c.state.Active == nil {
+			c.endAutoLocked()
+		}
 		return msg, err
 	}
 	// A tune that had to restore a manually selected profile cannot silently

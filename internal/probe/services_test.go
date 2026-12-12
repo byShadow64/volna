@@ -38,6 +38,7 @@ func TestSurveyTargets(t *testing.T) {
 	choices["discord"] = "voice"
 	choices["youtube"] = "video"
 	choices["github"] = "disconnect"
+	choices["pypi"] = "latency"
 	ctx := WithSymptoms(t.Context(), choices)
 	clear(choices)
 	all := selectedTargets(ctx, services)

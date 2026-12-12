@@ -19,8 +19,7 @@ namespace Volna
 
         private void WatchNetwork()
         {
-            // Observe address changes only. Never read or save addresses, SSIDs
-            // or network names, and never run a probe on a new network silently.
+            // Coalesce address events. Only a managed session opts into rechecks.
             try
             {
                 NetworkChange.NetworkAddressChanged += OnAddressChanged;
@@ -31,6 +30,8 @@ namespace Volna
 
         private void StopWatchingNetwork()
         {
+            health.Stop();
+            if (resumeWatcher) Microsoft.Win32.SystemEvents.PowerModeChanged -= PowerChanged;
             if (watchingNetwork) NetworkChange.NetworkAddressChanged -= OnAddressChanged;
         }
 
@@ -57,6 +58,8 @@ namespace Volna
             int current = Volatile.Read(ref addressVersion);
             if (current == networkVersion) return false;
             networkVersion = current;
+            firstFailures.Clear();
+            ScheduleHealth(12);
             lastCheck = null;
             if (state.reference != null) outdatedReference = true;
             if (state.active != null || state.measurements?.Length > 0 || state.dns != null ||
@@ -94,10 +97,11 @@ namespace Volna
             var report = reports[0];
             var selected = Selected();
             if (state.tested != null && !new HashSet<string>(state.tested).SetEquals(selected)) return false;
-            var expected = new HashSet<(string, string)>(selected.SelectMany(id => endpoints[id].Select(host => (id, host))));
-            return expected.Count > 0 && report.total == expected.Count && report.passed == report.total &&
-                report.results?.Length == report.total && report.results.All(row => row?.ok == true &&
-                    row.attempts == 3 && row.successes == 3 && expected.Remove((row.service, row.host)));
+            var expected = new HashSet<(string, string)>(selected.SelectMany(id => HostsFor(id).Select(host => (id, host))));
+            var seen = new HashSet<(string, string)>();
+            return expected.Count > 0 && report.passed == report.total && report.results?.Length == report.total &&
+                report.results.All(row => row?.ok == true && selected.Contains(row.service) &&
+                    row.attempts == 3 && row.successes == 3 && seen.Add((row.service, row.host))) && expected.IsSubsetOf(seen);
         }
 
         // Called only after the backend has finished the action, possibly
@@ -157,11 +161,12 @@ namespace Volna
                     !(reports[0].results?.Length > 0)) return false;
                 completedCheckMessage = state.message;
             }
-            else if (!quick && (reports.Length < 2 || (action == "compare" && String.IsNullOrEmpty(state.best)))) return false;
+            else if (!quick && !state.memoryHit && (reports.Length < 2 || (action == "compare" && String.IsNullOrEmpty(state.best)))) return false;
             networkChanged = false;
-            if (action == "check" || quick || (action == "tune" && Smart(state.best)))
+            if (action == "check" || action == "tune")
             {
-                lastCheck = reports.Last();
+                lastCheck = reports.LastOrDefault(m => m.profile == (state.active?.profile ?? "direct"));
+                if (lastCheck == null) return action == "tune" && state.autoManaged;
                 checkedAt = DateTime.Now.ToString("HH:mm:ss");
             }
             return false;

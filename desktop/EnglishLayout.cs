@@ -60,7 +60,6 @@ namespace Volna
 
             // Settings, startup and motion
             map["Автообновление"] = "Auto-update";
-            map["Загружать стабильные выпуски с GitHub и устанавливать при выходе"] = "Download stable releases from GitHub and install them on exit";
             map["Проверить"] = "Check";
             map["Обновления · GitHub"] = "Updates · GitHub";
             map["Автозапуск при старте Windows"] = "Start with Windows";

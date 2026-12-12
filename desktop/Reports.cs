@@ -23,8 +23,21 @@ namespace Volna
         private static readonly Dictionary<string,string[]> endpoints = new Dictionary<string,string[]> {
             ["youtube"] = new [] { "www.youtube.com", "i.ytimg.com" },
             ["discord"] = new [] { "discord.com", "cdn.discordapp.com" },
-            ["ai"] = AiSites.Select(site => site.Host).ToArray()
+            ["ai"] = AiSites.Select(site => site.Host).ToArray(),
+            ["telegram"] = new[] { "web.telegram.org" }, ["github"] = new[] { "github.com" },
+            ["gitlab"] = new[] { "gitlab.com" }, ["npm"] = new[] { "registry.npmjs.org" },
+            ["pypi"] = new[] { "pypi.org" }, ["cursor"] = new[] { "cursor.com" },
+            ["copilot"] = new[] { "api.githubcopilot.com" }, ["steam"] = new[] { "store.steampowered.com" },
+            ["epic"] = new[] { "store.epicgames.com" }, ["gog"] = new[] { "www.gog.com" }
         };
+
+        private static IEnumerable<string> HostsFor(string id)
+        {
+            if (endpoints.TryGetValue(id, out var hosts)) return hosts;
+            int ai = Array.IndexOf(SurveyAi, id);
+            if (ai >= 0) return new[] { AiSites[ai].Host };
+            return id.StartsWith("site:", StringComparison.Ordinal) ? new[] { id.Substring(5) } : Array.Empty<string>();
+        }
 
         // A live check follows the running profile while the user edits a
         // draft. Other results only describe the selection that was tested.
@@ -47,7 +60,7 @@ namespace Volna
             var expanded = rows.Children.OfType<Expander>().Where(row => row.IsExpanded).Select(row => row.Tag).ToList();
             rows.Children.Clear();
             var hosts = set.Length > 0 ? set[0].results.Select(r => r.host).ToArray() :
-                selected.SelectMany(id => endpoints[id]).ToArray();
+                selected.SelectMany(HostsFor).ToArray();
             var baseline = state.reference;
             Show("Baseline", baseline != null);
             if (baseline != null)

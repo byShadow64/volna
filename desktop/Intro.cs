@@ -204,6 +204,7 @@ namespace Volna
                 }
                 if (startInTray && !closing && (!String.IsNullOrEmpty(state.error) || !HideToTray()))
                     Window.Show();
+                if (!closing) ReportStartup();
             }
             catch (Exception ex)
             {

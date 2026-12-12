@@ -1,48 +1,3 @@
-# Open the prompt through the actual button. Always dismiss it before any
-# download, shutdown or installation can be approved.
-function Test-UpdateDismissal([string]$Version, [string]$Source) {
-    Add-Type -AssemblyName UIAutomationProvider
-    $probe = @{ Sent = $false; Timeout = $false; Error = $null; Image = $null }
-    $dismiss = [Action]{
-        $dialog = $window.OwnedWindows | Where-Object { $_.IsVisible } | Select-Object -First 1
-        try {
-            if ($null -eq $dialog -or -not $dialog.FindName('Question').Text.Contains($Version)) {
-                throw "No update prompt for version $Version from $Source."
-            }
-            $dialog.UpdateLayout()
-            $button = $dialog.FindName('Dismiss')
-            if (-not $button.IsCancel -or -not $dialog.FindName('StopAndExit').IsVisible -or
-                -not $dialog.FindName('SendToTray').IsVisible) { throw 'Unexpected update dialog controls.' }
-            $root = $dialog.FindName('DialogRoot')
-            $probe.Image = [System.Windows.Media.Imaging.RenderTargetBitmap]::new(
-                [Math]::Ceiling($root.ActualWidth), [Math]::Ceiling($root.ActualHeight),
-                96, 96, [System.Windows.Media.PixelFormats]::Pbgra32)
-            $probe.Image.Render($root)
-            # RaiseEvent(Click) alone would skip Button.OnClick's IsCancel logic.
-            $peer = [System.Windows.Automation.Peers.UIElementAutomationPeer]::CreatePeerForElement($button)
-            [System.Windows.Automation.Provider.IInvokeProvider].GetMethod('Invoke').Invoke($peer, $null)
-            $probe.Sent = $true
-        } catch {
-            $probe.Error = $_
-            if ($null -ne $dialog) { $dialog.Close() }
-        }
-    }
-    $watchdog = [System.Windows.Threading.DispatcherTimer]::new()
-    $watchdog.Interval = [TimeSpan]::FromSeconds(5)
-    $watchdog.add_Tick({
-        $watchdog.Stop()
-        $probe.Timeout = $true
-        foreach ($child in @($window.OwnedWindows)) { $child.Close() }
-    })
-    $null = $window.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Background, $dismiss)
-    $watchdog.Start()
-    try { Invoke-UiButton $Source } finally { $watchdog.Stop() }
-    if ($probe.Error) { throw $probe.Error }
-    if (-not $probe.Sent -or $probe.Timeout -or -not $window.IsVisible) { throw 'Could not dismiss the update prompt.' }
-    $file = if ($Source -eq 'HeaderUpdate') { 'update-dialog-dark.png' } else { 'update-dialog.png' }
-    Save-IntroPng $probe.Image (Join-Path $outputDir $file)
-}
-
 function Test-UpdateUI {
     # Resolve the desktop broker without calling ShellExecute or starting anything.
     $static = [Reflection.BindingFlags]'Static,NonPublic'
@@ -52,7 +7,7 @@ function Test-UpdateUI {
         Write-Host 'Explorer desktop shell available for standard-user updates.'
     }
     $fields = @{}
-    foreach ($name in 'updateRestricted', 'manualOffer', 'pendingUpdate', 'updateRequest') {
+    foreach ($name in 'updateRestricted', 'manualOffer', 'preparedLink', 'updateRequest', 'deferredOffer') {
         $fields[$name] = $type.GetField($name, $flags)
     }
     $refresh = $type.GetMethod('RefreshUpdateLabel', $flags)
@@ -65,10 +20,6 @@ function Test-UpdateUI {
     $interval = $updateTimer.Interval
     $automatic = Get-UiElement 'AutoUpdate'
     $originalAuto = $automatic.IsChecked
-    $onExit = Get-UiElement 'AutoInstall'
-    $originalInstall = $onExit.IsChecked
-    $canDownload = $type.GetMethod('CanDownloadUpdate', $flags)
-    $canPrepare = $type.GetMethod('CanPrepareInBackground', $flags)
     $schedule = $type.GetMethod('ScheduleUpdateCheck', $flags)
     $status = Get-UiElement 'UpdateStatus'
     $originalText = $status.Text
@@ -83,57 +34,44 @@ function Test-UpdateUI {
     $updateRu = [Regex]::Unescape('\u041e\u0431\u043d\u043e\u0432\u0438\u0442\u044c')
     $cancelRu = [Regex]::Unescape('\u041e\u0442\u043c\u0435\u043d\u0438\u0442\u044c')
     $checkRu = [Regex]::Unescape('\u041f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c')
-    $onExitRu = [Regex]::Unescape('\u041f\u0440\u0438 \u0432\u044b\u0445\u043e\u0434\u0435')
-    $autoCheckRu = [Regex]::Unescape('\u0410\u0432\u0442\u043e\u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0430')
+    $installRu = [Regex]::Unescape('\u0423\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u044c')
+    $laterRu = [Regex]::Unescape('\u041f\u043e\u0437\u0436\u0435')
+    $downloadRu = [Regex]::Unescape('\u0417\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u044c')
     $autoUpdateRu = [Regex]::Unescape('\u0410\u0432\u0442\u043e\u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u0435')
     $running = $assembly.GetName().Version
     $version = '{0}.{1}.{2}' -f $running.Major, $running.Minor, ($running.Build + 1)
-    $package = [Activator]::CreateInstance($assembly.GetType('Volna.UpdatePayload', $true), $true)
-    $package.Version = $version
-
-    function Set-UpdatePreview([bool]$Restricted, $Offer, $Payload) {
+    $prompt = Get-UiElement 'UpdatePrompt'
+    # This non-connected stand-in changes presentation only. Never invoke
+    # installation, dismissal or deferral with a simulated worker.
+    $mock = [Runtime.Serialization.FormatterServices]::GetUninitializedObject($assembly.GetType('Volna.UpdateLink',$true))
+    function Set-UpdatePreview([bool]$Restricted, $Offer, [bool]$Ready) {
         $fields.updateRestricted.SetValue($desktop, $Restricted)
         $fields.manualOffer.SetValue($desktop, $Offer)
-        $fields.pendingUpdate.SetValue($desktop, $Payload)
+        $fields.preparedLink.SetValue($desktop, $null)
+        if ($Ready) { $fields.preparedLink.SetValue($desktop, $mock) }
         $fields.updateRequest.SetValue($desktop, $null)
-        # The rights icon normally receives its value only at startup.
         $rights.Visibility = if ($Restricted) { 'Visible' } else { 'Collapsed' }
         $refresh.Invoke($desktop, $null)
         Invoke-UiEvents
         $window.UpdateLayout()
     }
 
-    function Set-UpdateChecks([bool]$Checks, [bool]$Install) {
-        # Click handlers persist preferences and can schedule network access.
-        $automatic.IsChecked = $Checks
-        $onExit.IsChecked = $Install
-        $refresh.Invoke($desktop, $null)
-    }
-
     function Assert-UpdateOptions([bool]$English) {
-        $exitText = if ($English) { 'On exit' } else { $onExitRu }
-        $checkText = if ($English) { 'Auto-check' } else { $autoCheckRu }
         $updateText = if ($English) { 'Auto-update' } else { $autoUpdateRu }
         foreach ($restricted in $false, $true) {
-            Set-UpdatePreview $restricted $null $null
-            $expectedText = if ($restricted) { $checkText } else { $updateText }
-            if ($automatic.Content -cne $expectedText -or ($restricted -and $onExit.Content -cne $exitText)) {
+            Set-UpdatePreview $restricted $null $false
+            if ($automatic.Content -cne $updateText -or !$automatic.IsEnabled) {
                 throw "Incorrect update options or translation (English=$English, restricted=$restricted)."
             }
             foreach ($checks in $false, $true) {
-                foreach ($install in $false, $true) {
-                    Set-UpdateChecks $checks $install
-                    $prepare = $restricted -and $checks -and $install
-                    if ($onExit.IsVisible -ne $restricted -or $onExit.IsEnabled -ne ($restricted -and $checks) -or
-                        $canPrepare.Invoke($desktop, $null) -ne $prepare -or
-                        $canDownload.Invoke($desktop, @($false)) -ne (-not $restricted -and $checks) -or
-                        $canDownload.Invoke($desktop, @($true)) -ne (-not $restricted)) {
-                        throw "Incorrect update policy (restricted=$restricted, checks=$checks, on exit=$install)."
-                    }
-                    if ($updateTimer.IsEnabled -or $null -ne $fields.updateRequest.GetValue($desktop)) {
-                        throw 'Refreshing update preferences triggered a background check.'
-                    }
+                $automatic.IsChecked = $checks
+                $refresh.Invoke($desktop, $null)
+                if ($updateTimer.IsEnabled -or $null -ne $fields.updateRequest.GetValue($desktop)) {
+                    throw 'Refreshing update preferences triggered a background check.'
                 }
+                $schedule.Invoke($desktop, @([double]3600))
+                if ($updateTimer.IsEnabled -ne $checks) { throw 'Incorrect release check schedule.' }
+                $updateTimer.Stop()
             }
         }
     }
@@ -158,24 +96,11 @@ function Test-UpdateUI {
         Set-UiLanguage $true
         Assert-UpdateOptions $true
         Set-UiLanguage $false
-        if ($onExit.Content -cne $onExitRu -or $automatic.Content -cne $autoCheckRu) {
-            throw 'Switching back to Russian left English update options.'
-        }
+        if ($automatic.Content -cne $autoUpdateRu) { throw 'Auto-update was not translated back.' }
         Invoke-UiButton 'OverviewTab'
-        Set-UpdateChecks $true $false
-        $schedule.Invoke($desktop, @([double]3600))
-        if (-not $automatic.IsEnabled -or -not $updateTimer.IsEnabled -or
-            $canDownload.Invoke($desktop, @($false)) -or $canDownload.Invoke($desktop, @($true))) {
-            throw 'An elevated user must be able to schedule release checks but never download packages.'
-        }
-        $updateTimer.Stop()
-        Set-UpdateChecks $false $false
-        $schedule.Invoke($desktop, @([double]3600))
-        if ($updateTimer.IsEnabled) { throw 'Disabled release checks were scheduled.' }
-        Set-UpdateChecks $true $false
         if ($dot.IsVisible -or $header.IsVisible -or -not $badge.IsVisible) { throw 'Unexpected idle update notice.' }
         $origin = $tab.TranslatePoint([System.Windows.Point]::new(0,0), $window)
-        Set-UpdatePreview $true $version $null
+        Set-UpdatePreview $true $version $false
         Assert-UiButton 'HeaderUpdate'
         Assert-UpdateMarker
         $position = $tab.TranslatePoint([System.Windows.Point]::new(0,0), $window)
@@ -186,10 +111,15 @@ function Test-UpdateUI {
         if ($badge.IsVisible -or $label.Text -cne $updateRu) { throw 'Missing Russian header update button.' }
         Invoke-UiButton 'HelpTab'
         Assert-UiButton 'UpdateNow'
-        if ($header.IsVisible -or $now.Content -cne $updateRu -or -not $status.Text.Contains($version)) {
+        if ($header.IsVisible -or $now.Content -cne $downloadRu -or -not $status.Text.Contains($version)) {
             throw 'The offered release is missing from Russian settings.'
         }
+        Set-UpdatePreview $true $version $true
+        if ($prompt.IsVisible -or $now.Content -cne $installRu -or $check.Content -cne $laterRu) {
+            throw 'Settings must show both update choices without a popup.'
+        }
         Save-UiView 'update'
+        Set-UpdatePreview $true $version $false
         Assert-UpdateMarker
         Invoke-UiButton 'OverviewTab'
         Invoke-UiButton 'Theme'
@@ -198,6 +128,8 @@ function Test-UpdateUI {
         $progress = $type.GetMethod('CreateProgressDialog', $flags).Invoke($desktop, @($version))
         try {
             $progress.Show()
+            Set-UpdatePreview $true $version $true
+            if ($prompt.IsVisible) { throw 'Prompt overlapped an owned dialog.' }
             $progress.UpdateLayout()
             $root = $progress.FindName('DialogRoot')
             if (!$progress.FindName('Question').Text.Contains($version) -or
@@ -210,36 +142,53 @@ function Test-UpdateUI {
             $frame.Render($root)
             Save-IntroPng $frame (Join-Path $outputDir 'update-progress.png')
         } finally { $progress.Close() }
-        Test-UpdateDismissal $version 'HeaderUpdate'
-        Assert-UiButton 'HeaderUpdate'
-        Assert-UpdateMarker
-        Invoke-UiButton 'Theme'
-
-        Set-UpdatePreview $false $null $package
-        if (-not $canDownload.Invoke($desktop, @($false))) { throw 'Ordinary auto-update was blocked.' }
-        Set-UpdateChecks $false $false
-        if ($canDownload.Invoke($desktop, @($false)) -or -not $canDownload.Invoke($desktop, @($true))) {
-            throw 'Incorrect manual download policy.'
+        $refresh.Invoke($desktop, $null)
+        Wait-UiCondition { $prompt.IsVisible } 'update prompt after another dialog'
+        Assert-UiButton 'InstallOffer'
+        Assert-UiButton 'LaterOffer'
+        if ((Get-UiElement 'InstallOffer').Content -cne $installRu -or
+            (Get-UiElement 'LaterOffer').Content -cne $laterRu -or (Get-UiElement 'Root').IsHitTestVisible) {
+            throw 'Unlocalized update choices or unblocked background.'
         }
+        Save-UiView 'update-dialog-dark'
+        $window.Hide()
+        if ($prompt.IsVisible -or $prompt.Visibility -ne 'Collapsed') { throw 'Update prompt remained open in the tray.' }
+        $window.Show()
+        Wait-UiCondition { $prompt.IsVisible } 'update prompt after restore'
+        Set-UpdatePreview $false $version $false
+        if (!(Get-UiElement 'Root').IsHitTestVisible) { throw 'Lost worker left desktop blocked.' }
+        Invoke-UiButton 'Theme'
         Set-UiLanguage $true
         if ($label.Text -cne 'Update' -or -not $header.IsVisible -or $badge.IsVisible) {
             throw 'Missing English header update button.'
         }
         Invoke-UiButton 'HelpTab'
+        Set-UpdatePreview $false $version $true
         Assert-UiButton 'UpdateNow'
-        if ($header.IsVisible -or $now.Content -cne 'Update' -or $check.Content -cne 'Cancel' -or
+        if ($header.IsVisible -or $now.Content -cne 'Install' -or $check.Content -cne 'Later' -or
             -not $status.Text.Contains($version)) { throw 'Incorrect pending update in English settings.' }
         Save-UiView 'update-en'
         Assert-UpdateMarker
+        Invoke-UiButton 'OverviewTab'
+        if (!$prompt.IsVisible -or (Get-UiElement 'InstallOffer').Content -cne 'Install' -or
+            (Get-UiElement 'LaterOffer').Content -cne 'Later') { throw 'Missing localized in-window prompt.' }
+        Save-UiView 'update-dialog'
+        Set-UpdatePreview $false $version $false
+        Invoke-UiButton 'HelpTab'
+        $fields.deferredOffer.SetValue($desktop, $true)
+        $refresh.Invoke($desktop, $null)
+        $schedule.Invoke($desktop, @([double]3600))
+        if ($updateTimer.IsEnabled -or $check.Content -cne 'Cancel' -or $now.IsVisible -or
+            !$status.Text.Contains('next launch')) { throw 'Incorrect deferral state.' }
+        $fields.deferredOffer.SetValue($desktop, $false)
         Set-UiLanguage $false
-        Test-UpdateDismissal $version 'UpdateNow'
-        # Never click CheckUpdate unless it is bound to the mock cancellation.
-        if ($check.Content -cne $cancelRu -or $null -ne $fields.updateRequest.GetValue($desktop) -or
-            -not [object]::ReferenceEquals($fields.pendingUpdate.GetValue($desktop), $package)) {
-            throw 'The pending update did not survive dismissal and language switching.'
-        }
+        Set-UpdatePreview $false $null $false
+        $cancel = [Threading.CancellationTokenSource]::new()
+        $fields.updateRequest.SetValue($desktop, $cancel)
+        $refresh.Invoke($desktop, $null)
+        if ($check.Content -cne $cancelRu) { throw 'Missing cancel button.' }
         Invoke-UiButton 'CheckUpdate'
-        if ($null -ne $fields.pendingUpdate.GetValue($desktop) -or $dot.IsVisible -or
+        if (!$cancel.IsCancellationRequested -or $dot.IsVisible -or
             $now.IsVisible -or $check.Content -cne $checkRu) { throw 'Cancellation left an update available.' }
         Invoke-UiButton 'OverviewTab'
         if ($dot.IsVisible -or $header.IsVisible -or -not $badge.IsVisible) { throw 'Version badge not restored.' }
@@ -248,7 +197,6 @@ function Test-UpdateUI {
         foreach ($name in $fields.Keys) { $fields[$name].SetValue($desktop, $saved[$name]) }
         try {
             $automatic.IsChecked = $originalAuto
-            $onExit.IsChecked = $originalInstall
             $rights.Visibility = $rightsVisibility
             if ($window.Title -eq 'Volna') { Set-UiLanguage $false }
             if ($type.GetField('dark', $flags).GetValue($desktop)) { Invoke-UiButton 'Theme' }
@@ -261,5 +209,5 @@ function Test-UpdateUI {
             if ($timerEnabled) { $updateTimer.Start() }
         }
     }
-    Write-Host 'Update permissions, localized on-exit options, marker, confirmation and cancellation passed offline.'
+    Write-Host 'Update preferences, localized prompts, marker, tray, deferral and cancellation passed offline.'
 }

@@ -147,6 +147,121 @@ namespace Volna
             }
         }
 
+        private const string SetupName = "Volna.Setup.exe";
+        private const string CacheName = ".volna-update.cache";
+        private const string JournalName = ".volna-update.transaction";
+
+        private static byte[] ReadOwned(string path, int maxLength, out string id)
+        {
+            id = null;
+            using (var handle = Open(path, ReadData))
+            {
+                if (handle == null) return null;
+                id = Identify(handle);
+                using (var file = new FileStream(handle, FileAccess.Read))
+                using (var reader = new BinaryReader(file))
+                {
+                    Require(file.Length > 0 && file.Length <= maxLength);
+                    return reader.ReadBytes((int)file.Length);
+                }
+            }
+        }
+
+        // Reserved files are always created as new siblings and flushed before
+        // publication. Links, stale identities and foreign receipts are refused.
+        private static void WriteNew(string path, byte[] bytes)
+        {
+            string staging = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            string id = null;
+            try
+            {
+                using (var file = new FileStream(staging, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+                {
+                    id = Identify(file.SafeFileHandle);
+                    file.Write(bytes, 0, bytes.Length);
+                    file.Flush(true);
+                }
+                Require(Id(staging) == id);
+                File.Move(staging, path);
+            }
+            finally { RemoveOwned(staging, id); }
+        }
+
+        private static byte[] Protect(string path, byte[] data) =>
+            ProtectedData.Protect(data, Encoding.UTF8.GetBytes(path), DataProtectionScope.CurrentUser);
+        private static byte[] Unprotect(string path, byte[] data) =>
+            ProtectedData.Unprotect(data, Encoding.UTF8.GetBytes(path), DataProtectionScope.CurrentUser);
+
+        internal static byte[] ReadCache(string root, string key)
+        {
+            try
+            {
+                using (var folders = new Folders(root))
+                {
+                    var path = Path.Combine(root, CacheName);
+                    string id;
+                    var token = ReadOwned(path, 25 * 1024 * 1024, out id);
+                    if (token == null) return null;
+                    var body = Unprotect(path, token);
+                    if (body.Length <= 64 || Encoding.ASCII.GetString(body, 0, 64) != key) return null;
+                    var bytes = new byte[body.Length - 64];
+                    Buffer.BlockCopy(body, 64, bytes, 0, bytes.Length);
+                    return bytes;
+                }
+            }
+            catch { return null; }
+        }
+
+        internal static void PutCache(string root, string key, byte[] bytes)
+        {
+            using (var folders = new Folders(root))
+            {
+                var path = Path.Combine(root, CacheName);
+                string id;
+                var old = ReadOwned(path, 25 * 1024 * 1024, out id);
+                if (old != null)
+                {
+                    var body = Unprotect(path, old);
+                    Require(body.Length > 64);
+                    if (bytes == null && Encoding.ASCII.GetString(body, 0, 64) != key) return;
+                    Require(RemoveOwned(path, id));
+                }
+                if (bytes == null) return;
+                Require(key.Length == 64 && bytes.Length <= 24 * 1024 * 1024 + 4096);
+                var data = new byte[bytes.Length + 64];
+                Encoding.ASCII.GetBytes(key, 0, 64, data, 0);
+                Buffer.BlockCopy(bytes, 0, data, 64, bytes.Length);
+                WriteNew(path, Protect(path, data));
+            }
+        }
+
+        private static string SetupPath(string root) => Path.Combine(root, "app", SetupName);
+
+        // Only the embedded worker is eligible for launch. Verify the open
+        // executable while holding the ancestor directories against renaming.
+        internal static System.Diagnostics.Process EnsureSetup(string root, byte[] expected, string arguments)
+        {
+            using (var folders = new Folders(root))
+            {
+                string setup = SetupPath(root);
+                if (Id(setup) == null) WriteNew(setup, expected);
+                using (var handle = Open(setup, ReadData))
+                {
+                    Identify(handle);
+                    using (var file = new FileStream(handle, FileAccess.Read))
+                    using (var sha = SHA256.Create())
+                    {
+                        Require(file.Length == expected.Length && Convert.ToBase64String(sha.ComputeHash(file)) ==
+                            Convert.ToBase64String(sha.ComputeHash(expected)));
+                        if (arguments == null) return null;
+                        return System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(setup, arguments) {
+                            WorkingDirectory = root, UseShellExecute = false
+                        });
+                    }
+                }
+            }
+        }
+
         private sealed class Image
         {
             public readonly string Target, Backup, Staging, Original;
@@ -160,6 +275,15 @@ namespace Volna
                 Staging = path + "." + nonce + ".tmp";
                 Original = Id(path);
                 Require(Original != null && Id(Backup) == null);
+            }
+
+            public Image(string target, string nonce, string original, string staged)
+            {
+                Target = target;
+                Backup = target + "." + nonce + ".bak";
+                Staging = target + "." + nonce + ".tmp";
+                Original = original;
+                Staged = staged;
             }
 
             public void Prepare(byte[] bytes)
@@ -211,6 +335,10 @@ namespace Volna
         // A second session can update the same folder while a package
         // waits for exit. Serialize commits and reject a stale installer.
         public static void Install(string root, UpdatePayload payload, string sourceVersion, string sourceCoreHash)
+            => InstallAndConfirm(root, payload, sourceVersion, sourceCoreHash, null);
+
+        internal static void InstallAndConfirm(string root, UpdatePayload payload, string sourceVersion,
+            string sourceCoreHash, Func<bool> confirm)
         {
             if (payload == null) throw new ArgumentNullException(nameof(payload));
             using (var folders = new Folders(root))
@@ -220,6 +348,12 @@ namespace Volna
                 string nonce = Guid.NewGuid().ToString("N");
                 var desktop = new Image(folders.Desktop, nonce);
                 var core = new Image(folders.Core, nonce);
+                string journal = Path.Combine(root, JournalName);
+                string setup = SetupPath(root);
+                string setupId = confirm == null ? null : Id(setup);
+                string setupBackup = setup + "." + nonce + ".bak";
+                string journalId = null;
+                Require(Id(journal) == null && Id(setupBackup) == null);
                 using (var desktopFile = Open(desktop.Target, ReadData))
                 using (var coreFile = Open(core.Target, ReadData))
                 {
@@ -240,6 +374,13 @@ namespace Volna
                     Require(info.FileVersion == payload.Version + ".0");
                     core.Prepare(payload.Core);
                     Require(Id(desktop.Target) == desktop.Original && Id(core.Target) == core.Original);
+                    if (confirm != null)
+                    {
+                        Require(setupId != null);
+                        var transaction = String.Join("|", nonce, desktop.Original, desktop.Staged, core.Original, core.Staged, setupId);
+                        WriteNew(journal, Protect(journal, Encoding.ASCII.GetBytes(transaction)));
+                        journalId = Id(journal);
+                    }
                     try
                     {
                         // The running image can be renamed, but not overwritten.
@@ -249,13 +390,26 @@ namespace Volna
                         File.Move(desktop.Staging, desktop.Target);
                         core.Verify(core.Target);
                         desktop.Verify(desktop.Target);
+                        if (confirm != null)
+                        {
+                            Require(Id(setup) == setupId);
+                            File.Move(setup, setupBackup);
+                            Require(confirm());
+                            // A complete, verified installation may now replace
+                            // the original pair. Failure to clear a journal
+                            // cannot silently invalidate a working installation.
+                            Require(RemoveOwned(journal, journalId));
+                        }
                     }
                     catch (Exception ex)
                     {
                         bool coreRestored = core.Restore();
                         bool desktopRestored = desktop.Restore();
+                        if (setupId != null && Id(setup) == null && Id(setupBackup) == setupId)
+                            File.Move(setupBackup, setup);
                         if (!coreRestored || !desktopRestored)
                             throw new IOException(English.T("Не удалось вернуть предыдущую версию. Сохраните файлы .bak и распакуйте выпуск в новую папку."), ex);
+                        if (journalId != null) RemoveOwned(journal, journalId);
                         throw;
                     }
                 }
@@ -266,8 +420,40 @@ namespace Volna
                 }
 
                 RemoveOwned(core.Backup, core.Original);
-                if (!RemoveOwned(desktop.Backup, desktop.Original))
-                    Remember(folders, nonce, desktop, core);
+                if (!RemoveOwned(desktop.Backup, desktop.Original) || setupId != null)
+                    Remember(folders, nonce, desktop, core, setupId);
+            }
+        }
+
+        // A terminated installer can leave an interrupted swap. Before a
+        // subsequent normal launch, restore only the original file identities
+        // recorded by this Windows account. Never trust a path from the journal.
+        internal static bool Recover(string root)
+        {
+            string path = Path.Combine(root, JournalName);
+            if (!File.Exists(path)) return false;
+            using (var folders = new Folders(root))
+            using (var gate = new FileStream(Path.Combine(root, ".volna-update.lock"), FileMode.CreateNew,
+                FileAccess.Write, FileShare.None, 4096, FileOptions.DeleteOnClose))
+            {
+                var token = ReadOwned(path, 4096, out var identity);
+                if (token == null) return false;
+                string[] fields = Encoding.ASCII.GetString(Unprotect(path, token)).Split('|');
+                Guid parsed;
+                Require(fields.Length == 6 && Guid.TryParseExact(fields[0], "N", out parsed));
+                var nonce = fields[0];
+                var desktop = new Image(folders.Desktop, nonce, fields[1], fields[2]);
+                var core = new Image(folders.Core, nonce, fields[3], fields[4]);
+                string setup = SetupPath(root);
+                string backup = setup + "." + nonce + ".bak";
+                Require(Id(setup) == fields[5] || (Id(setup) == null && Id(backup) == fields[5]));
+                bool changed = Id(desktop.Target) != desktop.Original;
+                Require(core.Restore() && desktop.Restore());
+                if (Id(setup) == null && Id(backup) == fields[5]) File.Move(backup, setup);
+                RemoveOwned(desktop.Staging, desktop.Staged);
+                RemoveOwned(core.Staging, core.Staged);
+                Require(RemoveOwned(path, identity));
+                return changed;
             }
         }
 
@@ -290,11 +476,11 @@ namespace Volna
 
         // Windows normally keeps the old executable mapped until process exit.
         // Bind a single cleanup receipt to this user, installation and file IDs.
-        private static void Remember(Folders folders, string nonce, Image desktop, Image core)
+        private static void Remember(Folders folders, string nonce, Image desktop, Image core, string setup)
         {
             try
             {
-                var text = String.Join("|", nonce, desktop.Original, desktop.Staged, core.Staged);
+                var text = String.Join("|", nonce, desktop.Original, desktop.Staged, core.Staged, setup ?? "");
                 var token = ProtectedData.Protect(Encoding.ASCII.GetBytes(text),
                     Encoding.UTF8.GetBytes(folders.Marker), DataProtectionScope.CurrentUser);
                 using (var file = new FileStream(folders.Marker, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -325,10 +511,16 @@ namespace Volna
                     var text = ProtectedData.Unprotect(token, Encoding.UTF8.GetBytes(folders.Marker), DataProtectionScope.CurrentUser);
                     var fields = Encoding.ASCII.GetString(text).Split('|');
                     Guid nonce;
-                    if (fields.Length != 4 || !Guid.TryParseExact(fields[0], "N", out nonce) ||
+                    if ((fields.Length != 4 && fields.Length != 5) || !Guid.TryParseExact(fields[0], "N", out nonce) ||
                         Id(folders.Desktop) != fields[2] || Id(folders.Core) != fields[3]) return;
                     string backup = folders.Desktop + "." + nonce.ToString("N") + ".bak";
-                    if (RemoveOwned(backup, fields[1])) RemoveOwned(folders.Marker, marker);
+                    if (Id(backup) != null && !RemoveOwned(backup, fields[1])) return;
+                    if (fields.Length == 5 && fields[4].Length != 0)
+                    {
+                        string setup = SetupPath(root) + "." + nonce.ToString("N") + ".bak";
+                        if (Id(setup) != null && !RemoveOwned(setup, fields[4])) return;
+                    }
+                    RemoveOwned(folders.Marker, marker);
                 }
             }
             catch { } // Retain every file when the receipt or any path cannot be verified.

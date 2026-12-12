@@ -96,7 +96,9 @@ function Save-UiView([string]$Name) {
     }
     Invoke-UiEvents
     $window.UpdateLayout()
-    $root = Get-UiElement 'Root'
+    # Include in-window update prompts. Standalone AI dialogs use Root.
+    $root = $window.FindName('Shell')
+    if ($null -eq $root) { $root = Get-UiElement 'Root' }
     $width = [int][Math]::Ceiling($root.ActualWidth)
     $height = [int][Math]::Ceiling($root.ActualHeight)
     if (($width -lt 700 -and $Name -notlike "ai-access-*") -or $width -lt 440 -or $height -lt 400) { throw "Unexpected layout for $Name ($width x $height)." }
@@ -135,14 +137,17 @@ try {
     }
     Wait-UiCondition { $task.IsCompleted } 'desktop initialization'
     $null = $task.GetAwaiter().GetResult()
+    # Exercise the updater independently using fixtures, never a live
+    # release download in the middle of other UI tests.
+    $type.GetField('updateTimer', $flags).GetValue($desktop).Stop()
     if (-not $window.IsVisible -or $app.Windows.Count -ne 1) { throw 'Intro did not hand off to the main window.' }
     Write-Host 'Startup handed off from the animated intro to the main window.'
     $core = Find-VolnaCore $PID
     if ($null -eq $core) { throw 'Cannot find the WPF test backend.' }
 
+    Invoke-UiButton 'ProfilesTab'
     Invoke-UiButton 'BrowserMode'
-    Assert-UiButton 'Power'
-    Assert-UiButton 'Tune'
+    Assert-UiButton 'EditServices'
     Assert-UiButton 'TuneDns'
     $tuneZones = $type.GetMethod('TuneZones', $flags)
     $allZones = $tuneZones.Invoke($desktop, $null)
@@ -150,7 +155,10 @@ try {
         @($allZones.Values | Where-Object { $_ -ne 'auto' }).Count) {
         throw 'Initial one-click tuning did not include all five categories.'
     }
-    if ((Get-UiElement 'Subtitle').IsVisible -or (Get-UiElement 'Hint').IsVisible) {
+    if ((Get-UiElement 'Hint').IsVisible) { throw 'Idle browser profile has unexpected instructions.' }
+    Invoke-UiButton 'OverviewTab'
+    foreach ($control in 'Power','Tune','HomeCheck','ChooseServices') { Assert-UiButton $control }
+    if ((Get-UiElement 'Subtitle').IsVisible) {
         throw 'Idle overview should not show instructions.'
     }
     Wait-UiCondition {
@@ -158,6 +166,10 @@ try {
     } 'live network counters'
     Write-Host 'Windows supplied download and upload counters.'
     Save-UiView 'panel'
+    . "$PSScriptRoot/check-chart.ps1"
+    Test-TrafficChart $assembly
+    . "$PSScriptRoot/check-survey.ps1"
+    Test-Survey $desktop
     . "$PSScriptRoot/check-switch.ps1"
     Test-SwitchLayout
     . "$PSScriptRoot/check-tray.ps1"
@@ -218,14 +230,17 @@ try {
             if ($type.GetField('powerAction', $flags).GetValue($desktop) -ne 'stop') {
                 throw 'No full stop button in DNS-only mode.'
             }
+            Invoke-UiButton 'ProfilesTab'
             Assert-UiButton 'ApplyProfile'
             if ($withProfile) {
                 Invoke-UiButton 'ApplyProfile'
                 Wait-UiCondition { (Get-UiElement 'Power').IsEnabled } 'profile with DNS'
+                Invoke-UiButton 'OverviewTab'
                 if (-not (Get-UiElement 'Subtitle').IsVisible -or -not (Get-UiElement 'DnsOff').IsEnabled) {
                     throw 'Starting a profile did not preserve DNS.'
                 }
             }
+            if (-not (Get-UiElement 'Power').IsVisible) { Invoke-UiButton 'OverviewTab' }
             Invoke-UiButton 'Power'
             Wait-UiCondition { (Get-UiElement 'Power').IsEnabled } 'full stop'
             if ((Get-UiElement 'Running').IsVisible -or (Get-UiElement 'Subtitle').IsVisible -or
@@ -245,7 +260,8 @@ try {
     Invoke-UiButton 'Theme'
     Wait-UiCondition { (Get-UiElement 'DownloadRate').Text -match '[0-9]' } 'traffic after navigation'
     Save-UiView 'dark'
-    if ($window.Resources['Paper'].Color.ToString() -ne '#FF0C1424') { throw 'Dark theme did not settle.' }
+    if ($window.Resources['Paper'].Color.ToString() -ne '#FF061127') { throw 'Dark theme did not settle.' }
+    Save-ServiceViews '-dark'
     Invoke-UiButton 'HelpTab'
     if (-not (Get-UiElement 'Guide').IsVisible) { throw 'Help page is not visible.' }
     Assert-UiButton 'CheckUpdate'
@@ -380,6 +396,7 @@ try {
             if ((Get-UiElement 'BrowserMode').Tag -ne 'selected' -or (Get-UiElement 'Profile').SelectedIndex -ne 0) {
                 throw 'Expected the standard browser profile.'
             }
+            Invoke-UiButton 'OverviewTab'
             Invoke-UiButton 'Power'
             Wait-UiCondition { (Get-UiElement 'Power').IsEnabled } 'local profile change'
         }
@@ -389,6 +406,7 @@ try {
         $closing = $type.GetMethod('Closing', [Reflection.BindingFlags]'NonPublic, Instance')
         $onClose = [Delegate]::CreateDelegate([ComponentModel.CancelEventHandler], $desktop, $closing)
         try {
+            Invoke-UiButton 'ProfilesTab'
             foreach ($name in 'Youtube', 'Discord') {
                 $service = Get-UiElement $name
                 if (-not $service.IsChecked) {
@@ -405,6 +423,7 @@ try {
             Assert-LocalPac $pac $true
             Test-ConnectedWaves
             Test-ActiveTray $desktop
+            Invoke-UiButton 'ProfilesTab'
             Test-AIProfile
             Assert-LocalPac $pac $true
 
@@ -414,10 +433,12 @@ try {
                 (Get-UiElement 'Discord').IsChecked = $selected
                 Invoke-UiButton 'Discord'
                 Assert-LocalPac $pac (-not $selected)
+                Invoke-UiButton 'OverviewTab'
                 Assert-UiButton 'Power'
                 if ($type.GetField('powerAction', $flags).GetValue($desktop) -ne 'stop') {
                     throw 'A pending change must not prevent a full stop.'
                 }
+                Invoke-UiButton 'ProfilesTab'
                 Invoke-UiButton 'ApplyProfile'
                 Wait-UiCondition { (Get-UiElement 'Power').IsEnabled } 'profile change'
                 if ((Get-UiElement 'Pac').Text -ne $pac) { throw 'PAC URL lost on profile switch.' }
@@ -430,7 +451,9 @@ try {
             if ((Get-UiElement 'Running').IsVisible -or (Get-UiElement 'Pac').Text.Length -ne 0) {
                 throw 'Profile controls still active after stop.'
             }
+            Invoke-UiButton 'ProfilesTab'
             Assert-UiButton 'Reference'
+            Invoke-UiButton 'OverviewTab'
             Assert-UiButton 'Tune'
             if ((Get-UiElement 'Flow').Children.Count) { throw 'Wave still running after stop.' }
             Assert-LocalPac $pac $false -Inactive
@@ -473,6 +496,7 @@ try {
             if (-not $window.IsVisible -or $app.Windows.Count -ne 1) { throw 'Reduced motion started the intro.' }
             Wait-UiCondition { $task.IsCompleted } 'diagnostic initialization'
             $null = $task.GetAwaiter().GetResult()
+            $type.GetField('updateTimer', $flags).GetValue($desktop).Stop()
         } finally {
             $env:HTTPS_PROXY = $prevProxy
             $env:NO_PROXY = $prevNoProxy
@@ -481,6 +505,7 @@ try {
         if ($null -eq $core) { throw 'Diagnostic core is missing.' }
         $onClose = [Delegate]::CreateDelegate([ComponentModel.CancelEventHandler], $desktop, $closing)
         try {
+            Invoke-UiButton 'ProfilesTab'
             Invoke-UiButton 'BrowserMode'
             $initial = $type.GetField('state', $flags).GetValue($desktop).Initial
             if ($initial.profile -ne 'smart-browser' -or $initial.routes.Count -ne 5 -or
@@ -516,6 +541,7 @@ try {
                 }
                 (Get-UiElement 'Power').IsEnabled
             }
+            Invoke-UiButton 'OverviewTab'
             Invoke-UiButton 'Power'
             Wait-UiCondition $serveChecks 'automatic HTTPS checks'
             if ($requests.Count -ne $targets.Count -or -not (Get-UiElement 'AdviceBox').IsVisible) {
@@ -550,7 +576,7 @@ try {
             Assert-StaleCheck
 
             # Stop a real check before replying to any CONNECT request.
-            Invoke-UiButton 'Check'
+            Invoke-UiButton 'HomeCheck'
             Wait-UiCondition { $server.Pending() -and (Get-UiElement 'Cancel').IsEnabled -and
                 (Get-UiElement 'Cancel').IsVisible } 'pending requests before cancellation'
             Invoke-UiButton 'Cancel'
@@ -560,7 +586,7 @@ try {
 
             # A change after the probe has started invalidates even a complete report.
             $requests.Clear()
-            Invoke-UiButton 'Check'
+            Invoke-UiButton 'HomeCheck'
             Wait-UiCondition { $server.Pending() } 'in-flight check'
             $null = $changed.Invoke($desktop, @($null, [EventArgs]::Empty))
             Wait-UiCondition $serveChecks 'check spanning a network change'
@@ -571,7 +597,7 @@ try {
             # dispatcher. A fresh, complete report clears the warning even at 0/9.
             $requests.Clear()
             $null = $changed.Invoke($desktop, @($null, [EventArgs]::Empty))
-            Invoke-UiButton 'Check'
+            Invoke-UiButton 'HomeCheck'
             Wait-UiCondition $serveChecks 'fresh manual check'
             foreach ($tab in 'HelpTab', 'OverviewTab') { Invoke-UiButton $tab }
             if ($requests.Count -ne $targets.Count -or (Get-UiElement 'Notice').IsVisible -or
@@ -581,6 +607,7 @@ try {
                 (Get-UiElement 'Results').Children[0].Child.ToolTip -notmatch 'CONNECT 403') {
                 throw 'A completed check did not refresh diagnostics and dismiss the warning.'
             }
+            Invoke-UiButton 'ProfilesTab'
             (Get-UiElement 'AutoCheck').IsChecked = $false
             (Get-UiElement 'Ai').IsChecked = $false
             Invoke-UiButton 'Ai'
@@ -610,6 +637,7 @@ try {
         if ($window.IsVisible -or $app.Windows.Count -ne 1) { throw 'Sign-in displayed an intro or main window.' }
         Wait-UiCondition { $task.IsCompleted } 'background launch'
         $null = $task.GetAwaiter().GetResult()
+        $type.GetField('updateTimer', $flags).GetValue($desktop).Stop()
         $core = Find-VolnaCore $PID
         if ($null -eq $core) { throw 'Sign-in core is missing.' }
         $icon = $type.GetField('tray', $flags).GetValue($desktop)

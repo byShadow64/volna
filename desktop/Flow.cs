@@ -26,9 +26,9 @@ namespace Volna
                 StartPoint = new Point(0,0), EndPoint = new Point(0,220),
                 MappingMode = BrushMappingMode.Absolute
             };
-            brush.GradientStops.Add(new GradientStop(Color.FromRgb(106,202,255), 0));
-            brush.GradientStops.Add(new GradientStop(Color.FromRgb(154,255,246), .5));
-            brush.GradientStops.Add(new GradientStop(Color.FromRgb(77,172,255), 1));
+            brush.GradientStops.Add(new GradientStop(Color.FromRgb(26,99,255), 0));
+            brush.GradientStops.Add(new GradientStop(Color.FromRgb(54,223,255), .5));
+            brush.GradientStops.Add(new GradientStop(Color.FromRgb(29,85,245), 1));
             brush.Freeze();
             const int segments = 96;
             for (int line = 0; line < lines; ++line)

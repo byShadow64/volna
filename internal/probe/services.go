@@ -55,9 +55,13 @@ var applicationTargets = []endpoint{
 	{"chatgpt", "ws.chatgpt.com", "/", tlsProbe},
 	{"claude", "api.anthropic.com", "/", tlsProbe},
 	{"studio", "generativelanguage.googleapis.com", "/", tlsProbe},
+	{"perplexity", "api.perplexity.ai", "/", tlsProbe},
 	{"cursor", "api2.cursor.sh", "/", tlsProbe},
 	{"github", "api.github.com", "/", tlsProbe},
+	{"gitlab", "registry.gitlab.com", "/v2/", tlsProbe},
+	{"pypi", "files.pythonhosted.org", "/", tlsProbe},
 	{"steam", "steamcommunity.com", "/", "text/html"},
+	{"gog", "api.gog.com", "/", tlsProbe},
 }
 
 var playerTarget = endpoint{"youtube", "www.youtube-nocookie.com", "/embed/M7lc1UVf-VE", "text/html"}
@@ -93,13 +97,17 @@ func selectedTargets(ctx context.Context, services []string) []endpoint {
 	}
 	for _, target := range applicationTargets {
 		code := symptoms[target.service]
-		if slices.Contains(services, target.service) &&
-			(code == "app" || code == "disconnect" || target.service == "discord" && code == "voice") {
+		application := code == "app" || code == "disconnect" || code == "latency"
+		call := target.service == "discord" && (code == "voice" || code == "video")
+		if slices.Contains(services, target.service) && (application || call) {
 			selected = append(selected, target)
 		}
 	}
-	if slices.Contains(services, "youtube") && (symptoms["youtube"] == "video" || symptoms["youtube"] == "app") {
-		selected = append(selected, playerTarget)
+	if slices.Contains(services, "youtube") {
+		switch symptoms["youtube"] {
+		case "video", "app", "disconnect", "latency":
+			selected = append(selected, playerTarget)
+		}
 	}
 	var sites []string
 	for _, id := range services {

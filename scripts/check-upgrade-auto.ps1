@@ -18,10 +18,12 @@ $id = if ($UiRun) { $UiRun } else { [Guid]::NewGuid().ToString('N') }
 $root = Join-Path $env:LOCALAPPDATA "volna-auto-$id"
 $exe = Join-Path $root 'Volna.exe'
 $core = Join-Path $root 'app\Volna.Core.exe'
+$setup = Join-Path $root 'app\Volna.Setup.exe'
+$cache = Join-Path $root '.volna-update.cache'
 $dist = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\dist')).Path
 
 function Get-TestProcesses {
-    Get-Process -Name Volna, Volna.Core -ErrorAction SilentlyContinue | Where-Object { $_.Path -in $exe, $core }
+    Get-Process -Name Volna, Volna.Core, Volna.Setup -ErrorAction SilentlyContinue | Where-Object { $_.Path -in $exe, $core, $setup }
 }
 
 function Assert-Unchanged {
@@ -77,13 +79,13 @@ if ($UiRun) {
     function Wait-Prepared {
         Wait-Ui { $null -eq (Read-Field 'updateRequest') } 'release verification and preparation' 155
         $version = Read-Field 'manualOffer'
-        if (!(Read-Field 'preparedLink') -or (Read-Field 'pendingUpdate') -or
+        if (!(Read-Field 'preparedLink') -or
             $version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or !$status.IsVisible -or
-            $status.Text -cne "Версия $version установится при выходе" -or $check.Content -cne 'Отменить') {
+            $status.Text -cne "Версия $version загружена" -or $check.Content -cne 'Позже') {
             throw "Unexpected prepared state. WPF status was '$($status.Text)'."
         }
         Assert-Unchanged
-        $workers = @(Get-TestProcesses | Where-Object { $_.Path -eq $exe })
+        $workers = @(Get-TestProcesses | Where-Object { $_.Path -eq $setup })
         if ($workers.Count -ne 1) { throw 'Expected one waiting installation worker.' }
         $null = $workers[0].Handle
         return $workers[0]
@@ -96,7 +98,7 @@ if ($UiRun) {
     Invoke-Button 'HelpTab'
     $status = $window.FindName('UpdateStatus')
     $check = $window.FindName('CheckUpdate')
-    foreach ($name in 'AutoUpdate', 'AutoInstall') {
+    foreach ($name in 'AutoUpdate') {
         $setting = $window.FindName($name)
         if (!$setting.IsVisible -or !$setting.IsChecked -or !$setting.IsEnabled) { throw "Inactive setting $name." }
     }
@@ -106,9 +108,16 @@ if ($UiRun) {
     $first = Wait-Prepared
     $target = Read-Field 'manualOffer'
     Write-Host "Background preparation completed for v$target. Checking cancellation."
+    if ($window.FindName('UpdatePrompt').IsVisible -or ![IO.File]::Exists($cache)) {
+        throw 'Missing verified cache, or the prompt opened over settings.'
+    }
     Invoke-Button 'CheckUpdate'
-    Wait-Ui { $first.HasExited } 'canceled worker exit' 12
-    if ((Read-Field 'preparedLink') -or (Read-Field 'pendingUpdate') -or (Read-Field 'manualOffer') -or
+    Wait-Ui { $first.HasExited } 'deferred worker exit' 12
+    if (!(Read-Field 'deferredOffer') -or (Read-Field 'preparedLink') -or $check.Content -cne 'Отменить') {
+        throw 'Later did not defer installation in settings.'
+    }
+    Invoke-Button 'CheckUpdate'
+    if ((Read-Field 'preparedLink') -or (Read-Field 'manualOffer') -or (Read-Field 'deferredOffer') -or
         $status.Text -cne 'Обновление отменено' -or $check.Content -cne 'Проверить') {
         throw 'Cancellation did not clear the pending installation.'
     }
@@ -117,10 +126,10 @@ if ($UiRun) {
     Invoke-Button 'CheckUpdate'
     $lost = Wait-Prepared
     # The worker is an isolated test copy, waiting for permission to commit.
-    if (!$lost -or $lost.Path -ne $exe) { throw 'Unexpected staged test worker.' }
+    if (!$lost -or $lost.Path -ne $setup) { throw 'Unexpected staged test worker.' }
     $lost.Kill()
     Wait-Ui { $lost.HasExited -and !(Read-Field 'preparedLink') } 'detection of a lost update worker' 12
-    if ((Read-Field 'manualOffer') -ne $target -or (Read-Field 'pendingUpdate') -or
+    if ((Read-Field 'manualOffer') -ne $target -or
         $status.Text -cne 'Нет связи с установщиком. Повторите попытку.' -or
         !$window.FindName('UpdateNow').IsVisible -or !$window.IsVisible) {
         throw 'A dead worker was still shown as ready or could not be retried.'
@@ -132,15 +141,16 @@ if ($UiRun) {
     if ((Read-Field 'manualOffer') -ne $target -or (Read-Field 'restartAfterUpdate')) {
         throw 'The offer changed or a restart was requested.'
     }
-    Write-Host 'Final preparation completed. Closing the window through the confirmed exit path.'
+    Invoke-Button 'OverviewTab'
+    Wait-Ui { $window.FindName('UpdatePrompt').IsVisible } 'localized in-app update prompt'
+    Invoke-Button 'LaterOffer'
+    if (!(Read-Field 'deferredOffer') -or $window.FindName('UpdatePrompt').IsVisible -or
+        ![IO.File]::Exists($cache)) { throw 'Later lost the verified update.' }
+    Write-Host 'Final preparation completed. Closing the window after choosing Later.'
     $type.GetMethod('ExitAfterConfirmation', $flags).Invoke($desktop, $null)
     Wait-Ui { (Read-Field 'finished') -and !$window.IsVisible } 'desktop exit' 55
-    if ([Environment]::ExitCode -ne 0 -or !$second.WaitForExit(10000) -or $second.ExitCode -ne 0) {
-        throw 'Unsuccessful desktop or worker exit.'
-    }
-    if ([Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion -ne "$target.0") {
-        throw 'The installed desktop version does not match the displayed offer.'
-    }
+    if ([Environment]::ExitCode -ne 0 -or !$second.WaitForExit(10000)) { throw 'Unsuccessful desktop or worker exit.' }
+    Assert-Unchanged
     $app.Shutdown()
     exit 0
 }
@@ -172,7 +182,7 @@ function Assert-Release {
     if ((Get-FileHash -LiteralPath $exe).Hash -ne $guiHash -or (Get-FileHash -LiteralPath $core).Hash -ne $coreHash) {
         throw 'Installed files do not match the public release.'
     }
-    Write-Host "Verified both SHA256 digests for v$version and no application restart."
+    Write-Host "Verified both SHA256 digests for v$version and verified restart."
 }
 
 $keyPath = 'Software\byShadow64\Volna'
@@ -188,14 +198,15 @@ try {
     $key = $registry.OpenSubKey($keyPath, $true)
     $created = $null -eq $key
     if ($created) { $key = $registry.CreateSubKey($keyPath) }
-    foreach ($name in 'AdminUpdateChecks', 'AdminInstallOnExit') {
+    foreach ($name in 'AdminUpdateChecks', 'AdminInstallOnExit', 'AutoUpdate') {
         if ($key.GetValueNames() -contains $name) {
             $saved[$name] = @{
                 Kind = $key.GetValueKind($name)
                 Value = $key.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
             }
         } else { $saved[$name] = $null }
-        $key.SetValue($name, 1, [Microsoft.Win32.RegistryValueKind]::DWord)
+        $value = if ($name -eq 'AutoUpdate') { 0 } else { 1 }
+        $key.SetValue($name, $value, [Microsoft.Win32.RegistryValueKind]::DWord)
     }
     $info = [Diagnostics.ProcessStartInfo]::new("$PSHOME\powershell.exe")
     $info.Arguments = '-NoLogo -NoProfile -NonInteractive -STA -File "{0}" -UiRun {1}' -f $PSCommandPath, $id
@@ -204,9 +215,40 @@ try {
     $child = [Diagnostics.Process]::Start($info)
     if (!$child.WaitForExit(390000)) { throw 'WPF test timed out.' }
     if ($child.ExitCode -ne 0) { throw 'WPF test failed.' }
-    for ($i = 0; $i -lt 15; $i++) {
-        if (Get-TestProcesses) { throw 'An application process remained or restarted after exit.' }
-        Start-Sleep -Milliseconds 200
+    for ($i = 0; $i -lt 40 -and (Get-TestProcesses); $i++) { Start-Sleep -Milliseconds 200 }
+    if (Get-TestProcesses) { throw 'An application process remained or restarted after Later.' }
+    Assert-Unchanged
+    if (![IO.File]::Exists($cache)) { throw 'Cache missing after deferred exit.' }
+    $info = [Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\runas.exe'))
+    $info.Arguments = '/trustlevel:0x20000 "\"{0}\" --startup"' -f $exe
+    $info.WorkingDirectory = $root
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $launcher = [Diagnostics.Process]::Start($info)
+    if (!$launcher.WaitForExit(10000) -or $launcher.ExitCode -ne 0) { throw 'Basic User startup failed.' }
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if ($timer.Elapsed.TotalSeconds -gt 75) { throw 'Deferred startup did not complete.' }
+        Start-Sleep -Milliseconds 250
+        $running = @(Get-TestProcesses)
+        $gui = @($running | Where-Object { $_.Path -eq $exe })
+        $backend = @($running | Where-Object { $_.Path -eq $core })
+    } until ($gui.Count -eq 1 -and $backend.Count -eq 1 -and $running.Count -eq 2 -and
+        $gui[0].MainModule.FileVersionInfo.FileVersion -ne '0.0.1.0' -and ![IO.File]::Exists($cache) -and
+        ![IO.File]::Exists((Join-Path $root '.volna-update.transaction')))
+    $version = [Version]$gui[0].MainModule.FileVersionInfo.FileVersion
+    if ($version -ge [Version]'0.3.0.0') {
+        $appDir = Join-Path $root 'app'
+        for ($i = 0; $i -lt 40 -and (![IO.File]::Exists($setup) -or
+            [IO.File]::Exists((Join-Path $root '.volna-update.receipt'))); $i++) {
+            Start-Sleep -Milliseconds 300
+        }
+        if ([Diagnostics.FileVersionInfo]::GetVersionInfo($setup).FileVersion -ne $version.ToString() -or
+            [IO.Directory]::GetFiles($appDir, 'Volna.Setup.exe*').Count -ne 1 -or
+            [IO.File]::Exists((Join-Path $root '.volna-update.receipt'))) { throw 'Installer cleanup did not complete.' }
+        $row = Get-CimInstance Win32_Process -Filter "ProcessId=$($gui[0].Id)"
+        if ($row.CommandLine -notmatch '--updated [0-9.]+ [a-f0-9]{32} tray$') { throw 'Tray restart not requested.' }
+        Write-Host 'Verified deferred startup, tray restart arguments and replacement of the physical installer.'
     }
     Assert-Release
 } finally {

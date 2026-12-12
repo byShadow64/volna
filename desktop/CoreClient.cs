@@ -117,8 +117,8 @@ namespace Volna
         public async Task<string> RequestAsync(string json)
         {
             if (String.IsNullOrWhiteSpace(json) || json.Contains("\n") || json.Contains("\r") ||
-                Utf8.GetByteCount(json) > 1024)
-                throw new ArgumentException(English.T("Ожидалась одна команда JSON длиной до 1024 байт."));
+                Utf8.GetByteCount(json) > 16 * 1024)
+                throw new ArgumentException(English.T("Ожидалась одна команда JSON длиной до 16384 байт."));
             if (closing != null) throw new ObjectDisposedException(nameof(CoreClient));
             await serial.WaitAsync().ConfigureAwait(false);
             try

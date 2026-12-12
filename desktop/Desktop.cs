@@ -37,16 +37,20 @@ namespace Volna
         {
             try
             {
-                if (TryElevatedStartup(args)) return 0;
                 English.LoadPreference();
+                if (HandlePendingStartup(args) || TryElevatedStartup(args)) return 0;
                 if (args.Length != 0 && args[0] == "--ai-window") return RunAiWindow(args);
                 if (args.Length != 0 && args[0] == "--prepare") return RunUpdateWorker(args);
-                if (args.Length > 1 && args[0] == "--updated" &&
-                    (args.Length != 2 || args[1] != BuildInfo.Version))
+                if (args.Length > 0 && args[0] == "--updated" && !ValidRestart(args))
                     throw new InvalidDataException(English.T("После обновления запущена другая версия. Проверьте папку Волны и ярлык."));
                 var app = new Application();
                 var ui = new Desktop { startInTray = args.Length == 1 && args[0] == "--startup" };
                 ui.updated = args.Length > 0 && args[0] == "--updated";
+                if (ui.updated && args.Length >= 3)
+                {
+                    ui.startupConfirmation = args[2];
+                    ui.startInTray = args.Length == 4;
+                }
                 if (!Preference("LightTheme")) ui.ToggleTheme();
                 ui.On("Theme", () => Remember("LightTheme", !ui.dark));
                 app.MainWindow = ui.Window;
@@ -80,13 +84,28 @@ namespace Volna
             MakeGuide();
             On("Theme", ToggleTheme);
             On("OverviewTab", () => Navigate("Overview"));
+            On("ProfilesTab", () => Navigate("Profiles"));
+            On("DiagnosticsTab", () => Navigate("Diagnostics"));
+            On("ModeSummary", () => Navigate("Profiles"));
+            On("ChooseServices", () => EditServices(false));
+            On("EditServices", () => EditServices(false));
+            On("HomeCheck", () => _ = Exchange("check"));
+            On("DiagCompare", () => _ = Exchange("compare"));
+            On("ForgetNetworks", () => _ = Exchange("forget-networks"));
+            InitializeRepair();
+            Window.SizeChanged += (_, e) => FitHome(e.NewSize.Width, e.NewSize.Height);
+            FitHome(Window.Width, Window.Height);
             On("DnsTab", () => Navigate("Dns"));
             On("HelpTab", () => Navigate("Help"));
             On("BrowserMode", () => ChangeMode(true));
             On("SystemMode", () => ChangeMode(false));
             On("Power", Power);
             On("AiAccess", async () => await OpenAiWindow());
-            On("ApplyProfile", () => _ = Exchange(browser || state.ready ? "start" : "install"));
+            On("ApplyProfile", () =>
+            {
+                if (powerAction == "elevate") Power();
+                else _ = Exchange(browser || state.ready ? "start" : "install");
+            });
             On("CopyPac", CopyPac);
             On("CopyProblem", CopyProblem);
             On("Export", SaveReport);
@@ -95,7 +114,7 @@ namespace Volna
             On("DnsWindows", () => SetScope(true));
             On("AutoAll", AutoAll);
             Get<CheckBox>("TuneDns").Click += (_, args) => Render();
-            Command("Tune", "tune");
+            On("Tune", () => EditServices(true));
             Command("Check", "check");
             Get<DockPanel>("CheckHeader").SizeChanged += (_, args) =>
             {
@@ -105,8 +124,8 @@ namespace Volna
                 Show("CheckLongLabel", wide);
                 Show("CheckShortLabel", !wide);
             };
-            Command("Compare", "compare");
-            Command("Reference", "reference");
+            On("Compare", () => { Navigate("Diagnostics"); _ = Exchange("compare"); });
+            On("Reference", () => { Navigate("Diagnostics"); _ = Exchange("reference"); });
             Command("Open", "open");
             Command("Cancel", "cancel");
             Command("DnsApply", "dns");
@@ -115,7 +134,7 @@ namespace Volna
             Command("DnsTest", "dns-test");
             Command("DnsOff", "dns-off");
             foreach (string id in new [] { "Youtube", "Discord", "Ai" })
-                Get<CheckBox>(id).Click += (_, args) => Choose(browser, Current?.id);
+                Get<CheckBox>(id).Click += (_, args) => ToggleBase(id);
             Get<ComboBox>("Profile").SelectionChanged += (_, args) =>
             {
                 if (!changing && state != null) Render();
@@ -148,6 +167,7 @@ namespace Volna
             MakeDns();
             var initial = state.active ?? state.Initial;
             plan = initial.routes != null ? initial : state.plan;
+            LoadSurvey(initial.services);
             SelectServices(initial.services);
             Choose(IsBrowser(initial.profile), initial.profile);
             WatchNetwork();
@@ -155,6 +175,7 @@ namespace Volna
             InitializeUpdates();
             Enable("Pages", true);
             Schedule();
+            ResumeRequestedTune();
         }
 
         private void Schedule()
@@ -174,11 +195,22 @@ namespace Volna
                 data["profile"] = Current.id;
                 if (Smart(Current.id)) data["routes"] = plan.routes;
             }
+            if (action == "tune" || action == "check")
+            {
+                var symptoms = repairing || checkingHealth ? null : SurveySymptoms(Selected());
+                if (symptoms?.Count > 0) data["symptoms"] = symptoms;
+            }
             if (action == "tune")
             {
+                var fingerprint = Task.Run(NetworkFingerprint);
+                string key = await Task.WhenAny(fingerprint, Task.Delay(1500)) == fingerprint ? await fingerprint : null;
+                if (closing || requestGeneration != generation) return null;
+                if (key != null && VolatileNetwork == observationVersion) data["networkKey"] = key;
+                if (repairing) data["repair"] = true;
                 if (watchingNetwork) data["network"] = observationVersion;
-                if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0) data["full"] = true;
-                var zones = Get<CheckBox>("TuneDns").IsChecked == true ? TuneZones() : null;
+                if (forceTune || repairing || (Keyboard.Modifiers & ModifierKeys.Shift) != 0) data["full"] = true;
+                var zones = repairing ? null :
+                    Get<CheckBox>("TuneDns").IsChecked == true ? TuneZones() : null;
                 if (zones?.Count > 0)
                 {
                     data["scope"] = browser ? "browser" : "windows";
@@ -236,10 +268,12 @@ namespace Volna
                     await Exchange("cancel");
                     return;
                 }
-                if (!Busy && CompleteObservation())
+                if (!Busy)
                 {
-                    await Exchange("check");
-                    return;
+                    string operation = observation;
+                    bool autoCheck = CompleteObservation();
+                    AfterOperation(operation);
+                    if (autoCheck) { await Exchange("check"); return; }
                 }
                 Render();
                 Schedule();
@@ -282,7 +316,7 @@ namespace Volna
                     bool confirmed = await client.CloseAsync();
                     if (!confirmed && !disconnected)
                         throw new InvalidOperationException(English.T("Ядро не подтвердило завершение работы Волны. Проверьте состояние DNS после перезапуска."));
-                    if (confirmed && !disconnected && HasPreparedUpdate && !preparingElevation)
+                    if (confirmed && !disconnected && restartAfterUpdate && HasPreparedUpdate && !preparingElevation)
                     {
                         await WaitForAiShutdown();
                         await InstallOnExit();

@@ -13,43 +13,20 @@ namespace Volna
         private UpdateLink preparedLink;
         private bool CanUpdate => state != null && !Busy && !closing && !disconnected && !preparingElevation;
 
-        private Window CreateUpdateDialog(string version)
-        {
-            var dialog = CreateDecisionDialog();
-            dialog.Title = English.T("Обновление Волны");
-            ((TextBlock)dialog.FindName("Question")).Text = English.T("Обновить Волну до версии ") + version + "?";
-            ((TextBlock)dialog.FindName("DialogHint")).Text =
-                English.T("Волна проверит файлы до отключения профиля и DNS. После установки приложение откроется без прав администратора. Подключение можно включить вручную.");
-            var later = (Button)dialog.FindName("StopAndExit");
-            var install = (Button)dialog.FindName("SendToTray");
-            later.Content = English.T("Позже");
-            install.Content = English.T("Обновить");
-            later.Click += (_, e) => dialog.DialogResult = false;
-            install.Click += (_, e) => dialog.DialogResult = true;
-            return dialog;
-        }
-
-        private static async Task CheckInstallLocation(CancellationToken cancel)
-        {
-            try { await Task.Run(() => UpdateFiles.CheckDestination(Launcher), cancel); }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception) { throw new InvalidOperationException(UpdateProblem(DestinationBlocked)); }
-        }
-
         private async Task UpdateNow()
         {
-            string target = pendingUpdate?.Version ?? manualOffer;
-            if (target == null || !CanUpdate || decidingClose || updateRequest != null) return;
+            string target = manualOffer;
+            if (target == null || !CanUpdate || decidingClose || updateRequest != null || deferredOffer) return;
+            if (!HasPreparedUpdate) { await CheckUpdates(); return; }
+
             decidingClose = true;
             updateTimer.Stop();
+            RefreshUpdatePrompt();
             bool ready = false;
             try
             {
-                if (CreateUpdateDialog(target).ShowDialog() != true || !CanUpdate ||
-                    target != (pendingUpdate?.Version ?? manualOffer)) return;
-
-                // Only this modal operation can request the restart. Switching
-                // pages or a background poll cannot silently drop the request.
+                // Check the release again immediately before shutting down.
+                // A stale or withdrawn package cannot stop a working profile.
                 using (var request = new CancellationTokenSource())
                 {
                     var dialog = CreateProgressDialog(target);
@@ -61,22 +38,9 @@ namespace Volna
                     {
                         try
                         {
-                            if (updateRestricted)
-                            {
-                                if (preparedLink == null) TrackInstaller(await PrepareWorker(target, request.Token));
-                                if (installerResponse.IsCompleted) throw new InvalidOperationException(UpdateProblem(0));
-                            }
-                            else
-                            {
-                                await CheckInstallLocation(request.Token);
-                                if (pendingUpdate == null)
-                                {
-                                    var package = await Task.Run(() =>
-                                        ReleaseFeed.DownloadAsync(BuildInfo.Version, target, request.Token));
-                                    request.Token.ThrowIfCancellationRequested();
-                                    pendingUpdate = package;
-                                }
-                            }
+                            var key = ReleaseFeed.OfferKey(target);
+                            if (key == null || !await Task.Run(() => ReleaseFeed.IsCurrentAsync(key, request.Token)))
+                                throw new ReleaseFeed.VerificationFailure();
                             request.Token.ThrowIfCancellationRequested();
                             ready = true;
                         }
@@ -90,7 +54,7 @@ namespace Volna
                     dialog.ContentRendered += (_, e) => { if (prepare == null) prepare = Prepare(); };
                     dialog.ShowDialog();
                     if (prepare != null) await prepare;
-                    if (ready && updateRestricted && (installerResponse == null || installerResponse.IsCompleted))
+                    if (ready && (installerResponse == null || installerResponse.IsCompleted))
                     {
                         ready = false;
                         problem = UpdateProblem(0);
@@ -101,7 +65,6 @@ namespace Volna
                         if (!ready)
                         {
                             manualOffer = !invalid && ReleaseFeed.OfferKey(target) != null ? target : null;
-                            pendingUpdate = null;
                         }
                         Navigate("Help");
                         UpdateState(problem ?? (ready ? OfferLabel() : English.T("Обновление отменено")));
@@ -112,7 +75,7 @@ namespace Volna
             finally
             {
                 decidingClose = false;
-                if (!ready && pendingUpdate == null)
+                if (!ready)
                     ScheduleUpdateCheck(TimeSpan.FromHours(12).TotalSeconds);
             }
             restartAfterUpdate = true;

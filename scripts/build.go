@@ -8,9 +8,11 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
@@ -21,7 +23,7 @@ import (
 )
 
 const (
-	version  = "0.2.9"
+	version  = "0.3.0"
 	exeName  = "Volna.exe"
 	coreName = "app/Volna.Core.exe"
 	zipName  = "Volna-" + version + "-windows-amd64.zip"
@@ -54,8 +56,13 @@ func compile() error {
 		return err
 	}
 	defer os.RemoveAll(dir)
+	overlay, err := engineOverlay(dir)
+	if err != nil {
+		return err
+	}
 	corePath := filepath.Join(dir, filepath.Base(coreName))
 	cmd := exec.Command("go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
+		"-tags=volna_release", "-overlay="+overlay,
 		"-ldflags=-s -w -buildid= -H=windowsgui -X main.version="+version,
 		"-o", corePath, "./cmd/volna")
 	cmd.Env = append(os.Environ(), "GOOS=windows", "GOARCH=amd64", "GOAMD64=v1", "CGO_ENABLED=0")
@@ -84,6 +91,62 @@ func compile() error {
 		return err
 	}
 	return os.WriteFile("dist/"+exeName, gui, 0755)
+}
+
+// Prepare a private deterministic archive from fetch-engine's validated,
+// Windows-only output. The Go overlay supplies go:embed without placing a
+// binary inside the checkout, even during concurrent builds.
+func engineOverlay(dir string) (string, error) {
+	engine := filepath.Join(dir, "engine")
+	args := []string{"run", "-mod=readonly", "./cmd/fetch-engine"}
+	if archive := os.Getenv("VOLNA_TEST_ARCHIVE"); archive != "" {
+		args = append(args, "-archive", archive)
+	}
+	cmd := exec.Command("go", append(args, engine)...)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return "", err
+	}
+	var buf bytes.Buffer
+	z := zip.NewWriter(&buf)
+	src := os.DirFS(engine)
+	err := fs.WalkDir(src, ".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("unexpected engine entry %q", path)
+		}
+		b, err := fs.ReadFile(src, path)
+		if err != nil {
+			return err
+		}
+		// zip.Create does not include host permissions or timestamps.
+		w, err := z.Create(path)
+		if err != nil {
+			return err
+		}
+		_, err = w.Write(b)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	if err := z.Close(); err != nil {
+		return "", err
+	}
+	payload := filepath.Join(dir, "windows-amd64.zip")
+	if err := os.WriteFile(payload, buf.Bytes(), 0600); err != nil {
+		return "", err
+	}
+	b, err := json.Marshal(map[string]map[string]string{"Replace": {
+		"internal/bundle/windows-amd64.zip": payload,
+	}})
+	if err != nil {
+		return "", err
+	}
+	overlay := filepath.Join(dir, "overlay.json")
+	return overlay, os.WriteFile(overlay, b, 0600)
 }
 
 var references = []string{
@@ -137,6 +200,16 @@ namespace Volna {
 		return err
 	}
 	args = append(args, "BuildInfo.g.cs")
+	// Older launchers accept only the two signed-off image names. Build the
+	// stand-alone installer first and embed it verbatim in the desktop image.
+	setupArgs := append([]string(nil), args...)
+	for i, arg := range setupArgs {
+		if arg == "-out:"+exeName {
+			setupArgs[i] = "-out:Volna.Setup.exe"
+		}
+	}
+	setupArgs = append(setupArgs, "-define:VOLNA_SETUP", "UpdateWorker.cs", "UpdateFiles.cs",
+		"ReleaseFeed.cs", "UpdateLink.cs", "UpdateCache.cs", "UpdateSetup.cs", "EnglishUpdates.cs")
 	// Compile normalized, sorted inputs so checkout line endings and local
 	// paths don't leak into the managed executable or embedded XAML.
 	for _, pattern := range []string{"volna.manifest", "*.cs", "*.xaml"} {
@@ -161,6 +234,13 @@ namespace Volna {
 			}
 		}
 	}
+	setup := exec.Command("dotnet", setupArgs...)
+	setup.Dir = dir
+	setup.Stdout, setup.Stderr = os.Stdout, os.Stderr
+	if err := setup.Run(); err != nil {
+		return err
+	}
+	args = append(args, "-resource:Volna.Setup.exe,Volna.Setup.exe")
 	avatar, err := os.ReadFile("desktop/byShadow64.jpg")
 	if err != nil {
 		return err

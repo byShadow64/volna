@@ -167,7 +167,12 @@ func TestRepairOnlyAutoDNS(t *testing.T) {
 			}
 			return p, err
 		},
-		Probe: func(_ context.Context, sv []string, n int) probe.Report { return selectedSamples(n, 90, 120, sv) },
+		Probe: func(_ context.Context, sv []string, n int) probe.Report {
+			if r.Repair && active["video"].Provider != "google" {
+				return selectedSamples(n, 0, 120, sv)
+			}
+			return selectedSamples(n, 90, 120, sv)
+		},
 	})
 	begin(t, c, r)
 	if s := finish(t, c); !s.AutoManaged || !slices.Equal(s.AutoDNS, []string{"video"}) || len(s.DNS) != 2 {
@@ -236,6 +241,37 @@ func TestTunePreparesEngineOnlyForExplicitSystemTune(t *testing.T) {
 				}
 			} else if s.AutoManaged || len(e.launches) != 0 || s.Ready || (s.Error == "") != (mode == "cancel") {
 				t.Fatalf("failed preparation: %+v", s)
+			}
+		})
+	}
+}
+
+func TestRepairLeavesRecoveredAndPolicyFailuresAlone(t *testing.T) {
+	for _, problem := range []string{"", "region", "http", "tls", "challenge"} {
+		t.Run("problem="+problem, func(t *testing.T) {
+			r := rememberedRequest()
+			var e *engine
+			c, e := setup(t, System{Probe: func(_ context.Context, sv []string, n int) probe.Report {
+				y := 85
+				if current(e) == Direct {
+					y = 460
+				}
+				if r.Repair && problem != "" {
+					report := paired(n, 0, 85)
+					report.Results[0].Problem = problem
+					return report
+				}
+				return paired(n, y, 85)
+			}})
+			begin(t, c, r)
+			if s := finish(t, c); s.Active == nil || !s.AutoManaged {
+				t.Fatalf("first: %+v", s)
+			}
+			initial := e.last
+			r.Repair, r.Full = true, true
+			begin(t, c, r)
+			if s := finish(t, c); s.Error != "" || !s.QuickCheck || initial != e.last || !initial.running() {
+				t.Fatalf("connection disturbed: %+v", s)
 			}
 		})
 	}

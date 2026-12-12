@@ -1,7 +1,20 @@
-# Emulate the keyboard focus adorner without taking focus or changing AutoCheck.
 function Test-SwitchLayout {
-    $source = Get-UiElement 'AutoCheck'
-    foreach ($percent in 100, 125, 150, 200) {
+    try {
+        Invoke-UiButton 'ProfilesTab'
+        $source = Get-UiElement 'AutoCheck'
+        $source.BringIntoView()
+        Invoke-UiEvents
+        $window.UpdateLayout()
+        if (-not $source.IsVisible -or -not $source.Focusable -or -not $source.IsTabStop) {
+            throw 'The automatic check switch must be accessible by keyboard on Profiles.'
+        }
+        Test-SwitchFocusRing $source
+    } finally { Invoke-UiButton 'OverviewTab' }
+}
+
+# Emulate the keyboard focus adorner without taking focus or changing AutoCheck.
+function Test-SwitchFocusRing($source) {
+    foreach ($percent in 100, 125, 150, 175, 200) {
         $scale = $percent / 100.0
         $view = [System.Windows.Controls.Grid]::new()
         $view.UseLayoutRounding = $source.UseLayoutRounding

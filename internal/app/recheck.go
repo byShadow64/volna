@@ -101,14 +101,18 @@ func (c *Controller) autoTune(ctx context.Context, r Request, original *profiles
 		}
 		trial.initial, trial.current = &sample, &sample
 		if recheck && tune.HealthyRecheck(sample, last.report, r.Services) {
-			return c.keepConnection(ctx, last, profile, sample)
+			return c.keepConnection(ctx, last, profile, sample, false)
 		}
 		if recalled && trial.memory.healthy(sample, r.Services) {
-			c.update(func(s *State) { s.MemoryHit = true })
-			return c.keepConnection(ctx, makeRecent(started, r, dns, sample), profile, sample)
+			return c.keepConnection(ctx, makeRecent(started, r, dns, sample), profile, sample, true)
 		}
 		if r.Repair {
 			trial.repair = failedServices(sample, r.Services)
+			if len(trial.repair) == 0 {
+				// The problem cleared or only an application/region policy
+				// remains. Never interrupt a session in either case.
+				return c.keepConnection(ctx, nil, profile, sample, false)
+			}
 		}
 	}
 
@@ -129,11 +133,12 @@ func (c *Controller) autoTune(ctx context.Context, r Request, original *profiles
 		(active == nil || profiles.Native(active.Profile) == profiles.Native(r.Profile) && sameServices(active.Services, r.Services))
 	if valid {
 		c.recent = makeRecent(started, r, state.DNS, *trial.proven)
+		c.state.Busy = "committing"
 	}
 	c.mu.Unlock()
 	if valid && !c.sys.Proxy && !state.MemoryHit {
 		if err := c.sys.Memory.save(r, state, *trial.proven, started); err != nil {
-			msg += "\n" + "Не удалось сохранить историю сети"
+			msg += "\nНе удалось сохранить историю сети"
 		}
 	}
 	return msg, err
@@ -150,7 +155,13 @@ func makeRecent(at time.Time, r Request, dns catalog.Plan, report probe.Report) 
 func failedServices(report probe.Report, services []string) []string {
 	var failed []string
 	for _, id := range services {
-		if slices.ContainsFunc(report.Results, func(row probe.Result) bool { return row.Service == id && (!row.OK || row.Attempts != row.Successes) }) {
+		if slices.ContainsFunc(report.Results, func(row probe.Result) bool {
+			switch row.Problem {
+			case "", "network", "timeout", "dns", "blocked":
+				return row.Service == id && (!row.OK || row.Attempts != row.Successes)
+			}
+			return false
+		}) {
 			failed = append(failed, id)
 		}
 	}
@@ -173,7 +184,7 @@ func reliableSample(report probe.Report) bool {
 	return true
 }
 
-func (c *Controller) keepConnection(ctx context.Context, last *recentTune, profile string, sample probe.Report) (string, error) {
+func (c *Controller) keepConnection(ctx context.Context, last *recentTune, profile string, sample probe.Report, remembered bool) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -188,7 +199,10 @@ func (c *Controller) keepConnection(ctx context.Context, last *recentTune, profi
 	}
 	c.state.Busy = "committing"
 	c.state.Measurements = []Measurement{{Profile: profile, Report: sample}}
-	c.state.QuickCheck, c.lastCheck = true, true
+	c.state.QuickCheck, c.lastCheck, c.state.MemoryHit = true, true, remembered
 	c.recent = last
+	if !reliableSample(sample) {
+		return "Сетевой сбой не подтвердился. Подключение оставлено без изменений.", nil
+	}
 	return "Все адреса ответили без потерь. Профиль и DNS оставлены без изменений.", nil
 }

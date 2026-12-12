@@ -26,6 +26,8 @@ namespace Volna
             AddLayout(map);
             AddUpdates(map);
             AddDns(map);
+            AddSurvey(map);
+            AddHome(map);
             map["ИИ"] = "AI";
             map["Язык интерфейса"] = "Language";
             map["Требуется вход"] = "Sign-in required";
@@ -121,7 +123,8 @@ namespace Volna
                 }
                 reportKey = null;
                 if (completedCheckMessage != null) completedCheckMessage = state.message;
-                if (lastCheck != null) lastCheck = state.measurements?.LastOrDefault();
+                if (lastCheck != null) lastCheck = state.measurements?.LastOrDefault(m => m.profile == lastCheck.profile);
+                RefreshExtraControls();
                 providers["off"] = English.T("Не менять");
                 providers["auto"] = English.T("Авто");
                 Get<StackPanel>("Zones").Children.Clear();
