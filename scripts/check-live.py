@@ -778,7 +778,7 @@ def system_media(results):
             browser.close()
 
 
-def system_profile(session, results):
+def system_profile(session, results, combined=False):
     """Use only the published app's normal installer and start/stop controls."""
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         raise RuntimeError("System profile requires a disposable runner")
@@ -788,7 +788,8 @@ def system_profile(session, results):
     if not installed["ready"]:
         raise RuntimeError("Engine did not pass its file checks")
     results.record("System installation", True, "Verified " + installed["engine"])
-    params = dict(profile="split", services=["youtube", "discord"])
+    services = ["youtube", "discord"] + (["ai"] if combined else [])
+    params = dict(profile="split", services=services)
     try:
         started = session.perform("start", **params)
         if started["active"] != params:
@@ -797,7 +798,21 @@ def system_profile(session, results):
         checked = session.perform("check", **params)
         if checked["active"] != params or checked["measurements"][-1]["profile"] != params["profile"]:
             raise RuntimeError("System profile stopped during HTTPS checks")
-        capture(results, "System", checked)
+        capture(results, "System", checked, services)
+        if combined:
+            categories = dict.fromkeys(("ai", "video", "chat", "dev", "games"), "auto")
+            # Repeat the same operation as Auto for all -> Check and apply
+            # while the desktop profile is using the system engine.
+            for attempt in range(2):
+                applied = session.perform("dns", scope="windows", dns=categories)
+                if (applied["active"] != params or applied["error"] or applied["scope"] != "windows"
+                        or set(applied["dns"] or {}) != set(categories)):
+                    raise RuntimeError(f"All-category DNS activation {attempt + 1} failed with the system profile")
+                port = session.perform("dns-port")
+                if port["active"] != params or port["dns"] != applied["dns"] or "53" not in port["message"]:
+                    raise RuntimeError("Port check disrupted active DNS or system profile")
+            results.record("System and Windows DNS", True, "All five categories applied twice with all three services active")
+            capture(results, "System with category DNS", session.perform("check", **params), services)
         system_media(results)
         if session.perform("state")["active"] != params:
             raise RuntimeError("System profile stopped during media checks")
@@ -888,8 +903,10 @@ def run():
         verify_stopped(session.perform("stop"))
         tune(session, results, params, combined=full_stop)
         if os.environ.get("VOLNA_LIVE_SYSTEM") == "true":
-            system_profile(session, results)
+            system_profile(session, results, combined=version >= (0, 2, 3))
             if initial["supported"] and version >= (0, 2, 3):
+                verify_stopped(session.perform("state"))
+                verify_windows(before_windows, "after stopping profile and all five DNS categories")
                 windows_dns_conflicts(session, results, before_windows)
         if initial["supported"]:
             windows_dns(session, results, before_windows, full_stop)
