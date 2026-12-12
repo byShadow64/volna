@@ -1,6 +1,6 @@
 # Exercise the old WPF entry point and its real in-place update on a disposable
 # GitHub Windows runner. Run with Windows PowerShell 5.1, without a GitHub token.
-param([ValidateSet('0.2.4', '0.2.5', '0.2.6')][string]$FromVersion = '0.2.4', [switch]$Worker)
+param([ValidateSet('0.2.4', '0.2.5', '0.2.6', '0.2.7')][string]$FromVersion = '0.2.4', [switch]$Worker)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -14,11 +14,14 @@ $pins = @{
     '0.2.4' = '18e6a1ee1fe1cdc495e734e160ef9b3fb5ae11d21eb9884e62e05b9ce1e8e05b'
     '0.2.5' = 'a1b43a8c83adda0ae2e2d5dff989868a0073b7995c7da9887438a06c82110b51'
     '0.2.6' = '86f9a305fb838607feec9900521c4a023ee751be99f5f627f02afbec0a30fead'
+    '0.2.7' = '919f02699aa82673f717092e329c620b29270b715a603e5f3cba48832dd3cf20'
 }
 # 0.2.6 shipped --prepare. Only earlier releases need a local test build
 # when explicitly exercising the worker instead of their --update entry point.
-$publishedWorker = $FromVersion -eq '0.2.6'
+$publishedWorker = $FromVersion -in '0.2.6', '0.2.7'
 $useWorker = $publishedWorker -or $Worker
+$testElevatedShell = $Worker -and $FromVersion -eq '0.2.4'
+$installOnExit = $Worker -and $FromVersion -eq '0.2.5'
 $account = $null
 $password = $null
 $created = $false
@@ -41,6 +44,80 @@ function Get-ImageDigest([byte[]]$Bytes) {
     $sha = [Security.Cryptography.SHA256]::Create()
     try { return [BitConverter]::ToString($sha.ComputeHash($Bytes)).Replace('-', '') }
     finally { $sha.Dispose() }
+}
+
+# Run in a separate PowerShell so LoadFile preserves the launcher's real
+# location and releases the mapped image before the test directory is removed.
+function Test-ElevatedShellRecovery {
+    param([string]$OfferKey)
+    $ErrorActionPreference = 'Stop'
+    $phase = 'check runner privileges'
+    $link = $null
+    $cancel = [Threading.CancellationTokenSource]::new()
+    try {
+        $who = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+        if (!$who.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Expected admin.' }
+        $phase = 'initialize the read-only worker identity check'
+        Add-Type -TypeDefinition @'
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using Microsoft.Win32.SafeHandles;
+
+public static class VolnaWorkerCheck {
+    [DllImport("kernel32.dll")]
+    private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out int id);
+    [DllImport("advapi32.dll")]
+    private static extern bool OpenProcessToken(IntPtr process, uint access, out SafeAccessTokenHandle token);
+
+    public static int StandardWorker(SafePipeHandle pipe) {
+        int id;
+        if (!GetNamedPipeServerProcessId(pipe, out id)) throw new InvalidOperationException();
+        using (var worker = Process.GetProcessById(id)) {
+            SafeAccessTokenHandle token;
+            const uint Query = 8;
+            if (!OpenProcessToken(worker.Handle, Query, out token)) throw new InvalidOperationException();
+            using (token)
+            using (var user = new WindowsIdentity(token.DangerousGetHandle()))
+            using (var runner = WindowsIdentity.GetCurrent()) {
+                // Groups contains enabled SIDs, excluding deny-only membership.
+                var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+                if (!user.User.Equals(runner.User) || user.Groups.Contains(admins))
+                    throw new UnauthorizedAccessException();
+            }
+        }
+        return id;
+    }
+}
+'@
+        $phase = 'prepare after the elevated shell returns NeedStandardUser'
+        $image = Join-Path $PSScriptRoot 'install\Volna.exe'
+        $build = [Reflection.Assembly]::LoadFile($image)
+        $desktop = $build.GetType('Volna.Desktop', $true)
+        $prepare = $desktop.GetMethod('PrepareAsUser', [Reflection.BindingFlags]'Static, NonPublic')
+        # This branch must actually receive NeedStandardUser from its first
+        # launch. The production method consumes ReadyToInstall on the retry.
+        $cancel.CancelAfter(130000)
+        $task = $prepare.Invoke($null, @($OfferKey, $cancel.Token, $true))
+        $link = $task.GetAwaiter().GetResult()
+        $phase = 'verify the privileges of the worker serving the pipe'
+        $pipe = $link.GetType().GetField('pipe', [Reflection.BindingFlags]'Instance, NonPublic').GetValue($link)
+        $workerId = [VolnaWorkerCheck]::StandardWorker($pipe.SafePipeHandle)
+        $ack = Join-Path $PSScriptRoot 'started.txt'
+        [IO.File]::WriteAllText("$ack.new", [string]$workerId)
+        [IO.File]::Move("$ack.new", $ack)
+        $phase = 'confirm installation by the verified standard worker'
+        if ([Console]::ReadLine() -cne 'confirm') { throw 'Missing approval.' }
+        $link.Send([byte]2)
+        if ($link.Receive(30000) -ne 3) { throw 'Restart failed.' }
+    } catch {
+        Write-Host "Failed to $phase ($($_.Exception.GetBaseException().GetType().Name))."
+        exit 1
+    } finally {
+        if ($link) { $link.Dispose() }
+        $cancel.Dispose()
+    }
 }
 
 # Restrict process checks and cleanup to the two images in this test directory.
@@ -176,9 +253,17 @@ try {
         $nonce = [Guid]::NewGuid().ToString('N')
     }
 
-    # Check actual privileges before creating the WPF process in either mode.
-    $stage = 'start a non-administrator Windows PowerShell process'
-    [IO.File]::WriteAllText($launcher, @'
+    if ($testElevatedShell) {
+        $stage = 'exercise automatic recovery from an elevated shell'
+        [IO.File]::WriteAllText($launcher, ${function:Test-ElevatedShellRecovery}.ToString())
+        $info = [Diagnostics.ProcessStartInfo]::new("$PSHOME\powershell.exe")
+        $info.Arguments = '-NoLogo -NoProfile -NonInteractive -STA -File "{0}" {1}' -f $launcher, $key
+        $info.UseShellExecute = $false
+        $info.RedirectStandardInput = $true
+        $broker = [Diagnostics.Process]::Start($info)
+    } else {
+        $stage = 'start a non-administrator Windows PowerShell process'
+        [IO.File]::WriteAllText($launcher, @'
 param([string]$OfferKey, [string]$Nonce)
 $ErrorActionPreference = 'Stop'
 $ack = Join-Path $PSScriptRoot 'started.txt'
@@ -224,24 +309,26 @@ try {
     if ($Nonce -eq 'legacy') { Start-Sleep -Seconds 180 }
 } catch { [IO.File]::WriteAllText($ack, 'refused') }
 '@)
-    if ($useWorker) {
-        $info = [Diagnostics.ProcessStartInfo]::new()
-        $info.FileName = Join-Path $env:SystemRoot 'System32\runas.exe'
-        $info.Arguments = '/trustlevel:0x20000 "\"{0}\powershell.exe\" -NoLogo -NoProfile -NonInteractive -File \"{1}\" {2} {3}"' -f $PSHOME, $launcher, $key, $nonce
-        $info.UseShellExecute = $false
-        $info.CreateNoWindow = $true
-        $info.RedirectStandardOutput = $true
-        $info.RedirectStandardError = $true
-        $broker = [Diagnostics.Process]::Start($info)
-    } else {
-        $stage = 'launch the old updater with a standard local profile'
-        $broker = Start-Process -FilePath "$PSHOME\powershell.exe" -Credential $credential -LoadUserProfile `
-            -WorkingDirectory $root -ArgumentList '-NoLogo', '-NoProfile', '-NonInteractive', '-File', $launcher, $key, $nonce -PassThru
+        if ($useWorker) {
+            $info = [Diagnostics.ProcessStartInfo]::new()
+            $info.FileName = Join-Path $env:SystemRoot 'System32\runas.exe'
+            $info.Arguments = '/trustlevel:0x20000 "\"{0}\powershell.exe\" -NoLogo -NoProfile -NonInteractive -File \"{1}\" {2} {3}"' -f $PSHOME, $launcher, $key, $nonce
+            $info.UseShellExecute = $false
+            $info.CreateNoWindow = $true
+            $info.RedirectStandardOutput = $true
+            $info.RedirectStandardError = $true
+            $broker = [Diagnostics.Process]::Start($info)
+        } else {
+            $stage = 'launch the old updater with a standard local profile'
+            $broker = Start-Process -FilePath "$PSHOME\powershell.exe" -Credential $credential -LoadUserProfile `
+                -WorkingDirectory $root -ArgumentList '-NoLogo', '-NoProfile', '-NonInteractive', '-File', $launcher, $key, $nonce -PassThru
+        }
     }
+    $timeout = if ($testElevatedShell) { 145 } else { 25 }
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
         if ($broker.HasExited -and $broker.ExitCode -ne 0) { throw 'Basic User launch failed.' }
-        if ($timer.Elapsed.TotalSeconds -gt 25) { throw 'No Basic User acknowledgement.' }
+        if ($timer.Elapsed.TotalSeconds -gt $timeout) { throw 'No Basic User acknowledgement.' }
         Start-Sleep -Milliseconds 50
         $result = if ([IO.File]::Exists($ack)) { [IO.File]::ReadAllText($ack) }
     } until ($result)
@@ -254,24 +341,36 @@ try {
     Write-Host "Started the v$installed WPF updater without administrator rights."
 
     if ($useWorker) {
-        $stage = 'connect to the unprivileged update worker'
-        $type = $build.GetType('Volna.UpdateLink', $true)
-        $link = $type.GetMethod('Connect').Invoke($null, @($nonce))
+        $link = $null
         try {
+            if (!$testElevatedShell) {
+                $stage = 'connect to the unprivileged update worker'
+                $type = $build.GetType('Volna.UpdateLink', $true)
+                $link = $type.GetMethod('Connect').Invoke($null, @($nonce))
+                $status = $link.Receive(100000)
+                Write-Host "Preparation status $status."
+                if ($status -ne 1) { throw 'Worker failed to prepare.' }
+            }
             $stage = 'verify preparation with the current installation still in place'
-            $status = $link.Receive(100000)
-            Write-Host "Preparation status $status."
-            if ($status -ne 1 -or $old.MainWindowHandle -ne [IntPtr]::Zero -or
+            if ($old.MainWindowHandle -ne [IntPtr]::Zero -or
                 (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $originalExe -or
                 (Get-FileHash -LiteralPath $core -Algorithm SHA256).Hash -ne $originalCore) {
                 throw 'Preflight changed the installed copy.'
             }
             $stage = 'approve verified package and check worker result'
-            $link.Send([byte]2)
-            $status = $link.Receive(30000)
-            Write-Host "Installation status $status."
-            if ($status -ne 3) { throw 'Worker failed to install or restart.' }
-        } finally { $link.Dispose() }
+            if ($testElevatedShell) {
+                Write-Host 'Elevated launch refused, automatic retry prepared by a verified standard user.'
+                $broker.StandardInput.WriteLine('confirm')
+                $broker.StandardInput.Close()
+                if (!$broker.WaitForExit(35000) -or $broker.ExitCode -ne 0) { throw 'Recovery failed.' }
+            } else {
+                $decision = if ($installOnExit) { 11 } else { 2 }
+                $link.Send([byte]$decision)
+                $status = $link.Receive(30000)
+                Write-Host "Installation status $status."
+                if ($status -ne 3) { throw 'Worker failed to install or restart.' }
+            }
+        } finally { if ($link) { $link.Dispose() } }
     }
 
     $stage = 'wait for installation and successful exit of the old WPF process'
@@ -281,6 +380,16 @@ try {
     if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $expectedExe -or
         (Get-FileHash -LiteralPath $core -Algorithm SHA256).Hash -ne $expectedCore) {
         throw 'Installed images differ from the approved release.'
+    }
+    if ($installOnExit) {
+        $stage = 'verify installation on exit without an automatic restart'
+        $timer.Restart()
+        do {
+            if (Get-UpgradeProcesses) { throw 'Unexpected restart after ConfirmExit.' }
+            Start-Sleep -Milliseconds 200
+        } while ($timer.Elapsed.TotalSeconds -lt 3)
+        Write-Host "PASS | v$installed to v$next | ConfirmExit, both installed hashes, worker exited, no restart."
+        return
     }
     $stage = 'verify the restarted window, process version and child core'
     $title = [Regex]::Unescape('\u0412\u043e\u043b\u043d\u0430')

@@ -5,10 +5,10 @@ on:
       from:
         description: Installed version
         type: choice
-        options: ['0.2.4', '0.2.5', '0.2.6']
+        options: ['0.2.4', '0.2.5', '0.2.6', '0.2.7']
         default: '0.2.4'
       worker:
-        description: Test a local worker build with 0.2.4 or 0.2.5. Version 0.2.6 always uses its published worker.
+        description: Test recovery after an elevated launch (0.2.4) or installation on exit (0.2.5). Later versions use their published workers.
         type: boolean
         default: false
 
@@ -24,25 +24,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - if: inputs.worker && inputs.from != '0.2.6'
+      - if: inputs.worker && (inputs.from == '0.2.4' || inputs.from == '0.2.5')
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.12'
           cache: false
-      - if: inputs.worker && inputs.from != '0.2.6'
+      - if: inputs.worker && (inputs.from == '0.2.4' || inputs.from == '0.2.5')
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: '10.0.405'
-      - if: inputs.worker && inputs.from != '0.2.6'
+      - if: inputs.worker && (inputs.from == '0.2.4' || inputs.from == '0.2.5')
         name: Stage a test build that can accept the current public release
         shell: pwsh
         run: |
           $code = Get-Content -Raw scripts/build.go
           ($code -replace 'version  = "[0-9.]+"', 'version  = "0.0.1"') | Set-Content scripts/build.go -Encoding utf8NoBOM
           go run ./scripts/build.go -stage
-      - name: Verify the updater, installed files and restarted desktop
+      - name: Verify the updater, installed files and restart behavior
         shell: powershell
         env:
           FROM_VERSION: ${{ inputs.from }}
-          TEST_WORKER: ${{ inputs.worker || inputs.from == '0.2.6' }}
+          TEST_WORKER: ${{ inputs.worker || inputs.from == '0.2.6' || inputs.from == '0.2.7' }}
         run: ./scripts/check-upgrade-live.ps1 -FromVersion $env:FROM_VERSION -Worker:($env:TEST_WORKER -eq 'true')
