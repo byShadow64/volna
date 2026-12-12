@@ -138,7 +138,10 @@ namespace Volna
         {
             health.Stop();
             if (!CanRepair()) { firstFailures.Clear(); ScheduleHealth(30); return; }
-            if (!System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable())
+            bool online;
+            try { online = System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable(); }
+            catch (System.Net.NetworkInformation.NetworkInformationException) { online = false; }
+            if (!online)
             {
                 firstFailures.Clear();
                 ScheduleHealth(30);

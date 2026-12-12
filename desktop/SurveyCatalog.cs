@@ -50,6 +50,7 @@ namespace Volna
             new SurveyService("gog", "GOG", "Игры", "gog galaxy", "gog.com")
         };
 
+        private const int MaxSurveySites = 4;
         private static readonly string[] SurveyIds = SurveyCatalog.Select(s => s.Id).ToArray();
         private static readonly string[] SurveyAi = { "chatgpt", "claude", "gemini", "studio", "perplexity" };
         private static readonly string[] SurveyIssues = { "auto", "website", "app", "video", "voice", "latency", "disconnect", "region" };
@@ -119,7 +120,7 @@ namespace Volna
             {
                 if (id == "ai") Selected.UnionWith(SurveyAi);
                 else if (SurveyIds.Contains(id) || Custom.Contains(id)) Selected.Add(id);
-                else if (Custom.Count < 4 && ValidSite(id))
+                else if (Custom.Count < MaxSurveySites && ValidSite(id))
                 {
                     Custom.Add(id);
                     Selected.Add(id);
@@ -188,12 +189,6 @@ namespace Volna
                 return true;
             }
             catch (Exception) { return false; }
-        }
-
-        private string[] LoadSurvey(string[] defaults)
-        {
-            if (lastSurvey == null) lastSurvey = ReadSurvey();
-            return lastSurvey?.Services() ?? defaults;
         }
 
         private Dictionary<string,string> SurveySymptoms(string[] ids)

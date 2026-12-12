@@ -36,7 +36,21 @@ function Test-RestartChoice([object]$Desktop) {
     $save = $type.GetMethod('SaveRestartChoice', $flags)
     $read = $type.GetMethod('ReadRestartChoice', $flags)
     $version = $type.GetField('state',$flags).GetValue($Desktop).version
-    $name = $type.GetMethod('RestartKey',$static).Invoke($null, @($version))
+    $keyFor = $type.GetMethod('RestartKey',$static)
+    $name = $keyFor.Invoke($null, @($version))
+    $token = $version + '|' + [Guid]::NewGuid().ToString('N')
+    $handoff = $keyFor.Invoke($null, @($token))
+    $old = @{}
+    foreach ($field in 'resumeDraft','elevationKey','dnsEdited','syncingDns','lastSurvey') {
+        $old[$field] = $type.GetField($field,$flags).GetValue($Desktop)
+    }
+    $resume = $type.GetField('resumeDraft',$flags)
+    $elevation = $type.GetField('elevationKey',$flags)
+    $rows = $type.GetField('dnsRows',$flags).GetValue($Desktop)
+    $defaults = @{}
+    foreach ($id in $rows.Keys) { $defaults[$id] = $rows[$id].Server.SelectedValue }
+    $tune = Get-UiElement 'TuneDns'
+    $wasChecked = $tune.IsChecked
     $path = $type.GetField('UpdateSettings',$static).GetRawConstantValue() + '\Updates'
     $plan = $type.GetField('plan', $flags)
     $original = $plan.GetValue($Desktop)
@@ -58,10 +72,12 @@ function Test-RestartChoice([object]$Desktop) {
     try {
         $timer.Stop()
         $generation.SetValue($Desktop, [int]($generation.GetValue($Desktop) + 1))
+        $elevation.SetValue($Desktop,$null)
         $plan.SetValue($Desktop, $choice)
         $select.Invoke($Desktop, (,$choice.services))
         $choose.Invoke($Desktop, @($false, $choice.profile))
         foreach ($valid in $true, $false) {
+            $resume.SetValue($Desktop,$null)
             if (!$valid) { $choice.routes['site:example.org'] = 'local' }
             $save.Invoke($Desktop, @($version))
             $data = $settings.GetValue($name)
@@ -74,11 +90,46 @@ function Test-RestartChoice([object]$Desktop) {
             if ($null -ne $settings.GetValue($name) -or ($null -ne $result) -ne $valid) {
                 throw 'Restart choice was retained or validation returned the wrong outcome.'
             }
+            $draft = $resume.GetValue($Desktop)
+            if (($null -ne $draft) -ne $valid -or ($valid -and ($draft.tune -or $draft.full))) {
+                throw 'An update must never authorize a background tune.'
+            }
             if ($valid -and ($result.profile -ne $choice.profile -or (Compare-Object $result.services $choice.services) -or
                 $result.routes.Count -ne 3 -or $result.routes['site:example.org'] -ne 'reverse' -or
                 $result.routes['youtube'] -ne 'split' -or $result.routes['discord'] -ne 'direct')) {
                 throw 'Updated app lost a saved system choice, custom domain or per-service routes.'
             }
+        }
+        # A separate, explicit privilege handoff can resume a survey. Exercise
+        # its token and draft only, without invoking UAC or starting a tune.
+        $choice.routes['site:example.org'] = 'reverse'
+        $resume.SetValue($Desktop,$null)
+        $record = "youtube`tauto`ndiscord`tvoice`nsite:example.org`tauto"
+        $draftType = $type.GetNestedType('SurveyDraft', [Reflection.BindingFlags]::NonPublic)
+        $survey = $draftType.GetMethod('Decode',$static).Invoke($null,@($record))
+        $type.GetField('lastSurvey',$flags).SetValue($Desktop,$survey)
+        $type.GetField('syncingDns',$flags).SetValue($Desktop,$true)
+        foreach ($id in $rows.Keys) { $rows[$id].Server.SelectedValue = 'off' }
+        $rows['ai'].Server.SelectedValue = 'google'
+        $type.GetField('dnsEdited',$flags).SetValue($Desktop,$true)
+        $tune.IsChecked = $false
+        if (!$type.GetMethod('StoreDraft',$flags).Invoke($Desktop,@($token,$true,$true))) {
+            throw 'Cannot prepare a protected restart draft.'
+        }
+        $elevation.SetValue($Desktop, ($version + '|' + [Guid]::NewGuid().ToString('N')))
+        $wrong = $read.Invoke($Desktop,$null)
+        Wait-UiCondition { $wrong.IsCompleted } 'unrelated restart token rejection'
+        if ($wrong.GetAwaiter().GetResult() -or !$settings.GetValue($handoff)) {
+            throw 'An unrelated restart token consumed a pending choice.'
+        }
+        $elevation.SetValue($Desktop,$token)
+        $task = $read.Invoke($Desktop,$null)
+        Wait-UiCondition { $task.IsCompleted } 'privilege handoff validation'
+        $result = $task.GetAwaiter().GetResult()
+        $draft = $resume.GetValue($Desktop)
+        if (!$result -or !$draft -or $draft.tune -cne $record -or !$draft.full -or $draft.tuneDns -or
+            $draft.dns.Count -ne 1 -or $draft.dns['ai'] -ne 'google' -or $settings.GetValue($handoff)) {
+            throw 'Privilege handoff lost symptoms, DNS exclusions, or the interactive choice.'
         }
         $query = $type.GetMethod('Send',$flags).Invoke($Desktop, @('state', $false))
         Wait-UiCondition { $query.IsCompleted } 'idle state after restart validation'
@@ -87,17 +138,22 @@ function Test-RestartChoice([object]$Desktop) {
             throw 'Restoring a choice changed the running profile or DNS.'
         }
     } finally {
+        $settings.DeleteValue($handoff, $false)
         if ($null -eq $previous) { $settings.DeleteValue($name, $false) }
         else { $settings.SetValue($name, $previous, $kind) }
         $remove = $created -and !$settings.ValueCount -and !$settings.SubKeyCount
         $settings.Dispose()
         if ($remove) { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($path, $false) }
+        $type.GetField('syncingDns',$flags).SetValue($Desktop,$true)
+        foreach ($id in $defaults.Keys) { $rows[$id].Server.SelectedValue = $defaults[$id] }
+        $tune.IsChecked = $wasChecked
+        foreach ($field in $old.Keys) { $type.GetField($field,$flags).SetValue($Desktop,$old[$field]) }
         $plan.SetValue($Desktop, $original)
         $select.Invoke($Desktop, (,$selected))
         $choose.Invoke($Desktop, @($browser, $profile))
         $type.GetMethod('Schedule',$flags).Invoke($Desktop,$null)
     }
-    Write-Host 'One-shot system restart choice, custom domain and live core validation passed with no profile enabled.'
+    Write-Host 'One-shot restart choice, token-bound DNS and survey draft, custom domain and live core validation passed.'
 }
 
 # Run on an idle Overview. The only live profile is a loopback browser PAC

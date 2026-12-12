@@ -45,6 +45,8 @@ namespace Volna
                     throw new InvalidDataException(English.T("После обновления запущена другая версия. Проверьте папку Волны и ярлык."));
                 var app = new Application();
                 var ui = new Desktop { startInTray = args.Length == 1 && args[0] == "--startup" };
+                if (args.Length == 2 && args[0] == "--resume" && Guid.TryParseExact(args[1], "N", out _) && IsElevated())
+                    ui.elevationKey = BuildInfo.Version + "|" + args[1];
                 ui.updated = args.Length > 0 && args[0] == "--updated";
                 if (ui.updated && args.Length >= 3)
                 {
@@ -165,11 +167,11 @@ namespace Volna
                 throw new InvalidDataException(English.T("Проверьте версию файлов приложения и распакуйте архив целиком."));
             Show("Rights", state.supported);
             MakeDns();
-            var restored = updated ? await ReadRestartChoice() : null;
+            var restored = updated || elevationKey != null ? await ReadRestartChoice() : null;
             if (closing) return;
             var initial = state.active ?? restored ?? state.Initial;
             plan = initial.routes != null ? initial : state.plan;
-            LoadSurvey(initial.services);
+            lastSurvey = ReadSurvey();
             SelectServices(initial.services);
             Choose(IsBrowser(initial.profile), initial.profile);
             WatchNetwork();
@@ -197,7 +199,7 @@ namespace Volna
                 data["profile"] = Current.id;
                 if (Smart(Current.id)) data["routes"] = plan.routes;
             }
-            if (action == "tune" || action == "check")
+            if (action == "tune" || action == "check" || action == "compare" || action == "reference")
             {
                 var symptoms = repairing || checkingHealth ? null : SurveySymptoms(Selected());
                 if (symptoms?.Count > 0) data["symptoms"] = symptoms;
@@ -346,7 +348,7 @@ namespace Volna
             if (Busy || state.active != null || state.dns != null || state.supported) return;
             try
             {
-                if (RequestAdmin())
+                if (RestartAsAdmin(false, false))
                 {
                     // A second instance is about to open these same files.
                     preparingElevation = true;

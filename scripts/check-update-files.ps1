@@ -199,6 +199,14 @@ function Test-UpdateFiles([Reflection.Assembly]$Assembly) {
         $writeCache.Invoke($null, @($root.PSObject.BaseObject, $binding, $null))
         if ([IO.File]::Exists($cache)) { throw 'Cache cleanup failed.' }
 
+        [IO.File]::WriteAllText($cache, 'foreign cache')
+        try {
+            $writeCache.Invoke($null, @($root.PSObject.BaseObject, $binding, $data))
+            $writeCache.Invoke($null, @($root.PSObject.BaseObject, $binding, $null))
+            if ($readCache.Invoke($null, @($root.PSObject.BaseObject, $binding)) -or
+                [IO.File]::ReadAllText($cache) -ne 'foreign cache') { throw 'A foreign cache was trusted or replaced.' }
+        } finally { [IO.File]::Delete($cache) }
+
         $setup = Join-Path $appDir 'Volna.Setup.exe'
         $journal = Join-Path $root '.volna-update.transaction'
         $ensure = $type.GetMethod('EnsureSetup', $hidden)

@@ -221,8 +221,14 @@ namespace Volna
                 var old = ReadOwned(path, 25 * 1024 * 1024, out id);
                 if (old != null)
                 {
-                    var body = Unprotect(path, old);
-                    Require(body.Length > 64);
+                    // A corrupt cache or one belonging to a different
+                    // Windows account cannot authorize deletion. Leave it
+                    // untouched. The freshly verified in-memory package is
+                    // still usable, and the next launch must fetch it again.
+                    byte[] body;
+                    try { body = Unprotect(path, old); }
+                    catch (CryptographicException) { return; }
+                    if (body.Length <= 64) return;
                     if (bytes == null && Encoding.ASCII.GetString(body, 0, 64) != key) return;
                     Require(RemoveOwned(path, id));
                 }

@@ -65,18 +65,9 @@ namespace Volna
             if (!browser && !state.supported)
             {
                 if (state.active != null || state.dns != null || state.autoManaged) return;
-                // Pass only fixed flags across UAC. Do not lose manual DNS
-                // exclusions when the next process recreates its controls.
-                if (dnsEdited || lastSurvey == null || !StoreSurvey(lastSurvey))
-                {
-                    error = English.T("Откройте Волну от имени администратора и повторите выбор.");
-                    Render();
-                    return;
-                }
                 try
                 {
-                    if (RequestAdmin("--elevated-tune" + (full ? " --full" : "") +
-                        (Get<CheckBox>("TuneDns").IsChecked == true ? "" : " --no-dns")))
+                    if (RestartAsAdmin(true, full))
                     {
                         preparingElevation = true;
                         Window.Close();
@@ -96,13 +87,22 @@ namespace Volna
 
         private void ResumeRequestedTune()
         {
-            string[] args = Environment.GetCommandLineArgs().Skip(1).ToArray();
-            if (args.FirstOrDefault() != "--elevated-tune" || !state.supported || !IsElevated() ||
-                lastSurvey == null || state.active != null || state.dns != null || Busy || updated) return;
-            SelectServices(lastSurvey.Services());
-            Get<CheckBox>("TuneDns").IsChecked = !args.Contains("--no-dns");
-            Choose(false, state.Initial.profile);
-            forceTune = args.Contains("--full");
+            var draft = resumeDraft;
+            resumeDraft = null;
+            if (draft == null || state.active != null || state.dns != null || Busy) return;
+            Get<CheckBox>("TuneDns").IsChecked = draft.tuneDns;
+            if (draft.dns != null)
+            {
+                foreach (var row in dnsRows)
+                    row.Value.Server.SelectedValue = draft.dns.TryGetValue(row.Key, out var value) ? value : "off";
+                dnsEdited = true;
+            }
+            Render();
+            if (updated || elevationKey == null || browser || !state.supported || draft.tune == null) return;
+            var survey = SurveyDraft.Decode(draft.tune);
+            if (survey == null || !new HashSet<string>(survey.Services()).SetEquals(Selected())) return;
+            lastSurvey = survey;
+            forceTune = draft.full;
             _ = Exchange("tune");
         }
 

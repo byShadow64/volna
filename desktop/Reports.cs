@@ -42,7 +42,7 @@ namespace Volna
         // A live check follows the running profile while the user edits a
         // draft. Other results only describe the selection that was tested.
         private bool ResultsVisible(string[] selected) => !networkChanged && !interruptedComparison &&
-            ((state.active != null && lastCheck?.profile == state.active.profile) ||
+            (((state.active != null || state.autoManaged) && lastCheck?.profile == (state.active?.profile ?? "direct")) ||
              state.tested == null || new HashSet<string>(state.tested).SetEquals(selected));
 
         // Preserve expanded rows, keyboard focus and scroll position across polls.

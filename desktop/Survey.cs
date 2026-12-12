@@ -17,7 +17,7 @@ namespace Volna
         private string[] ShowSurvey(string[] defaults, bool tune)
         {
             if (surveyOpen || closing || disconnected) return null;
-            var draft = NewSurvey(defaults);
+            var draft = NewSurvey(defaults, tune);
             var focus = Keyboard.FocusedElement;
             surveyOpen = true;
             try
@@ -39,12 +39,23 @@ namespace Volna
         }
 
         // Edits are isolated. Escape and cancellation do not overwrite a saved choice.
-        private SurveyDraft NewSurvey(string[] defaults)
+        private SurveyDraft NewSurvey(string[] defaults, bool tune)
         {
-            var ids = LoadSurvey(defaults);
-            if (lastSurvey != null) return SurveyDraft.Decode(lastSurvey.Encode());
+            // Tune reopens the last confirmation. Manual edits start with the
+            // live profile checkboxes, including an intentionally empty set.
+            if (tune && lastSurvey != null) return SurveyDraft.Decode(lastSurvey.Encode());
             var draft = new SurveyDraft();
-            foreach (var id in ids ?? Array.Empty<string>()) draft.Select(id);
+            foreach (var id in defaults ?? Array.Empty<string>())
+            {
+                draft.Select(id);
+                // An explicit choice of all AI sites is an aggregate again.
+                // Do not turn it into five routes with old per-site symptoms.
+                string issue = lastSurvey?.Issue(id) ?? "auto";
+                if (issue != "auto") draft.Issues[id] = issue;
+            }
+            if (lastSurvey != null)
+                foreach (var id in lastSurvey.Custom.Except(draft.Custom).Take(MaxSurveySites - draft.Custom.Count))
+                    draft.Custom.Add(id);
             return draft;
         }
 
@@ -256,7 +267,7 @@ namespace Volna
                 if (validating || id == null) return;
                 if (!tiles.ContainsKey(id))
                 {
-                    if (draft.Custom.Count >= 4)
+                    if (draft.Custom.Count >= MaxSurveySites)
                     {
                         Message("Можно добавить до четырёх сайтов. Удалите один из списка.", true);
                         return;

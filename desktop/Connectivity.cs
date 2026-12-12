@@ -99,9 +99,13 @@ namespace Volna
             if (state.tested != null && !new HashSet<string>(state.tested).SetEquals(selected)) return false;
             var expected = new HashSet<(string, string)>(selected.SelectMany(id => HostsFor(id).Select(host => (id, host))));
             var seen = new HashSet<(string, string)>();
-            return expected.Count > 0 && report.passed == report.total && report.results?.Length == report.total &&
-                report.results.All(row => row?.ok == true && selected.Contains(row.service) &&
-                    row.attempts == 3 && row.successes == 3 && seen.Add((row.service, row.host))) && expected.IsSubsetOf(seen);
+            // A background repair may keep the active route when a server
+            // requests sign-in. Display the refusal without treating it as success.
+            return expected.Count > 0 && report.results?.Length == report.total &&
+                report.passed == report.results.Count(row => row?.ok == true) &&
+                report.results.All(row => row != null && selected.Contains(row.service) && row.attempts == 3 &&
+                    ((row.ok && row.successes == 3) || (repairing && !row.ok && row.successes < 3)) &&
+                    seen.Add((row.service, row.host))) && expected.IsSubsetOf(seen);
         }
 
         // Called only after the backend has finished the action, possibly
@@ -165,8 +169,11 @@ namespace Volna
             networkChanged = false;
             if (action == "check" || action == "tune")
             {
-                lastCheck = reports.LastOrDefault(m => m.profile == (state.active?.profile ?? "direct"));
-                if (lastCheck == null) return action == "tune" && state.autoManaged;
+                // A failed candidate can share its profile ID with the
+                // restored plan while using entirely different routes.
+                bool restored = action == "tune" && !quick && state.active != null && state.plan == null;
+                lastCheck = restored ? null : reports.LastOrDefault(m => m.profile == (state.active?.profile ?? "direct"));
+                if (lastCheck == null) return action == "tune" && (state.autoManaged || state.active != null);
                 checkedAt = DateTime.Now.ToString("HH:mm:ss");
             }
             return false;
@@ -196,7 +203,8 @@ namespace Volna
                 var items = report?.results.Where(r => r.service == id).ToList();
                 bool showing = items != null && items.Count > 0;
                 bool active = state.active?.services.Contains(id) == true;
-                field.Text = showing ? items.Count(r => r.ok) + "/" + items.Count + " HTTPS" :
+                bool webOnly = showing && !items.Any(r => r.kind == "tls" || r.kind == "gateway");
+                field.Text = showing ? items.Count(r => r.ok) + "/" + items.Count + (webOnly ? " HTTPS" : "") :
                     active && !Busy ? English.T("Нет замера") : "";
                 field.ToolTip = showing ? English.T("Последняя проверка в ") + checkedAt + " · " + NameOf(profile) : null;
                 field.SetResourceReference(TextBlock.ForegroundProperty, !showing ? "Muted" :

@@ -1,27 +1,35 @@
-[**Волна 0.2.9 · Windows x64**](https://github.com/byShadow64/volna/releases/download/v0.2.9/Volna-0.2.9-windows-amd64.zip) · [SHA-256](https://github.com/byShadow64/volna/releases/download/v0.2.9/SHA256SUMS.txt) · [Аудит](https://github.com/byShadow64/volna/blob/v0.2.9/docs/AUDIT-0.2.8.md)
+[**Скачать Волну 0.3.0 для Windows x64**](https://github.com/byShadow64/volna/releases/download/v0.3.0/Volna-0.3.0-windows-amd64.zip) · [SHA-256](https://github.com/byShadow64/volna/releases/download/v0.3.0/SHA256SUMS.txt) · [Руководство](https://github.com/byShadow64/volna/blob/v0.3.0/README.md)
 
-### Восстановление DNS и установка обновлений
+### Автонастройка для вашей сети
 
-- Если во время работы кто-то изменил адрес или домены нового правила DNS Волны, программа оставит это правило в Windows и предупредит об этом. Исправлен возврат к исходному профилю после прерванной проверки.
-- Если фоновый установщик закрылся, сообщение о готовности исчезнет. Можно снова нажать **Обновить**. Две копии Волны больше не могут одновременно заменять файлы одной установки.
-- В сравнении профилей одиночный быстрый ответ больше не даёт преимущества перед полной серией. Для выбора DNS учитываются точные задержки до округления.
-- При отказе TCP в окне **Доступ к ИИ → Авто** Волна может проверить ещё два адреса в пределах прежнего времени ожидания. Сообщение об ограничении региона сохраняется даже при следующем ответе с запросом входа.
+- Нажмите **Автонастройка** и выберите, что не работает. В [каталоге](https://github.com/byShadow64/volna/blob/v0.3.0/docs/survey-ru.png) 17 сервисов. Можно указать симптомы и добавить до четырёх доменов. Волна запоминает выбор.
+- У каждой сети своя история замеров. Прежде чем применить сохранённую конфигурацию, Волна проверяет её заново. Если после смены сети или выхода из сна один адрес несколько раз не отвечает, Волна проверяет проблемные маршруты. Автоматическое восстановление не меняет ручной профиль.
+- [Обзор](https://github.com/byShadow64/volna/blob/v0.3.0/docs/dark.png) показывает маршрут, DNS, загрузку, отдачу и задержку. Раскройте строку сервиса, чтобы увидеть результаты. В **Диагностике** можно сравнить профили и посмотреть график за 1, 5 или 15 минут.
+- Движок для режима **Система** включён в архив. Первая настройка работает без загрузки с GitHub. [Исходники WinDivert и Cygwin](https://github.com/byShadow64/volna/tree/v0.3.0/licenses/source) · [Версии, лицензии и исходники zapret2](https://github.com/byShadow64/volna/blob/v0.3.0/THIRD_PARTY.md).
 
-Для установки из 0.2.8 нажмите **Обновить** и подтвердите перезапуск. Если включена фоновая установка, дождитесь готовности и выберите **× → Остановить и закрыть**. При сворачивании в трей установка откладывается.
+### Установка и обновления
 
-Если старая версия просит открыть приложение с Shift или номер не меняется, полностью закройте Волну, сверьте SHA-256 и распакуйте весь архив в новую папку с правом записи. Запустите оттуда **Volna.exe**. Если используете автозапуск, перед переносом отключите его в прежней копии и включите в новой. Исполняемые файлы без цифровой подписи.
+Из 0.2.9 нажмите **Обновить**. Для установки вручную сверьте SHA-256 и распакуйте весь ZIP в новую папку с правом записи. Файлы без цифровой подписи. Требуются Windows 10 версии 1903 или новее и .NET Framework 4.8.
+
+Начиная с 0.3.0 Волна загружает проверенное обновление в фоне и предлагает **Установить** или **Позже**. При установке она останавливает соединение и снимает свои правила DNS. Установщик проверяет запуск новой версии. При выборе **Позже** установка начнётся при следующем запуске, включая автозапуск в трей. Профиль останется выключенным.
+
+Проверки сайтов, плеера и шлюза Discord не подтверждают вход в аккаунт, воспроизведение видео или качество звонка. Профили и DNS не меняют внешний IP. Ограничения сервиса по региону могут сохраниться.
 
 ---
 
-[**Download Volna 0.2.9 for Windows x64**](https://github.com/byShadow64/volna/releases/download/v0.2.9/Volna-0.2.9-windows-amd64.zip) · [Checksums](https://github.com/byShadow64/volna/releases/download/v0.2.9/SHA256SUMS.txt) · [English guide](https://github.com/byShadow64/volna/blob/v0.2.9/README.en.md)
+[**Download Volna 0.3.0 for Windows x64**](https://github.com/byShadow64/volna/releases/download/v0.3.0/Volna-0.3.0-windows-amd64.zip) · [SHA-256](https://github.com/byShadow64/volna/releases/download/v0.3.0/SHA256SUMS.txt) · [English guide](https://github.com/byShadow64/volna/blob/v0.3.0/README.en.md)
 
-### DNS recovery and update installation
+### Auto-tune for your network
 
-- Volna leaves new Windows DNS rules in place and warns you if their address or domain list changed after creation. Interrupted checks now restore the original profile more reliably.
-- If the background installer exits unexpectedly, the ready message clears and you can click **Update** again. Two copies of Volna can no longer replace files in the same folder at once.
-- A single fast response no longer beats a full series in profile comparisons. DNS selection uses latency before rounding.
-- On a TCP failure, **AI access → Auto** can try up to two additional addresses within the same timeout. A later sign-in prompt no longer hides a regional restriction.
+- Click **Auto-tune** and select what isn't working. The [catalog](https://github.com/byShadow64/volna/blob/v0.3.0/docs/survey-en.png) includes 17 services. Add up to four domains and specify symptoms. Volna remembers the selection.
+- Volna retests saved settings before applying them. Repeated failures at the same address trigger checks of affected routes, including after waking or switching networks. Automatic repair leaves manual profiles intact.
+- [Overview](https://github.com/byShadow64/volna/blob/v0.3.0/docs/dark-en.png) shows routes, DNS, download and upload rates, and latency. Expand a service for results. Use **Diagnostics** to compare profiles or inspect traffic over 1, 5 or 15 minutes.
+- The system engine is bundled for offline installation. [WinDivert and Cygwin sources](https://github.com/byShadow64/volna/tree/v0.3.0/licenses/source) · [Component versions, licenses and zapret2 sources](https://github.com/byShadow64/volna/blob/v0.3.0/THIRD_PARTY.md).
 
-From 0.2.8, click **Update** and confirm the restart. If automatic installation is enabled, wait for the update to be ready and choose **× → Stop and exit**. Minimizing to the tray postpones installation.
+### Installation and updates
 
-If an earlier version asks you to hold Shift or the version stays the same, quit Volna completely, verify the SHA-256 checksum and extract the entire ZIP into a new writable folder. Open **Volna.exe** there. If Volna starts at sign-in, disable that setting in the old copy before moving and enable it in the new one. The executables are unsigned.
+Click **Update** in 0.2.9. For a manual installation, verify SHA-256 and extract the full ZIP to a new writable folder. The binaries are unsigned. Requires Windows 10 version 1903 or later and .NET Framework 4.8.
+
+Starting with 0.3.0, Volna downloads and verifies updates in the background. **Install** stops the connection and removes Volna’s DNS rules before a separate installer replaces the files and confirms startup. **Later** installs on the next launch, including sign-in to the tray. The profile stays off after an update.
+
+Website, player and Discord gateway checks cannot confirm account access, playback or call quality. Profiles and DNS keep the same public IP. Regional restrictions may still apply.

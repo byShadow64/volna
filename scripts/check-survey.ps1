@@ -159,13 +159,23 @@ function Test-Survey([object]$Desktop) {
         if ($issues.Count -ne 2 -or $issues['discord'] -ne 'voice' -or $issues['chatgpt'] -ne 'app') {
             throw 'Lost or incorrectly propagated a service symptom.'
         }
+        $newDraft = $type.GetMethod('NewSurvey', $flags)
+        $manual = $newDraft.Invoke($Desktop, @([string[]]@('discord','ai','site:example.net'), $false))
+        if (($selected.Invoke($manual, $null) -join ',') -cne 'discord,ai,site:example.net' -or
+            !$write.Invoke($manual, $null).Contains("discord`tvoice")) {
+            throw 'Manual service editing lost a checkbox or reused a different AI symptom.'
+        }
+        $current = $type.GetMethod('Selected', $flags).Invoke($Desktop, $null)
+        $manualCount = $current.Count
+        if ($current -contains 'ai') { $manualCount += 4 }
         $language.SetValue($null, $true, $null)
-        foreach ($entryPoint in 'Tune','Tune','ChooseServices') {
+        foreach ($entryPoint in 'Tune','ChooseServices','Tune') {
             $capture = @{ Error = $null; Shown = $false }
             $dismiss = [Action]{
                 $dialog = $window.OwnedWindows[0]
                 try {
-                    if ($dialog.FindName('SurveyCount').Text -notmatch '3$') { throw 'Cancelled choices were retained.' }
+                    $expected = if ($entryPoint -eq 'ChooseServices') { $manualCount } else { 3 }
+                    if ($dialog.FindName('SurveyCount').Text -notmatch "\s$expected$") { throw 'Incorrect initial choices.' }
                     if ($entryPoint -eq 'ChooseServices' -and $dialog.FindName('SurveyStart').Content -cne 'Save') {
                         throw 'Manual service editing was presented as an automatic tune.'
                     }

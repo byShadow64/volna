@@ -56,7 +56,7 @@ class Session:
 
     def perform(self, action, **data):
         state = self.send(action, **data)["state"]
-        deadline = time.monotonic() + 100
+        deadline = time.monotonic() + (200 if action == "tune" else 100)
         while state["busy"]:
             if time.monotonic() > deadline:
                 raise TimeoutError(action)
@@ -981,6 +981,55 @@ def ai_client_tls(results):
             conn.close()
 
 
+def expanded_checks(session, results):
+    """One public request per catalog target, no cookies, credentials or account."""
+    services = ["youtube", "discord", "telegram", "chatgpt", "claude", "gemini", "studio",
+                "perplexity", "github", "gitlab", "npm", "pypi", "cursor", "copilot",
+                "steam", "epic", "gog", "site:example.org"]
+    symptoms = dict.fromkeys(services, "app")
+    symptoms.update(discord="voice", youtube="video")
+    state = session.perform("check", services=services, profile="local", symptoms=symptoms)
+    report = state["measurements"][0]
+    rows = report["results"]
+    if (state["active"] or len(rows) != 34 or set(r["service"] for r in rows) != set(services)
+            or len(set((r["service"], r["host"]) for r in rows)) != len(rows)
+            or {r["kind"] for r in rows} != {"tls", "gateway", "image", "player", "https"}):
+        raise RuntimeError("The live symptom check did not cover the expected targets")
+    for row in rows:
+        results.record(f"Survey / {row['kind']} / {row['host']}", row["ok"],
+                       f"{row['ms']} ms" if row["ok"] else row.get("problem", "no response"))
+
+
+def automatic_system(session, results, before):
+    # First use on the hosted VM must not require a separate installation.
+    params = dict(services=["github"], profile="split", network=0,
+                  networkKey="c" * 64, symptoms={"github": "app"})
+    try:
+        state = session.perform("tune", **params)
+        if not state["ready"] or not state["measurements"]:
+            raise RuntimeError("First system auto-tune did not install and measure")
+        direct = state["measurements"][0]
+        if (direct["profile"] != "direct" or direct["total"] != 2 or
+                any(r["attempts"] != 3 for r in direct["results"])):
+            raise RuntimeError("First system auto-tune dropped a service or symptom")
+        results.record("First system auto-tune", True, "Engine prepared and two targets tested")
+        if state.get("autoManaged"):
+            if state.get("autoServices") != ["github"] or state.get("autoScope") != "windows":
+                raise RuntimeError("Wrong automatic profile scope")
+            # A repair request must use the previous, validated service list.
+            repaired = session.perform("tune", repair=True, **params)
+            if not repaired.get("autoManaged") or not repaired.get("measurements"):
+                raise RuntimeError("Recheck lost the managed session")
+            results.record("System auto profile check", True, "Rechecked the automatic session")
+    finally:
+        stopped = session.perform("stop")
+        verify_stopped(stopped)
+        if stopped.get("autoManaged"):
+            raise RuntimeError("Automatic profile stayed enabled after stop")
+        verify_windows(before, "after automatic system trial")
+        session.perform("forget-networks")
+
+
 def system_profile(session, results, combined=False):
     """Use only the published app's normal installer and start/stop controls."""
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
@@ -1055,6 +1104,8 @@ def run():
         version = tuple(map(int, initial["version"].split(".")))
         params = dict(profile="local", services=["youtube", "discord"])
         capture(results, "Baseline", session.perform("check", **params))
+        if version >= (0, 3, 0):
+            expanded_checks(session, results)
         if version >= (0, 2, 3):
             ai_discord(session, results)
         if version >= (0, 2, 7):
@@ -1132,6 +1183,8 @@ def run():
         verify_stopped(session.perform("stop"))
         tune(session, results, params, combined=full_stop, repeat=version >= (0, 2, 5))
         if os.environ.get("VOLNA_LIVE_SYSTEM") == "true":
+            if version >= (0, 3, 0):
+                automatic_system(session, results, before_windows)
             system_profile(session, results, combined=version >= (0, 2, 3))
             if initial["supported"] and version >= (0, 2, 3):
                 verify_stopped(session.perform("state"))
