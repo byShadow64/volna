@@ -369,6 +369,17 @@ def run():
         plan = dict(scope="browser", dns={cat["id"]: "auto" for cat in initial["categories"]})
         if initial["version"] not in ("0.1.0", "0.2.0"):
             provider_checks(session, results, plan["dns"])
+            if "pings" in initial:
+                before = session.perform("state")
+                ping = session.perform("dns-ping")
+                if any(ping[key] != before[key] for key in ("dns", "preview", "active", "pac")):
+                    raise RuntimeError("DNS latency check changed the active configuration")
+                if [row["provider"] for row in ping["pings"]] != [
+                        "google", "cloudflare", "quad9", "adguard", "mullvad", "controld"]:
+                    raise RuntimeError("Missing or repeated DNS provider")
+                for row in ping["pings"]:
+                    results.record("DNS latency / " + row["provider"], row["passed"] == row["total"] == 3,
+                                   f"{row['passed']}/{row['total']}, {row['ms']} ms")
         test = session.perform("dns-test", **plan)
         if test["dns"]:
             raise RuntimeError("Preview changed DNS")

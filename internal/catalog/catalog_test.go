@@ -121,6 +121,63 @@ func TestStableTiesAndPartialAvailability(t *testing.T) {
 	}
 }
 
+func TestPingMediansAndOrder(t *testing.T) {
+	want := []Result{
+		{Provider: "google", Passed: 3, Total: 3, Ms: 14},
+		{Provider: "cloudflare", Passed: 2, Total: 3, Ms: 22},
+		{Provider: "quad9", Passed: 1, Total: 3, Ms: 30},
+		{Provider: "adguard", Total: 3},
+		{Provider: "mullvad", Passed: 3, Total: 3, Ms: 1},
+		{Provider: "controld", Passed: 3, Total: 3, Ms: 14},
+	}
+	var mu sync.Mutex
+	calls := make(map[string]int)
+	got, err := pingWith(t.Context(), func(ctx context.Context, provider, host string) (time.Duration, bool) {
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) > lookupTimeout || host != "example.com" {
+			t.Errorf("unexpected lookup %s / %s, deadline %v", provider, host, deadline)
+		}
+		mu.Lock()
+		i := calls[provider]
+		calls[provider]++
+		mu.Unlock()
+		switch provider {
+		case "cloudflare", "quad9":
+			return []time.Duration{14, 1, 30}[i] * time.Millisecond, i == 2 || i == 0 && provider == "cloudflare"
+		case "adguard":
+			return time.Millisecond, false
+		case "mullvad":
+			return time.Microsecond, true
+		default:
+			return []time.Duration{700, 10, 14}[i] * time.Millisecond, true
+		}
+	})
+	if err != nil || !slices.Equal(got, want) || len(calls) != len(want) {
+		t.Fatal(got, calls, err)
+	}
+	for _, result := range want {
+		if calls[result.Provider] != 3 {
+			t.Errorf("%s received %d lookups", result.Provider, calls[result.Provider])
+		}
+	}
+}
+
+func TestPingCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var calls atomic.Int32
+	got, err := pingWith(ctx, func(ctx context.Context, provider, host string) (time.Duration, bool) {
+		if calls.Add(1) == int32(len(providers)) {
+			cancel()
+		}
+		<-ctx.Done()
+		return time.Millisecond, true
+	})
+	if got != nil || !errors.Is(err, context.Canceled) || int(calls.Load()) != len(providers) {
+		t.Fatal(got, calls.Load(), err)
+	}
+}
+
 func TestNoPartialPlan(t *testing.T) {
 	for _, mode := range []string{"auto", "google"} {
 		plan, err := selectWith(t.Context(), map[string]string{"chat": mode, "games": "quad9"}, func(ctx context.Context, provider, host string) (time.Duration, bool) {

@@ -2,12 +2,15 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/byShadow64/volna/internal/catalog"
+	"github.com/byShadow64/volna/internal/dnsroute"
 )
 
 func dnsRequest(scope, provider string) Request {
@@ -199,6 +202,77 @@ func TestDNSPreviewDoesNotModifySystem(t *testing.T) {
 	req.Action = "dns-test"
 	begin(t, c, req)
 	if s := finish(t, c); s.DNS != nil || s.Preview["ai"].Provider != "google" || s.Error != "" {
+		t.Fatal(s)
+	}
+}
+
+func pingResults() []catalog.Result {
+	var out []catalog.Result
+	for _, provider := range dnsroute.Providers() {
+		out = append(out, catalog.Result{Provider: provider, Total: 3})
+	}
+	return out
+}
+
+func TestDNSPingPreservesSessionAndPreview(t *testing.T) {
+	results := pingResults()
+	results[0].Passed, results[0].Ms = 3, 35
+	results[2].Passed, results[2].Ms = 1, 23
+	var changes int
+	c, e := setup(t, System{
+		Supported: true, SelectDNS: dnsPlan,
+		EnableDNS: func(catalog.Plan, string) (func() error, error) {
+			changes++
+			return func() error { changes++; return nil }, nil
+		},
+		PingDNS: func(context.Context) ([]catalog.Result, error) { return results, nil },
+	})
+	startOriginal(t, c)
+	begin(t, c, dnsRequest("windows", "google"))
+	finish(t, c)
+	begin(t, c, Request{Action: "dns-test", DNS: map[string]string{"ai": "quad9"}})
+	before := finish(t, c)
+	begin(t, c, Request{Action: "dns-ping"})
+	s := finish(t, c)
+	requireOriginal(t, s)
+	if s.Error != "" || !strings.Contains(s.Message, "2 из 6") || !slices.Equal(s.Pings, results) {
+		t.Fatal(s)
+	}
+	if changes != 1 || len(e.launches) != 1 || !e.last.running() || s.Scope != "windows" ||
+		!maps.Equal(s.DNS, before.DNS) || !maps.Equal(s.Preview, before.Preview) || s.Preview["ai"].Provider != "quad9" {
+		t.Fatalf("ping changed profile, DNS or preview: %+v", s)
+	}
+	raw, err := json.Marshal(s)
+	if err != nil || !strings.Contains(string(raw), `"pings":[{"provider":"google","ms":35,"passed":3,"total":3}`) {
+		t.Fatal(string(raw), err)
+	}
+}
+
+func TestDNSPingOfflineAndCancel(t *testing.T) {
+	started := make(chan struct{})
+	attempt := 0
+	c, _ := setup(t, System{PingDNS: func(ctx context.Context) ([]catalog.Result, error) {
+		attempt++
+		if attempt == 1 {
+			return pingResults(), nil
+		}
+		close(started)
+		<-ctx.Done()
+		return nil, nil // A late success must not overwrite previous measurements.
+	}})
+	req := Request{Action: "dns-ping"}
+	begin(t, c, req)
+	before := finish(t, c)
+	if before.Error != "" || !strings.Contains(before.Message, "не ответил") || !slices.Equal(before.Pings, pingResults()) {
+		t.Fatal(before)
+	}
+	begin(t, c, req)
+	wait(t, started)
+	if s := c.Snapshot(); s.Busy != "dns-ping" || !slices.Equal(s.Pings, before.Pings) || c.Start(Request{Action: "dns-off"}) == nil {
+		t.Fatal(s)
+	}
+	begin(t, c, Request{Action: "cancel"})
+	if s := finish(t, c); s.Error != "" || s.Message != "Операция отменена" || !slices.Equal(s.Pings, before.Pings) {
 		t.Fatal(s)
 	}
 }

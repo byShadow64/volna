@@ -133,16 +133,40 @@ try {
     if ((Get-UiElement 'Subtitle').IsVisible -or (Get-UiElement 'Hint').IsVisible) {
         throw 'Idle overview should not show instructions.'
     }
+    Wait-UiCondition {
+        (Get-UiElement 'DownloadRate').Text -match '[0-9]' -and (Get-UiElement 'UploadRate').Text -match '[0-9]'
+    } 'live network counters'
+    Write-Host 'Windows supplied download and upload counters.'
     Save-UiView 'panel'
     Invoke-UiButton 'DnsTab'
+    Assert-UiButton 'DnsPing'
     Save-UiView 'dns'
+    if ($env:VOLNA_TEST_DNS_PING -eq '1') {
+        Invoke-UiButton 'DnsPing'
+        Wait-UiCondition { (Get-UiElement 'DnsPing').IsEnabled } 'DNS latency probes'
+        if ((Get-UiElement 'PingGrid').Children.Count -ne 6 -or (Get-UiElement 'DnsOff').IsEnabled) {
+            throw 'Invalid DNS latency results or unexpected DNS change.'
+        }
+        Save-UiView 'dns-ping'
+        Write-Host 'WPF DNS latency button returned six results without applying DNS.'
+    }
     Invoke-UiButton 'AutoAll'
     Assert-UiButton 'DnsApply'
     Invoke-UiButton 'OverviewTab'
     Invoke-UiButton 'Theme'
+    Wait-UiCondition { (Get-UiElement 'DownloadRate').Text -match '[0-9]' } 'traffic after navigation'
     Save-UiView 'dark'
     Invoke-UiButton 'HelpTab'
     if (-not (Get-UiElement 'Guide').IsVisible) { throw 'Help page is not visible.' }
+    Assert-UiButton 'CheckUpdate'
+    if ($env:VOLNA_TEST_LOCAL_PROFILE -eq '1') {
+        . "$PSScriptRoot/check-traffic.ps1"
+        Test-Traffic $assembly
+        . "$PSScriptRoot/check-feed.ps1"
+        Test-ReleaseFeed $assembly
+        . "$PSScriptRoot/check-update-files.ps1"
+        Test-UpdateFiles $assembly
+    }
     # Exercise both presentation modes even if the CI desktop defaults to
     # reduced motion. This changes only the test window, never Windows.
     $configure = $type.GetMethod('ConfigureMotion', [Reflection.BindingFlags]'NonPublic, Instance')

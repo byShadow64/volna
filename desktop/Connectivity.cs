@@ -46,7 +46,12 @@ namespace Volna
 
         private void BeginObservation(string action)
         {
-            if (action == "cancel") return;
+            if (action == "cancel")
+            {
+                if (observation == "dns-ping") pingCancelled = true;
+                return;
+            }
+            if (action == "dns-ping") pingCancelled = false;
             observation = action;
             observationVersion = networkVersion;
             if (action == "start" || action == "stop" || action == "check" ||
@@ -67,6 +72,7 @@ namespace Volna
                 if (action == "reference") outdatedReference = true;
                 return false;
             }
+            if (action == "dns-ping") FinishPings();
             if (action == "start" && state.active != null)
                 return Get<CheckBox>("AutoCheck").IsChecked == true;
             if (action == "reference" && state.reference != null) outdatedReference = false;

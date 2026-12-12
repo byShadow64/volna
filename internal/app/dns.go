@@ -8,6 +8,19 @@ import (
 	"github.com/byShadow64/volna/internal/catalog"
 )
 
+func pingSummary(pings []catalog.Result) string {
+	responded := 0
+	for _, result := range pings {
+		if result.Passed > 0 {
+			responded++
+		}
+	}
+	if responded == 0 {
+		return "Ни один DNS-сервер не ответил"
+	}
+	return fmt.Sprintf("Получены ответы от %d из %d DNS-серверов", responded, len(pings))
+}
+
 // All DNS changes run on the same serialized worker as profile changes.
 // Never expose a half-tested plan or discard a working plan on lookup error.
 func (c *Controller) configureDNS(ctx context.Context, r Request) error {

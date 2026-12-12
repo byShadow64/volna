@@ -1,0 +1,68 @@
+using System;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Shapes;
+
+namespace Volna
+{
+    internal sealed partial class Desktop
+    {
+        private int pingNetwork = -1;
+        private bool pingCancelled;
+
+        private void FinishPings()
+        {
+            if (pingCancelled || state.pings == null || state.pings.Length == 0) return;
+            pingNetwork = networkVersion;
+            var grid = Get<UniformGrid>("PingGrid");
+            grid.Children.Clear();
+            foreach (var item in state.pings)
+            {
+                bool full = item.passed > 0 && item.passed == item.total;
+                string color = full ? "Good" : item.passed == 0 ? "Bad" : "Accent";
+                var dot = new Ellipse { Width = 8, Height = 8, Margin = new Thickness(0,0,9,0) };
+                dot.SetResourceReference(Shape.FillProperty, color);
+                var tile = new DockPanel();
+                tile.Children.Add(dot);
+                var count = new TextBlock {
+                    Text = item.passed + "/" + item.total, FontSize = 12,
+                    FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center
+                };
+                count.SetResourceReference(TextBlock.ForegroundProperty, color);
+                DockPanel.SetDock(count, Dock.Right);
+                tile.Children.Add(count);
+                var label = new StackPanel();
+                label.Children.Add(new TextBlock { Text = ProviderName(item.provider), FontWeight = FontWeights.SemiBold });
+                var latency = new TextBlock {
+                    Text = item.passed == 0 ? "Нет ответа" : item.ms + " мс" + (full ? "" : " · потери"),
+                    FontSize = 13, Margin = new Thickness(0,2,0,0)
+                };
+                latency.SetResourceReference(TextBlock.ForegroundProperty, full ? "Muted" : color);
+                label.Children.Add(latency);
+                tile.Children.Add(label);
+                var frame = new Border {
+                    Child = tile, CornerRadius = new CornerRadius(11), Margin = new Thickness(4),
+                    Padding = new Thickness(13,9,13,9), ToolTip = "Медиана успешных запросов DNS через HTTPS к example.com"
+                };
+                frame.SetResourceReference(Border.BackgroundProperty, "Soft");
+                grid.Children.Add(frame);
+            }
+            Text("PingTime", "DNS · " + DateTime.Now.ToString("HH:mm:ss"));
+            Show("PingPanel", true);
+            Enter(Get<StackPanel>("PingPanel"));
+        }
+
+        private void RenderPings()
+        {
+            Enable("DnsPing", !Busy);
+            bool measured = pingNetwork >= 0;
+            bool stale = pingNetwork != networkVersion;
+            bool testing = observation == "dns-ping" && Busy;
+            Show("PingPanel", measured && !testing);
+            Show("PingGrid", !stale);
+            if (measured && stale) Text("PingTime", "Сеть изменилась. Повторите пинг.");
+        }
+    }
+}

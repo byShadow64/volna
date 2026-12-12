@@ -30,6 +30,27 @@ func TestParallelSampleTimeouts(t *testing.T) {
 	})
 }
 
+func TestPingTimeouts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		start := time.Now()
+		got, err := pingWith(t.Context(), func(ctx context.Context, provider, host string) (time.Duration, bool) {
+			calls.Add(1)
+			<-ctx.Done()
+			// A late positive answer must not count towards the median.
+			return time.Millisecond, true
+		})
+		if err != nil || len(got) != len(providers) || int(calls.Load()) != len(providers)*3 || time.Since(start) != 3*lookupTimeout {
+			t.Fatal(got, err, calls.Load(), time.Since(start))
+		}
+		for i, provider := range providers {
+			if got[i] != (Result{Provider: provider, Total: 3}) {
+				t.Fatal(got[i])
+			}
+		}
+	})
+}
+
 // A failed provider in one run must not taint the next run. Check the
 // complete plan when all categories contend for the same worker pool.
 func TestRepeatedParallelSelection(t *testing.T) {

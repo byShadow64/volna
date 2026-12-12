@@ -91,6 +91,7 @@ var references = []string{
 	"System.Configuration", "System.Net.Http", "System.Runtime.Serialization", "System.Security",
 	"System.Xaml", "System.Web.Extensions", "WindowsBase", "PresentationCore",
 	"PresentationFramework", "System.Drawing", "System.Windows.Forms", "Microsoft.CSharp",
+	"System.IO.Compression", "System.IO.Compression.FileSystem",
 }
 
 func desktop(dir string, digest [32]byte) error {

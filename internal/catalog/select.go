@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -34,21 +35,58 @@ type sampleResult struct {
 	ok      bool
 }
 
+func sample(ctx context.Context, lookup measurement, provider, host string) sampleResult {
+	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+	elapsed, ok := lookup(ctx, provider, host)
+	return sampleResult{elapsed, ok && ctx.Err() == nil}
+}
+
 func evaluate(provider string, samples []sampleResult) Result {
 	r := Result{Provider: provider, Total: len(samples)}
-	var total time.Duration
+	times := make([]time.Duration, 0, len(samples))
 	for _, sample := range samples {
 		if sample.ok {
-			total += sample.elapsed
-			r.Passed++
+			times = append(times, sample.elapsed)
 		}
 	}
-	// For one or two successes the median equals their mean.
+	r.Passed = len(times)
 	if r.Passed > 0 {
-		median := total / time.Duration(r.Passed)
+		slices.Sort(times)
+		median := (times[(r.Passed-1)/2] + times[r.Passed/2]) / 2
 		r.Ms = max(1, int(median.Round(time.Millisecond).Milliseconds()))
 	}
 	return r
+}
+
+// Ping measures three real DoH lookups per provider, independent of the
+// selected categories. Run providers in parallel and their attempts in order.
+func Ping(ctx context.Context) ([]Result, error) {
+	return pingWith(ctx, measure)
+}
+
+func pingWith(ctx context.Context, lookup measurement) ([]Result, error) {
+	results := make([]Result, len(providers))
+	var wg sync.WaitGroup
+	for i, provider := range providers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var attempts [3]sampleResult
+			for j := range attempts {
+				if ctx.Err() != nil {
+					return
+				}
+				attempts[j] = sample(ctx, lookup, provider, "example.com")
+			}
+			results[i] = evaluate(provider, attempts[:])
+		}()
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return results, nil
 }
 
 func selectWith(ctx context.Context, choices map[string]string, lookup measurement) (Plan, error) {
@@ -91,10 +129,7 @@ schedule:
 				if ctx.Err() != nil {
 					return
 				}
-				probeCtx, cancel := context.WithTimeout(ctx, lookupTimeout)
-				defer cancel()
-				elapsed, ok := lookup(probeCtx, job.provider, host)
-				job.answers[j] = sampleResult{elapsed, ok && probeCtx.Err() == nil}
+				job.answers[j] = sample(ctx, lookup, job.provider, host)
 			}()
 		}
 	}

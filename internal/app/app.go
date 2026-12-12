@@ -23,6 +23,7 @@ type Process interface {
 type System struct {
 	EnableDNS func(catalog.Plan, string) (func() error, error)
 	SelectDNS func(context.Context, map[string]string) (catalog.Plan, error)
+	PingDNS   func(context.Context) ([]catalog.Result, error)
 	Supported bool
 	Recover   bool
 	Proxy     bool
@@ -49,6 +50,7 @@ type Measurement struct {
 const Direct = "direct"
 
 type State struct {
+	Pings        []catalog.Result    `json:"pings"`
 	Preview      catalog.Plan        `json:"preview"`
 	DNS          catalog.Plan        `json:"dns"`
 	Scope        string              `json:"scope"`
@@ -148,7 +150,8 @@ func (c *Controller) Start(req Request) error {
 	}
 	c.reapLocked()
 	if req.Action == "cancel" || (req.Action == "stop" && c.state.Busy == "recover") {
-		if c.state.Busy == "dns-test" || c.state.Busy == "dns" || c.state.Busy == "tune" || c.state.Busy == "reference" || c.state.Busy == "compare" || c.state.Busy == "check" || c.state.Busy == "install" || c.state.Busy == "recover" {
+		switch c.state.Busy {
+		case "dns-ping", "dns-test", "dns", "tune", "reference", "compare", "check", "install", "recover":
 			c.cancel()
 			c.state.Progress = "Отмена операции…"
 		}
@@ -159,6 +162,10 @@ func (c *Controller) Start(req Request) error {
 	}
 	switch req.Action {
 	case "stop", "dns-off":
+	case "dns-ping":
+		if c.sys.PingDNS == nil {
+			return errors.New("Пинг DNS недоступен")
+		}
 	case "dns", "dns-test":
 		if err := catalog.Validate(req.DNS); err != nil {
 			return err
@@ -218,9 +225,14 @@ func (c *Controller) progress(msg string) { c.update(func(s *State) { s.Progress
 func (c *Controller) run(ctx context.Context, r Request, original *profiles.Selection) {
 	var err error
 	var msg, best string
+	var pings []catalog.Result
 	var preview catalog.Plan
 	var reference probe.Report
 	switch r.Action {
+	case "dns-ping":
+		c.progress("Измеряем время ответа DNS…")
+		pings, err = c.sys.PingDNS(ctx)
+		msg = pingSummary(pings)
 	case "dns-test":
 		c.progress("Проверяем DNS без изменения настроек…")
 		preview, err = c.sys.SelectDNS(ctx, r.DNS)
@@ -300,6 +312,8 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 			c.state.Best = best
 		case "reference":
 			c.state.Reference = &reference
+		case "dns-ping":
+			c.state.Pings = pings
 		case "dns-test":
 			c.state.Preview = preview
 		}

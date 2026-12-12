@@ -33,6 +33,7 @@ namespace Volna
         public string best { get; set; }
         public Category[] categories { get; set; }
         public string scope { get; set; }
+        public Answer[] pings { get; set; }
         public Dictionary<string, Answer> dns { get; set; }
         public Dictionary<string, Answer> preview { get; set; }
     }

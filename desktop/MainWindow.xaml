@@ -289,7 +289,8 @@
             <Path Name="ThemeIcon" Style="{StaticResource Icon}" Margin="0" Width="18" Height="18"
                   Data="M21 13A9 9 0 0 1 11 3A9 9 0 1 0 21 13Z"/>
           </Button>
-          <Button Name="HelpTab" Style="{StaticResource Tab}" ToolTip="Справка" Padding="9,5" AutomationProperties.Name="Справка">
+          <Ellipse Name="UpdateDot" Visibility="Collapsed" Width="7" Height="7" Margin="4,0,0,0" Fill="{DynamicResource Good}" ToolTip="Доступно обновление"/>
+          <Button Name="HelpTab" Style="{StaticResource Tab}" ToolTip="Настройки и справка" Padding="9,5" AutomationProperties.Name="Справка">
             <Path Style="{StaticResource Icon}" Margin="0" Width="19" Height="19"
                   Data="M12,3 A9,9 0 1 1 11.99,3 M9.5,9 A2.6,2.6 0 1 1 13.4,11.3 Q12,12 12,13.4 M12,16.3 L12,16.5"/>
           </Button>
@@ -349,13 +350,37 @@
                 </StackPanel>
                 <TextBlock Name="Status" Text="Запуск…" Margin="0,3" FontSize="38" FontWeight="Bold" Foreground="White"/>
                 <TextBlock Name="Subtitle" Visibility="Collapsed" Foreground="#EFF6FF" TextWrapping="Wrap" FontSize="15"/>
-                <Button Name="Tune" Margin="0,13,0,0" Padding="17,9" Foreground="White" HorizontalAlignment="Left" IsEnabled="False"
+                <StackPanel Orientation="Horizontal" Margin="0,13,0,0">
+                  <Button Name="Tune" Height="46" Padding="16,8" Foreground="White" HorizontalAlignment="Left" IsEnabled="False"
                         Background="#2EFFFFFF" BorderBrush="#77FFFFFF" BorderThickness="1" AutomationProperties.Name="Автонастройка">
                   <StackPanel Orientation="Horizontal">
                     <Path Style="{StaticResource Icon}" Stroke="White" Data="M10 3 Q11,11 19 13 Q11 14 10 22 Q8 14 1 13 Q9 11 10 3 Z M19 2 V8 M16 5 H22"/>
                     <TextBlock Text="Автонастройка"/>
                   </StackPanel>
                 </Button>
+                  <Grid Name="Rates" Margin="16,0,0,0" Height="46" Width="248" ToolTip="Основной сетевой интерфейс Windows">
+                    <Border Background="#87112A60" CornerRadius="10" BorderBrush="#32FFFFFF" BorderThickness="1"/>
+                    <Border Width="1" Margin="0,10" Background="#38FFFFFF"/>
+                    <UniformGrid Rows="1">
+                      <DockPanel Margin="12,0,0,0" VerticalAlignment="Center">
+                        <Path Style="{StaticResource Icon}" Width="13" Height="16" Stroke="#75F6E2" StrokeThickness="2"
+                              Data="M12 3 V20 M5 13 L12 20 19 13"/>
+                        <StackPanel>
+                          <TextBlock Text="Загрузка" Foreground="#D7E8FF" FontSize="11"/>
+                          <TextBlock Name="DownloadRate" Foreground="White" Text="—" FontWeight="SemiBold" FontSize="14"/>
+                        </StackPanel>
+                      </DockPanel>
+                      <DockPanel Margin="12,0,0,0" VerticalAlignment="Center">
+                        <Path Style="{StaticResource Icon}" Width="13" Height="16" Stroke="#C5C6FF" StrokeThickness="2"
+                              Data="M12 21 V4 M5 11 L12 4 19 11"/>
+                        <StackPanel>
+                          <TextBlock Text="Отдача" Foreground="#D7E8FF" FontSize="11"/>
+                          <TextBlock Name="UploadRate" Foreground="White" Text="—" FontWeight="SemiBold" FontSize="14"/>
+                        </StackPanel>
+                      </DockPanel>
+                    </UniformGrid>
+                  </Grid>
+                </StackPanel>
               </StackPanel>
             </DockPanel>
           </Grid>
@@ -376,8 +401,18 @@
             <StackPanel>
               <DockPanel Margin="0,0,0,7">
                 <Button Name="AutoAll" DockPanel.Dock="Right" Content="Авто для всех" ToolTip="Проверить два имени из каждой категории у всех шести операторов DNS"/>
+                <Button Name="DnsPing" DockPanel.Dock="Right" Margin="0,0,10,0" ToolTip="Три запроса DNS через HTTPS к каждому серверу" AutomationProperties.Name="Пинг DNS">
+                  <StackPanel Orientation="Horizontal">
+                    <Path Style="{StaticResource Icon}" Data="M2 12 H7 L10 3 14 21 17 12 H22"/>
+                    <TextBlock Text="Пинг DNS"/>
+                  </StackPanel>
+                </Button>
                 <TextBlock Style="{StaticResource Title}" Text="Категории"/>
               </DockPanel>
+              <StackPanel Name="PingPanel" Visibility="Collapsed" Margin="0,2,0,8">
+                <TextBlock Name="PingTime" Style="{StaticResource Small}" Margin="0,0,0,5" AutomationProperties.LiveSetting="Polite"/>
+                <UniformGrid Name="PingGrid" Columns="3" Margin="-4,0"/>
+              </StackPanel>
               <StackPanel Name="Zones"/>
               <TextBlock Name="ScopeHint" Margin="0,14,0,0" Style="{StaticResource Small}"/>
               <DockPanel Margin="0,18,0,0">
@@ -531,7 +566,18 @@
           </Border>
         </Grid>
         <StackPanel Name="Help" Visibility="Collapsed">
-          <TextBlock Text="Справка" FontWeight="Bold" FontSize="27" Margin="2,0,0,16"/>
+          <TextBlock Text="Настройки и справка" FontWeight="Bold" FontSize="27" Margin="2,0,0,16"/>
+          <Border Style="{StaticResource Card}" Padding="22,16" Margin="0,0,0,14">
+            <DockPanel>
+              <CheckBox Name="AutoUpdate" Content="Автообновление" Width="175" DockPanel.Dock="Right" VerticalAlignment="Center"
+                        ToolTip="Загружать стабильные выпуски с GitHub и устанавливать при выходе"/>
+              <Button Name="CheckUpdate" DockPanel.Dock="Right" Content="Проверить" Margin="14,0,24,0" VerticalAlignment="Center"/>
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="Обновления · GitHub" FontSize="16" FontWeight="SemiBold"/>
+                <TextBlock Name="UpdateStatus" Margin="0,4,0,0" Style="{StaticResource Small}" AutomationProperties.LiveSetting="Polite"/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
           <Border Style="{StaticResource Card}" Padding="22,10" Margin="0,0,0,14">
             <DockPanel>
               <CheckBox Name="Motion" DockPanel.Dock="Right" Width="144" Content="Анимации" AutomationProperties.Name="Анимации интерфейса"/>

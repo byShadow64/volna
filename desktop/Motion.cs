@@ -61,7 +61,7 @@ namespace Volna
         {
             Get<Canvas>("Ribbon").RenderTransform = ribbonMotion;
             Get<Canvas>("Surge").RenderTransform = surgeMotion;
-            foreach (var name in new[] { "Youtube", "Discord", "AutoCheck", "Motion" })
+            foreach (var name in new[] { "Youtube", "Discord", "AutoCheck", "Motion", "AutoUpdate" })
             {
                 var toggle = Get<CheckBox>(name);
                 toggle.Checked += MoveThumb;
@@ -107,7 +107,7 @@ namespace Volna
             control.IsEnabled = available;
             control.IsChecked = motion;
             Text("MotionHint", !available ? "Эффекты отключены в параметрах Windows." :
-                "Плавные переходы и движение волны во время работы. Выбор действует до закрытия окна.");
+                "Переходы и движение волны до закрытия окна.");
             motionSetup = true;
             UpdateWaves();
             if (state != null) Get<ProgressBar>("Progress").IsIndeterminate = motion && Busy;

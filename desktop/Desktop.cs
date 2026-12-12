@@ -94,6 +94,7 @@ namespace Volna
             Command("Open", "open");
             Command("Cancel", "cancel");
             Command("DnsApply", "dns");
+            Command("DnsPing", "dns-ping");
             Command("DnsTest", "dns-test");
             Command("DnsOff", "dns-off");
             foreach (string id in new [] { "Youtube", "Discord" })
@@ -133,6 +134,8 @@ namespace Volna
             SelectServices(initial.services);
             Choose(IsBrowser(initial.profile), initial.profile);
             WatchNetwork();
+            StartTraffic();
+            InitializeUpdates();
             Enable("Pages", true);
             Schedule();
         }
@@ -237,6 +240,8 @@ namespace Volna
             closing = true;
             UpdateWaves();
             StopWatchingNetwork();
+            StopTraffic();
+            StopUpdateCheck();
             timer.Stop();
             Enable("Root", false);
             Window.Title = "Волна · Завершение работы…";
@@ -247,6 +252,7 @@ namespace Volna
                 {
                     client = await starting;
                     await client.CloseAsync();
+                    if (!disconnected) await InstallOnExit();
                 }
             }
             catch (Exception ex)
@@ -273,7 +279,12 @@ namespace Volna
                     UseShellExecute = true, Verb = "runas", WorkingDirectory = System.IO.Path.GetDirectoryName(path)
                 }))
                 {
-                    if (next != null) Window.Close();
+                    if (next != null)
+                    {
+                        // A second instance is about to open these same files.
+                        preparingElevation = true;
+                        Window.Close();
+                    }
                 }
             }
             catch (Win32Exception ex)

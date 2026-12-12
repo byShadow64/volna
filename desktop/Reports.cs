@@ -148,7 +148,7 @@ namespace Volna
         private void SaveReport()
         {
             var report = new { state.version, state.engine, state.tested, state.measurements, state.best,
-                state.reference, state.plan, state.dns, state.scope, state.preview, networkChanged, outdatedReference };
+                state.reference, state.plan, state.dns, state.scope, state.preview, state.pings, pingsOutdated = pingNetwork != networkVersion, networkChanged, outdatedReference };
             var dialog = new SaveFileDialog { Filter = "JSON (*.json)|*.json", DefaultExt = ".json",
                 FileName = "volna-report.json", Title = "Сохранить отчёт" };
             if (dialog.ShowDialog(Window) != true) return;
