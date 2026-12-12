@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/byShadow64/volna/internal/catalog"
+	"github.com/byShadow64/volna/internal/dnsroute"
 	"github.com/byShadow64/volna/internal/profiles"
 	"github.com/byShadow64/volna/internal/resolver"
 )
@@ -37,9 +38,9 @@ type Hub struct {
 	server       *http.Server
 	slots        chan struct{}
 	newDialer    func(bool) dialer
-	newDNSDialer func(string) dialer
+	newDNSDialer func(dnsroute.Route) dialer
 	dns          catalog.Plan
-	dnsDialers   map[string]dialer
+	dnsDialers   map[dnsroute.Route]dialer
 	active       map[*lease]context.CancelFunc
 	tunnels      sync.WaitGroup
 	routes       routingTable

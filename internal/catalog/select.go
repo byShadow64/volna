@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	maxConcurrent = 6
+	maxConcurrent = 12
 	lookupTimeout = 2 * time.Second
 )
 
@@ -109,6 +109,24 @@ schedule:
 		if candidate.Passed > current.Passed || candidate.Passed == current.Passed && candidate.Ms < current.Ms {
 			plan[job.category.ID] = candidate
 		}
+	}
+	// A backup is eligible only when it resolved every sample for that
+	// category. Never share manual requests with another provider.
+	backups := make(Plan, len(choices))
+	for _, job := range jobs {
+		id := job.category.ID
+		if choices[id] != "auto" || plan[id].Provider == job.provider {
+			continue
+		}
+		candidate := evaluate(job.provider, job.answers[:])
+		if candidate.Passed == candidate.Total && (backups[id].Provider == "" || candidate.Ms < backups[id].Ms) {
+			backups[id] = candidate
+		}
+	}
+	for id, backup := range backups {
+		primary := plan[id]
+		primary.Backup = backup.Provider
+		plan[id] = primary
 	}
 	for _, c := range Categories {
 		if choice := choices[c.ID]; choice != "" && plan[c.ID].Passed == 0 {

@@ -26,11 +26,11 @@ func TestHostedWindowsPolicy(t *testing.T) {
 			return
 		}
 		m.Answers = []dns.Resource{resource(m.Questions[0].Name, 1, &dns.AResource{A: [4]byte{8, 8, 8, 8}})}
-	}), func(host string) string {
+	}), func(host string) Route {
 		if slices.Contains(names, host) {
-			return "google"
+			return Route{Primary: "google"}
 		}
-		return ""
+		return Route{}
 	})
 	if err != nil {
 		t.Fatal(err)

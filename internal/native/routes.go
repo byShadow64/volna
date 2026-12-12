@@ -6,10 +6,8 @@ import (
 	"maps"
 	"net"
 	"net/http"
-	"net/netip"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/byShadow64/volna/internal/catalog"
 	"github.com/byShadow64/volna/internal/dnsroute"
@@ -17,10 +15,8 @@ import (
 	"github.com/byShadow64/volna/internal/resolver"
 )
 
-func providerDialer(provider string) dialer {
-	return resolver.WithLookup(func(ctx context.Context, host string) ([]netip.Addr, time.Duration, error) {
-		return dnsroute.Lookup(ctx, provider, host)
-	})
+func providerDialer(route dnsroute.Route) dialer {
+	return resolver.WithLookup(route.Lookup)
 }
 
 // SetDNS installs a snapshot independently from the current browser profile.
@@ -32,28 +28,21 @@ func (h *Hub) SetDNS(plan catalog.Plan) error {
 		return errors.New("Локальная служба завершена")
 	}
 	next := maps.Clone(plan)
-	if len(next) > 0 {
-		choices := make(map[string]string, len(next))
-		for category, result := range next {
-			if result.Provider == "auto" {
-				return errors.New("Сначала завершите подбор DNS")
-			}
-			choices[category] = result.Provider
-		}
-		if err := catalog.Validate(choices); err != nil {
-			return err
-		}
+	if err := next.Validate(); err != nil {
+		return err
 	}
-	dialers := make(map[string]dialer)
+	// A resolver owns its DNS cache and pending queries. Share them only
+	// when both the primary and the optional backup provider match.
+	dialers := make(map[dnsroute.Route]dialer)
 	for _, result := range next {
-		id := result.Provider
-		if _, ok := dialers[id]; ok {
+		route := dnsroute.Route{Primary: result.Provider, Backup: result.Backup}
+		if _, ok := dialers[route]; ok {
 			continue
 		}
-		if d, ok := h.dnsDialers[id]; ok {
-			dialers[id] = d
+		if d, ok := h.dnsDialers[route]; ok {
+			dialers[route] = d
 		} else {
-			dialers[id] = h.newDNSDialer(id)
+			dialers[route] = h.newDNSDialer(route)
 		}
 	}
 	h.dns, h.dnsDialers = next, dialers
@@ -93,7 +82,7 @@ func (h *Hub) directLocked() []string {
 	hosts := []string{} // PAC needs an array, even when empty.
 	if h.current != nil {
 		for _, domain := range h.current.direct {
-			if h.dns.Provider(domain) == "" {
+			if h.dns.Route(domain).Primary == "" {
 				hosts = append(hosts, domain)
 			}
 		}
@@ -133,19 +122,20 @@ func (h *Hub) rebuildLocked() {
 		table.pac = buildPAC(h.addr, table.routed, table.direct)
 		table.destinations = make(map[string]destination, len(table.routed))
 		for _, domain := range table.routed {
-			d := destination{provider: h.dns.Provider(domain)}
+			route := h.dns.Route(domain)
+			d := destination{provider: route.Primary}
 			if h.current != nil {
 				d.dial = h.current.dialerFor(domain)
 				d.split = d.dial != nil
 			}
 			if d.provider != "" {
-				d.dial = h.dnsDialers[d.provider]
+				d.dial = h.dnsDialers[route]
 			}
 			table.destinations[domain] = d
 		}
 	}
 	h.routes = table
-	// Do not disturb live streams whose provider and TLS mode are unchanged.
+	// A backup-only change affects future DNS lookups, not an active stream.
 	for l, cancel := range h.active {
 		if next, _ := table.lookup(l.host); next != l.policy {
 			cancel()

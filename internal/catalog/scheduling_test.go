@@ -23,8 +23,8 @@ func TestParallelSampleTimeouts(t *testing.T) {
 			<-ctx.Done()
 			return 0, false
 		})
-		t.Logf("simulated DNS selection with two unresponsive providers: %s", time.Since(start))
-		if err != nil || plan["ai"] != (Result{Provider: "cloudflare", Passed: 2, Total: 2, Ms: 45}) || calls.Load() != 6 || time.Since(start) != lookupTimeout {
+		t.Logf("simulated DNS selection with only one responsive provider: %s", time.Since(start))
+		if err != nil || plan["ai"] != (Result{Provider: "cloudflare", Passed: 2, Total: 2, Ms: 45}) || int(calls.Load()) != len(providers)*2 || time.Since(start) != lookupTimeout {
 			t.Fatalf("plan %v, error %v, calls %d", plan, err, calls.Load())
 		}
 	})

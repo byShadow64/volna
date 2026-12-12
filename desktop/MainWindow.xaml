@@ -321,7 +321,7 @@
               </DockPanel>
             </StackPanel>
           </Border>
-          <TextBlock Margin="2,15" Style="{StaticResource Small}" Text="В режиме «Авто» Волна запрашивает по два имени в каждой категории у Google, Cloudflare и Quad9 через HTTPS. Смена DNS не меняет ваш IP-адрес и регион аккаунта."/>
+          <TextBlock Margin="2,15" Style="{StaticResource Small}" Text="«Авто» проверяет по два имени у Google, Cloudflare, Quad9, AdGuard, Mullvad и Control D через HTTPS. При сбое запрос может получить резервный сервер. DNS не меняет ваш IP-адрес."/>
         </StackPanel>
         <Border Name="Running" Style="{StaticResource Card}" Padding="20,14" Visibility="Collapsed" Margin="0,14,0,0">
           <DockPanel>

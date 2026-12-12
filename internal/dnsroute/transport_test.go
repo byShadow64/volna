@@ -1,0 +1,215 @@
+package dnsroute
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/byShadow64/volna/internal/netguard"
+	dns "golang.org/x/net/dns/dnsmessage"
+)
+
+func TestBootstrapRecords(t *testing.T) {
+	want := []string{"google", "cloudflare", "quad9", "adguard", "mullvad", "controld"}
+	ids := Providers()
+	if !slices.Equal(ids, want) || len(providers) != len(want) || len(bootstrap) != len(want) {
+		t.Fatal(ids)
+	}
+	ids[0] = "changed"
+	if !slices.Equal(Providers(), want) {
+		t.Fatal("provider order was mutable")
+	}
+	seen := map[netip.Addr]bool{}
+	for _, id := range want {
+		u, err := url.Parse(providers[id])
+		if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" {
+			t.Fatal(id, u, err)
+		}
+		ips := bootstrap[u.Host]
+		if len(ips) < 2 || !ips[0].Is4() || !ips[1].Is6() {
+			t.Fatal(id, ips)
+		}
+		for _, ip := range ips {
+			if !netguard.Public(ip) || seen[ip] {
+				t.Fatal(id, ip)
+			}
+			seen[ip] = true
+		}
+		cfg := tlsDialer(u.Host).Config
+		if cfg.ServerName != u.Host || cfg.InsecureSkipVerify || cfg.MinVersion < tls.VersionTLS12 {
+			t.Fatal(id, "missing TLS verification")
+		}
+	}
+}
+
+func TestResolverProxyPolicy(t *testing.T) {
+	for _, id := range Providers() {
+		t.Run(id, func(t *testing.T) {
+			target := providers[id]
+			transport := newProviderTransport()
+			var direct, proxied int
+			transport.direct = roundTrip(func(req *http.Request) (*http.Response, error) {
+				direct++
+				if req.URL.String() != target {
+					t.Fatal(req.URL)
+				}
+				return nil, errDNS
+			})
+			transport.proxied = roundTrip(func(req *http.Request) (*http.Response, error) {
+				proxied++
+				if req.URL.String() != target {
+					t.Fatal(req.URL)
+				}
+				return nil, errDNS
+			})
+			req, _ := http.NewRequestWithContext(t.Context(), "POST", target, nil)
+			transport.selectProxy = http.ProxyURL(&url.URL{Scheme: "https", Host: "proxy.example"})
+			if _, err := transport.RoundTrip(req); err != errDNS || proxied != 1 || direct != 0 {
+				t.Fatal(err, proxied, direct)
+			}
+			transport.selectProxy = func(*http.Request) (*url.URL, error) { return nil, errProvider }
+			if _, err := transport.RoundTrip(req); err != errProvider || proxied != 1 || direct != 0 {
+				t.Fatal(err, proxied, direct)
+			}
+			transport.selectProxy = http.ProxyURL(nil)
+			if _, err := transport.RoundTrip(req); err != errDNS || proxied != 1 || direct != 1 {
+				t.Fatal(err, proxied, direct)
+			}
+		})
+	}
+}
+
+func TestProviderVerifiedTLS(t *testing.T) {
+	// Only the loopback test server is contacted. Its certificate is trusted
+	// explicitly for this test but cannot authenticate any real DoH service.
+	s := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer s.Close()
+	cert := s.Certificate()
+	pool := x509.NewCertPool()
+	pool.AddCert(cert)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	for _, host := range []string{cert.DNSNames[0], "dns.google"} {
+		d := tlsDialer(host)
+		d.Config.RootCAs = pool
+		conn, err := d.DialContext(ctx, "tcp", s.Listener.Addr().String())
+		if conn != nil {
+			conn.Close()
+		}
+		if host == "dns.google" {
+			var mismatch x509.HostnameError
+			if !errors.As(err, &mismatch) {
+				t.Fatalf("expected name rejection: %v", err)
+			}
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestProviderConnections(t *testing.T) {
+	for host, ips := range bootstrap {
+		var attempts atomic.Int32
+		got, err := dialProvider(t.Context(), host+":443", func(ctx context.Context, name string, ip netip.Addr) (net.Conn, error) {
+			attempts.Add(1)
+			if name != host || !slices.Contains(ips, ip) {
+				t.Error("wrong bootstrap", name, ip)
+			}
+			if ip != ips[len(ips)-1] {
+				return nil, errDNS
+			}
+			a, b := net.Pipe()
+			b.Close()
+			return a, nil
+		})
+		if err != nil || got == nil || int(attempts.Load()) != len(ips) {
+			t.Fatalf("%s %d attempts, %v", host, attempts.Load(), err)
+		}
+		got.Close()
+	}
+	for _, addr := range []string{"dns.google:80", "unknown.example:443", "8.8.8.8:443"} {
+		if _, err := dialProvider(t.Context(), addr, nil); err != errProvider {
+			t.Fatal(addr, err)
+		}
+	}
+}
+
+func TestProviderCanceledExchangeStopsTLS(t *testing.T) {
+	started := make(chan struct{})
+	stopped := make(chan struct{})
+	transport := newProviderTransport()
+	transport.selectProxy = http.ProxyURL(nil)
+	var first atomic.Bool
+	transport.direct = directTransport(func(ctx context.Context, _ string, _ netip.Addr) (net.Conn, error) {
+		if first.CompareAndSwap(false, true) {
+			close(started)
+			defer close(stopped)
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		q := question("discord.com", dns.TypeA)
+		_, err := exchange(ctx, &http.Client{Transport: transport}, "google", q)
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("no TLS dial")
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("TLS connection attempts outlived DNS request")
+	}
+}
+
+func TestProviderDelayedFallbackClosesLoser(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	slow, peer := net.Pipe()
+	defer peer.Close()
+	selectIP := bootstrap["dns.mullvad.net"]
+	used := make(chan netip.Addr, 2)
+	conn, err := dialProvider(ctx, "dns.mullvad.net:443", func(ctx context.Context, _ string, ip netip.Addr) (net.Conn, error) {
+		used <- ip
+		if ip == selectIP[0] {
+			// A late TCP success concurrently with cancellation must be closed.
+			<-ctx.Done()
+			return slow, nil
+		}
+		a, b := net.Pipe()
+		b.Close()
+		return a, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	if <-used != selectIP[0] || <-used != selectIP[1] {
+		t.Fatal("IPv6 fallback not used")
+	}
+	peer.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := peer.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatal("leaked losing connection", err)
+	}
+}

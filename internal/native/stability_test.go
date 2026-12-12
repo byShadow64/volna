@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/byShadow64/volna/internal/catalog"
+	"github.com/byShadow64/volna/internal/dnsroute"
 )
 
 // loopbackOrigin accepts only local TCP connections. Both the profile and
@@ -41,7 +42,7 @@ func localOrigin(t *testing.T) loopbackOrigin {
 		return (&net.Dialer{}).DialContext(ctx, "tcp4", l.Addr().String())
 	})
 	h := testHub(t, dial)
-	h.newDNSDialer = func(string) dialer { return dial }
+	h.newDNSDialer = func(dnsroute.Route) dialer { return dial }
 	return loopbackOrigin{h, l}
 }
 

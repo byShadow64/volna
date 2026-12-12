@@ -30,13 +30,21 @@ var (
 		"google":     "https://dns.google/dns-query",
 		"cloudflare": "https://cloudflare-dns.com/dns-query",
 		"quad9":      "https://dns.quad9.net/dns-query",
+		"adguard":    "https://unfiltered.adguard-dns.com/dns-query",
+		"mullvad":    "https://dns.mullvad.net/dns-query",
+		"controld":   "https://freedns.controld.com/p0",
 	}
 	errDNS      = errors.New("не удалось получить корректный ответ DNS")
 	errQuery    = errors.New("недопустимый запрос DNS")
 	errProvider = errors.New("неизвестный провайдер DNS")
 	slots       = make(chan struct{}, 32)
-	client      = &http.Client{Timeout: exchangeTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client      = &http.Client{Transport: newProviderTransport(), Timeout: exchangeTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 )
+
+// Providers returns a fresh slice in the stable order used for selection ties.
+func Providers() []string {
+	return []string{"google", "cloudflare", "quad9", "adguard", "mullvad", "controld"}
+}
 
 func bare(name dns.Name) string { return strings.ToLower(strings.TrimSuffix(name.String(), ".")) }
 func parse(query []byte) (dns.Message, error) {
@@ -189,7 +197,11 @@ func Lookup(ctx context.Context, provider, host string) ([]netip.Addr, time.Dura
 }
 
 func lookup(ctx context.Context, c *http.Client, provider, host string) ([]netip.Addr, time.Duration, error) {
-	if providers[provider] == "" {
+	return (Route{Primary: provider}).lookup(ctx, c, host)
+}
+
+func (r Route) lookup(ctx context.Context, c *http.Client, host string) ([]netip.Addr, time.Duration, error) {
+	if !r.valid() {
 		return nil, 0, errProvider
 	}
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
@@ -209,7 +221,7 @@ func lookup(ctx context.Context, c *http.Client, provider, host string) ([]netip
 	for _, kind := range []dns.Type{dns.TypeA, dns.TypeAAAA} {
 		go func() {
 			q := dns.Message{Questions: []dns.Question{{Name: name, Type: kind, Class: dns.ClassINET}}}
-			reply, err := exchange(ctx, c, provider, q)
+			reply, err := r.exchange(ctx, c, q)
 			if err != nil || reply.RCode != dns.RCodeSuccess {
 				reply = dns.Message{}
 			}

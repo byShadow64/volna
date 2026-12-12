@@ -1,0 +1,157 @@
+package dnsroute
+
+import (
+	"context"
+	"crypto/tls"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"time"
+)
+
+// Numeric destinations belong to the same service as the original HTTPS
+// hostname. Alternate address families so a stalled route does not monopolize
+// the query deadline. No service is contacted on behalf of another.
+var bootstrap = map[string][]netip.Addr{
+	"dns.google":                 addresses("8.8.8.8", "2001:4860:4860::8888", "8.8.4.4", "2001:4860:4860::8844"),
+	"cloudflare-dns.com":         addresses("1.1.1.1", "2606:4700:4700::1111", "1.0.0.1", "2606:4700:4700::1001"),
+	"dns.quad9.net":              addresses("9.9.9.9", "2620:fe::fe", "149.112.112.112", "2620:fe::9"),
+	"unfiltered.adguard-dns.com": addresses("94.140.14.140", "2a10:50c0::1:ff", "94.140.14.141", "2a10:50c0::2:ff"),
+	"dns.mullvad.net":            addresses("194.242.2.2", "2a07:e340::2"),
+	"freedns.controld.com":       addresses("76.76.2.0", "2606:1a40::", "76.76.10.0", "2606:1a40:1::"),
+}
+
+func addresses(ips ...string) []netip.Addr {
+	out := make([]netip.Addr, len(ips))
+	for i, ip := range ips {
+		out[i] = netip.MustParseAddr(ip)
+	}
+	return out
+}
+
+type providerTransport struct {
+	selectProxy     func(*http.Request) (*url.URL, error)
+	direct, proxied http.RoundTripper
+}
+
+func newProviderTransport() *providerTransport {
+	return &providerTransport{
+		selectProxy: http.ProxyFromEnvironment,
+		proxied:     http.DefaultTransport,
+		direct:      directTransport(connectTLS),
+	}
+}
+
+// net/http detaches pooled dials from their initiating request. Retain the
+// request cancellation signal for pending TLS handshakes only.
+type requestContextKey struct{}
+
+func directTransport(dial tlsConnect) *http.Transport {
+	return &http.Transport{
+		ForceAttemptHTTP2:      true,
+		MaxConnsPerHost:        4,
+		IdleConnTimeout:        90 * time.Second,
+		MaxResponseHeaderBytes: 64 << 10,
+		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			request, ok := ctx.Value(requestContextKey{}).(context.Context)
+			if !ok {
+				return nil, errProvider
+			}
+			pending, cancel := context.WithCancel(request)
+			defer cancel()
+			stop := context.AfterFunc(ctx, cancel)
+			defer stop()
+			return dialProvider(pending, addr, dial)
+		},
+	}
+}
+
+func (t *providerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme != "https" || req.URL.User != nil || len(bootstrap[req.URL.Host]) == 0 {
+		return nil, errProvider
+	}
+	proxy, err := t.selectProxy(req)
+	if err != nil {
+		return nil, err
+	}
+	if proxy != nil {
+		// Preserve the full original hostname and the default transport's proxy
+		// semantics, including proxy authentication, CONNECT and TLS validation.
+		return t.proxied.RoundTrip(req)
+	}
+	ctx := context.WithValue(req.Context(), requestContextKey{}, req.Context())
+	return t.direct.RoundTrip(req.WithContext(ctx))
+}
+
+func tlsDialer(host string) *tls.Dialer {
+	return &tls.Dialer{Config: &tls.Config{
+		ServerName: host, MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"},
+	}}
+}
+
+func connectTLS(ctx context.Context, host string, ip netip.Addr) (net.Conn, error) {
+	return tlsDialer(host).DialContext(ctx, "tcp", net.JoinHostPort(ip.String(), "443"))
+}
+
+type tlsConnect func(context.Context, string, netip.Addr) (net.Conn, error)
+
+// Race complete, verified TLS handshakes. A successful TCP handshake alone is
+// insufficient to select an endpoint. Only the winner receives the DNS query.
+func dialProvider(ctx context.Context, addr string, dial tlsConnect) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	ips := bootstrap[host]
+	if err != nil || port != "443" || len(ips) == 0 {
+		return nil, errProvider
+	}
+	// Keep all candidates under one deadline, including callers without a deadline.
+	ctx, cancel := context.WithTimeout(ctx, exchangeTimeout)
+	defer cancel()
+	results := make(chan net.Conn)
+	active := 0
+	for len(ips) > 0 || active > 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if len(ips) > 0 {
+			ip := ips[0]
+			ips = ips[1:]
+			active++
+			go func() {
+				conn, err := dial(ctx, host, ip)
+				if err != nil {
+					conn = nil
+				}
+				select {
+				case results <- conn:
+				case <-ctx.Done():
+					if conn != nil {
+						conn.Close()
+					}
+				}
+			}()
+		}
+		var next <-chan time.Time
+		if len(ips) > 0 {
+			next = time.After(175 * time.Millisecond)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-next:
+		case conn := <-results:
+			active--
+			if conn != nil {
+				if err := ctx.Err(); err != nil {
+					conn.Close()
+					return nil, err
+				}
+				return conn, nil
+			}
+		}
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return nil, errDNS
+}

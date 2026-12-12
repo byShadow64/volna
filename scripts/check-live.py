@@ -1,4 +1,4 @@
-"""Opt-in live checks on a disposable GitHub Windows runner. No account or driver."""
+"""Opt-in live checks on a disposable GitHub Windows runner. No account. The system driver requires explicit opt-in."""
 import ipaddress
 import json
 import os
@@ -246,6 +246,37 @@ def windows_dns(session, results):
     results.record("Windows DNS cleanup", True, "Checked NRPT after disabling")
 
 
+def provider_checks(session, results, categories):
+    for provider in ("google", "cloudflare", "quad9", "adguard", "mullvad", "controld"):
+        preview = session.perform("dns-test", scope="browser", dns=dict.fromkeys(categories, provider))
+        if preview["dns"]:
+            raise RuntimeError("DNS preview installed a rule")
+        plan = preview.get("preview") or {}
+        if any(row["provider"] != provider or row.get("backup") for row in plan.values()):
+            raise RuntimeError("Manual provider was not exclusive")
+        passed = sum(row["passed"] for row in plan.values())
+        total = len(categories) * 2
+        details = f"{passed}/{total} sample names" if plan else "No complete plan returned"
+        results.record(f"DoH / {provider}", passed == total, details)
+
+
+def tune(session, results, params):
+    out = session.perform("tune", **params)
+    rows = out["measurements"]
+    profiles = ["direct", "local"] if out["proxy"] else ["direct", "local", "secure"]
+    if [row["profile"] for row in rows[:len(profiles)]] != profiles:
+        raise RuntimeError("Missing browser measurements")
+    if out["active"] != out["plan"] or (out["active"] and not out["pac"]):
+        raise RuntimeError("Unconfirmed profile after tuning")
+    completed = sum(row["successes"] for report in rows for row in report["results"])
+    attempts = sum(row["attempts"] for report in rows for row in report["results"])
+    result = "verified change" if out["active"] else "original settings retained"
+    results.record("Browser tuning", completed == attempts and attempts > 0,
+                   f"{completed}/{attempts} HTTPS replies, {result}")
+    if out["active"] and session.perform("stop")["active"]:
+        raise RuntimeError("Auto-selected profile could not be stopped")
+
+
 def system_profile(session, results):
     """Use only the published app's normal installer and start/stop controls."""
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
@@ -279,7 +310,7 @@ def run():
     session = Session(Path("dist/app/Volna.Core.exe").resolve())
     try:
         initial = session.perform("state")
-        print("Release", initial["version"])
+        print("Core version", initial["version"])
         params = dict(profile="local", services=["youtube", "discord"])
         capture(results, "Baseline", session.perform("check", **params))
         active = session.perform("start", **params)
@@ -292,13 +323,21 @@ def run():
             session.perform("start", **params)
             capture(results, "Encrypted DNS", session.perform("check", **params))
         plan = dict(scope="browser", dns={cat["id"]: "auto" for cat in initial["categories"]})
+        if initial["version"] not in ("0.1.0", "0.2.0"):
+            provider_checks(session, results, plan["dns"])
         test = session.perform("dns-test", **plan)
         if test["dns"]:
             raise RuntimeError("Preview changed DNS")
         for key in plan["dns"]:
             item = (test.get("preview") or {}).get(key)
-            results.record("DNS / " + key, bool(item and item["passed"] == item["total"]),
-                           f"{item['provider']} {item['passed']}/{item['total']}" if item else "No complete plan")
+            info = "No complete plan"
+            if item:
+                info = f"{item['provider']} {item['passed']}/{item['total']}"
+                if item.get("backup"):
+                    if item["provider"] == item["backup"]:
+                        raise RuntimeError("DNS backup equals primary")
+                    info += f", backup {item['backup']}"
+            results.record("DNS / " + key, bool(item and item["passed"] == item["total"]), info)
         if not initial["proxy"] and test.get("preview"):
             state = session.perform("dns", **plan)
             ok = state["scope"] == "browser" and set(state["dns"] or {}) == set(plan["dns"])
@@ -310,6 +349,7 @@ def run():
         stopped = session.perform("stop")
         if stopped["active"] or stopped["pac"] or stopped["dns"]:
             raise RuntimeError("Profile was not removed")
+        tune(session, results, params)
         if initial["supported"]:
             windows_dns(session, results)
         if os.environ.get("VOLNA_LIVE_SYSTEM") == "true":

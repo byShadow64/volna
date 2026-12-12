@@ -16,15 +16,16 @@ import (
 	"testing"
 
 	"github.com/byShadow64/volna/internal/catalog"
+	"github.com/byShadow64/volna/internal/dnsroute"
 	"github.com/byShadow64/volna/internal/profiles"
 )
 
 func TestDNSOnlyScope(t *testing.T) {
 	h := testHub(t, nil)
 	var used string
-	h.newDNSDialer = func(provider string) dialer {
+	h.newDNSDialer = func(route dnsroute.Route) dialer {
 		return testDial(func(context.Context, string) (net.Conn, error) {
-			used = provider
+			used = route.Primary
 			return nil, errors.New("offline")
 		})
 	}
@@ -86,7 +87,7 @@ func TestDNSAndProfilePrecedence(t *testing.T) {
 		})
 	}
 	h.newDialer = func(bool) dialer { return dial("profile") }
-	h.newDNSDialer = dial
+	h.newDNSDialer = func(route dnsroute.Route) dialer { return dial(route.Primary) }
 	reserve := func(host, provider string, split bool) context.Context {
 		t.Helper()
 		l, status := h.reserve(httptest.NewRequest(http.MethodConnect, host+":443", nil))
@@ -175,5 +176,80 @@ func TestDNSOnlyTLS(t *testing.T) {
 		} else if err == nil || out.Len() != 0 {
 			t.Fatal("DNS-only mode accepted mismatched SNI")
 		}
+	}
+}
+
+func TestDNSBackupCacheAndActiveStreams(t *testing.T) {
+	// Use real resolver instances as cache identities. No socket is opened.
+	h := &Hub{
+		newDNSDialer: providerDialer,
+		active:       make(map[*lease]context.CancelFunc),
+		slots:        make(chan struct{}, 1),
+	}
+	plan := catalog.Plan{
+		"ai":   {Provider: "google", Backup: "quad9"},
+		"chat": {Provider: "google", Backup: "quad9"},
+		"dev":  {Provider: "google"},
+	}
+	apply := func() {
+		t.Helper()
+		if err := h.SetDNS(plan); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cache := func(host, backup string) dialer {
+		t.Helper()
+		_, d := h.routes.lookup(host)
+		key := dnsroute.Route{Primary: "google", Backup: backup}
+		if d == nil || d != h.dnsDialers[key] {
+			t.Fatalf("incorrect DNS route for %s", host)
+		}
+		return d
+	}
+	apply()
+	original := cache("chatgpt.com", "quad9")
+	manual := cache("github.com", "")
+	if cache("gateway.discord.gg", "quad9") != original || original == manual {
+		t.Fatal("only identical DNS pairs should share a resolver")
+	}
+	stream, status := h.reserve(httptest.NewRequest(http.MethodConnect, "chatgpt.com:443", nil))
+	if status != 0 {
+		t.Fatal(status)
+	}
+	defer h.release(stream)
+	pac := bytes.Clone(h.routes.pac)
+	if bytes.Contains(pac, []byte("quad9")) || bytes.Contains(pac, []byte(`"google"`)) {
+		t.Fatal("DNS provider names leaked into PAC")
+	}
+
+	plan["ai"] = catalog.Result{Provider: "google", Backup: "quad9", Ms: 99}
+	apply()
+	if cache("chatgpt.com", "quad9") != original {
+		t.Fatal("timing change lost the cache")
+	}
+
+	plan["ai"] = catalog.Result{Provider: "google", Backup: "cloudflare"}
+	apply()
+	changed := cache("chatgpt.com", "cloudflare")
+	if changed == original || changed == manual || cache("discord.com", "quad9") != original || cache("github.com", "") != manual {
+		t.Fatal("a backup change must isolate the affected cache")
+	}
+	if stream.ctx.Err() != nil || !bytes.Equal(h.routes.pac, pac) {
+		t.Fatal("backup-only change disrupted the tunnel or changed PAC")
+	}
+	for _, bad := range []string{"auto", "google", "unknown"} {
+		plan["ai"] = catalog.Result{Provider: "google", Backup: bad}
+		if h.SetDNS(plan) == nil || cache("chatgpt.com", "cloudflare") != changed {
+			t.Errorf("invalid backup %q replaced the active route", bad)
+		}
+	}
+
+	plan["ai"] = catalog.Result{Provider: "google"}
+	apply()
+	if cache("chatgpt.com", "") != manual || len(h.dnsDialers) != 2 || stream.ctx.Err() != nil {
+		t.Fatal("manual selection retained a stale backup or cancelled an active stream")
+	}
+	if err := h.SetDNS(nil); err != nil || len(h.dnsDialers) != 0 || stream.ctx.Err() == nil {
+		t.Fatalf("failed to remove DNS plan: %v", err)
 	}
 }

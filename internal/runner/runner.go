@@ -47,6 +47,9 @@ func supervise(ctx context.Context, c child, grace time.Duration) (*Process, err
 	}()
 	select {
 	case <-p.done:
+		if p.stopErr != nil {
+			return nil, errors.Join(p.Err(), p.stopErr)
+		}
 		return nil, p.Err()
 	case <-ctx.Done():
 	case <-time.After(grace):
@@ -56,6 +59,9 @@ func supervise(ctx context.Context, c child, grace time.Duration) (*Process, err
 	}
 	select {
 	case <-p.done:
+		if p.stopErr != nil {
+			return nil, errors.Join(p.Err(), p.stopErr)
+		}
 		return nil, p.Err()
 	default:
 		return p, nil

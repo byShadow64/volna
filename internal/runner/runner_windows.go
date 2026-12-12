@@ -99,6 +99,9 @@ func (c winChild) wait() error {
 	if err := windows.GetExitCodeProcess(c.process, &code); err != nil {
 		return windowsError("Не удалось узнать код выхода движка", err)
 	}
+	if code == DLLInitFailed {
+		return ErrDLLInit
+	}
 	if code != 0 {
 		return fmt.Errorf("Движок завершился с кодом %d. Проверьте права администратора и наличие других запущенных копий", code)
 	}

@@ -17,6 +17,15 @@ func TestEngineHelper(t *testing.T) {
 	if os.Args[len(os.Args)-1] != sentinel {
 		os.Exit(23)
 	}
+	if os.Getenv("VOLNA_TEST_DLL_RETRY") == "1" {
+		if _, err := os.Stat("failed"); os.IsNotExist(err) {
+			if err := os.WriteFile("failed", nil, 0600); err != nil {
+				os.Exit(25)
+			}
+			code := DLLInitFailed
+			os.Exit(int(code))
+		}
+	}
 	if err := os.WriteFile("ready", nil, 0600); err != nil {
 		os.Exit(24)
 	}
@@ -24,6 +33,14 @@ func TestEngineHelper(t *testing.T) {
 }
 
 func TestWindowsProcess(t *testing.T) {
+	t.Run("normal", func(t *testing.T) { checkWindowsStart(t, 1) })
+	t.Run("retry", func(t *testing.T) {
+		t.Setenv("VOLNA_TEST_DLL_RETRY", "1")
+		checkWindowsStart(t, 2)
+	})
+}
+
+func checkWindowsStart(t *testing.T, wantAttempts int) {
 	src, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -39,11 +56,21 @@ func TestWindowsProcess(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "winws2.exe"), bin, 0700); err != nil {
 		t.Fatal(err)
 	}
-	p, err := Start(t.Context(), dir, []string{"-test.run=^TestEngineHelper$", "--", sentinel})
+	var p *Process
+	calls := 0
+	err = WithInitRetry(t.Context(), func() error {
+		calls++
+		var launchErr error
+		p, launchErr = Start(t.Context(), dir, []string{"-test.run=^TestEngineHelper$", "--", sentinel})
+		return launchErr
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer p.Stop()
+	if calls != wantAttempts {
+		t.Fatalf("got %d launches, want %d", calls, wantAttempts)
+	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		if _, err := os.Stat(filepath.Join(dir, "ready")); err == nil {

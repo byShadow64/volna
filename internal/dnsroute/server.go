@@ -14,25 +14,25 @@ import (
 )
 
 type Server struct {
-	ctx            context.Context
-	cancel         context.CancelFunc
-	wg             sync.WaitGroup
-	once           sync.Once
-	udp            *net.UDPConn
-	tcp            *net.TCPListener
-	client         *http.Client
-	selectProvider func(string) string
-	workers        chan struct{}
+	ctx         context.Context
+	cancel      context.CancelFunc
+	wg          sync.WaitGroup
+	once        sync.Once
+	udp         *net.UDPConn
+	tcp         *net.TCPListener
+	client      *http.Client
+	selectRoute func(string) Route
+	workers     chan struct{}
 }
 
 // Listen binds both transports on IPv4 loopback or leaves neither running.
-// selectProvider is called concurrently with a lowercase hostname
-// without its trailing dot. Returning an empty provider refuses the request without DNS I/O.
-func Listen(selectProvider func(host string) string) (*Server, error) {
-	return listen(53, client, selectProvider)
+// selectRoute is called concurrently with a lowercase hostname
+// without its trailing dot. Returning an empty route refuses the request without DNS I/O.
+func Listen(selectRoute func(host string) Route) (*Server, error) {
+	return listen(53, client, selectRoute)
 }
 
-func listen(port int, c *http.Client, choose func(string) string) (*Server, error) {
+func listen(port int, c *http.Client, choose func(string) Route) (*Server, error) {
 	if choose == nil {
 		return nil, errProvider
 	}
@@ -46,7 +46,7 @@ func listen(port int, c *http.Client, choose func(string) string) (*Server, erro
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Server{ctx: ctx, cancel: cancel, tcp: tcp, udp: udp, client: c, selectProvider: choose, workers: make(chan struct{}, 48)}
+	s := &Server{ctx: ctx, cancel: cancel, tcp: tcp, udp: udp, client: c, selectRoute: choose, workers: make(chan struct{}, 48)}
 	s.wg.Add(2)
 	go s.serveUDP()
 	go s.serveTCP()
@@ -147,14 +147,14 @@ func (s *Server) answer(packet []byte, udp bool) []byte {
 	if err == nil {
 		reply.Questions = q.Questions
 		question := q.Questions[0]
-		provider := s.selectProvider(bare(question.Name))
+		route := s.selectRoute(bare(question.Name))
 		switch {
-		case providers[provider] == "":
+		case !route.valid():
 			reply.RCode = dns.RCodeRefused
 		case !addressType(question.Type):
 			reply.RCode = dns.RCodeNotImplemented
 		default:
-			if upstream, err := exchange(s.ctx, s.client, provider, q); err == nil {
+			if upstream, err := route.exchange(s.ctx, s.client, q); err == nil {
 				reply = upstream
 			} else {
 				reply.RCode = dns.RCodeServerFailure

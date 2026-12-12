@@ -145,11 +145,11 @@ func TestNegativeAndBounded(t *testing.T) {
 func TestLoopback(t *testing.T) {
 	var calls atomic.Int32
 	c := mock(t, providers["quad9"], func(m *dns.Message) { calls.Add(1) })
-	s, err := listen(0, c, func(host string) string {
+	s, err := listen(0, c, func(host string) Route {
 		if host == "discord.com" {
-			return "quad9"
+			return Route{Primary: "quad9"}
 		}
-		return ""
+		return Route{}
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -222,7 +222,7 @@ func TestUDPTruncation(t *testing.T) {
 			m.Answers = append(m.Answers, m.Answers[1])
 		}
 	})
-	s := &Server{client: c, ctx: t.Context(), selectProvider: func(string) string { return "google" }}
+	s := &Server{client: c, ctx: t.Context(), selectRoute: func(string) Route { return Route{Primary: "google"} }}
 	q := wire(t, question("discord.com", dns.TypeA))
 	var reply dns.Message
 	if err := reply.Unpack(s.answer(q, true)); err != nil || !reply.Truncated || len(reply.Answers) != 0 {

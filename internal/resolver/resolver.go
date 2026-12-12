@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/byShadow64/volna/internal/dnsroute"
 	"github.com/byShadow64/volna/internal/netguard"
 )
 
@@ -72,10 +73,9 @@ func New(secure bool) *Resolver {
 		},
 	}
 	if secure {
-		d := dnsClient{client: &http.Client{
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		}}
-		r.lookup = d.lookup
+		r.lookup = func(ctx context.Context, host string) ([]netip.Addr, time.Duration, error) {
+			return dnsroute.Lookup(ctx, "google", host)
+		}
 	}
 	return r
 }

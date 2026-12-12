@@ -63,6 +63,7 @@ namespace Volna
     internal sealed class Answer
     {
         public string provider { get; set; }
+        public string backup { get; set; }
         public int ms { get; set; }
         public int passed { get; set; }
         public int total { get; set; }

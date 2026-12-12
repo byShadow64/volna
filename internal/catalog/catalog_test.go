@@ -93,7 +93,7 @@ func TestCoverageThenLatency(t *testing.T) {
 			switch provider {
 			case "google":
 				return time.Millisecond, host == "claude.ai"
-			case "cloudflare":
+			case "cloudflare", "adguard", "mullvad", "controld":
 				return 29 * time.Millisecond, true
 			case "quad9":
 				if host == "chatgpt.com" {
@@ -106,8 +106,8 @@ func TestCoverageThenLatency(t *testing.T) {
 		return 0, false
 	}
 	plan, err := selectWith(t.Context(), choices, lookup)
-	if err != nil || len(plan) != 2 || plan["ai"] != (Result{Provider: "quad9", Passed: 2, Total: 2, Ms: 25}) ||
-		plan["dev"].Provider != "quad9" || calls["google"] != 2 || calls["cloudflare"] != 2 || calls["quad9"] != 4 {
+	if err != nil || len(plan) != 2 || plan["ai"] != (Result{Provider: "quad9", Backup: "cloudflare", Passed: 2, Total: 2, Ms: 25}) ||
+		plan["dev"].Provider != "quad9" || plan["dev"].Backup != "" || len(calls) != len(providers) || calls["google"] != 2 || calls["cloudflare"] != 2 || calls["quad9"] != 4 {
 		t.Fatal(plan, calls, err)
 	}
 }
@@ -168,4 +168,55 @@ func canceled(ctx context.Context) context.Context {
 	ctx, cancel := context.WithCancel(ctx)
 	cancel()
 	return ctx
+}
+
+func TestBackupPerCategory(t *testing.T) {
+	plan, err := selectWith(t.Context(), map[string]string{"ai": "auto", "chat": "auto", "video": "mullvad"},
+		func(ctx context.Context, provider, host string) (time.Duration, bool) {
+			if host == "chatgpt.com" || host == "claude.ai" {
+				switch provider {
+				case "google":
+					return time.Millisecond, host == "claude.ai"
+				case "adguard":
+					return 36 * time.Millisecond, true
+				case "controld":
+					return 30 * time.Millisecond, true
+				case "mullvad":
+					return 21 * time.Millisecond, true
+				}
+				return 0, false
+			}
+			if host == "discord.com" || host == "web.telegram.org" {
+				return time.Millisecond, provider == "adguard" || provider == "quad9" && host == "discord.com"
+			}
+			return time.Millisecond, true
+		})
+	if err != nil || plan.Validate() != nil {
+		t.Fatal(plan, err)
+	}
+	ai := plan.Route("API.OPENAI.COM.")
+	if ai.Primary != "mullvad" || ai.Backup != "controld" {
+		t.Fatal(ai)
+	}
+	if chat := plan.Route("t.me"); chat.Primary != "adguard" || chat.Backup != "" {
+		t.Fatal(chat)
+	}
+	if video := plan.Route("www.youtube.com"); video.Primary != "mullvad" || video.Backup != "" {
+		t.Fatal(video)
+	}
+	if unknown := plan.Route("unselected.example.org"); unknown.Primary != "" || unknown.Backup != "" {
+		t.Fatal(unknown)
+	}
+}
+
+func TestValidateRoutes(t *testing.T) {
+	for _, plan := range []Plan{
+		{"ai": {Provider: "auto"}}, {"ai": {Provider: "google", Backup: "google"}},
+		{"ai": {Provider: "google", Backup: "other"}}, {"ai": {Provider: "google", Backup: "auto"}},
+		{"other": {Provider: "adguard"}}, {"chat": {Backup: "google"}},
+	} {
+		if plan.Validate() == nil {
+			t.Errorf("accepted invalid plan %v", plan)
+		}
+	}
 }

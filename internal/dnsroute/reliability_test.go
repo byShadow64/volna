@@ -150,7 +150,7 @@ func TestCanceledBeforeExchange(t *testing.T) {
 func TestServerFailureDoesNotPoisonNextReply(t *testing.T) {
 	c := mock(t, providers["quad9"], nil)
 	good := c.Transport
-	s := Server{ctx: t.Context(), client: c, selectProvider: func(host string) string { return "quad9" }}
+	s := Server{ctx: t.Context(), client: c, selectRoute: func(host string) Route { return Route{Primary: "quad9"} }}
 	for _, kind := range []dns.Type{dns.TypeA, dns.TypeAAAA} {
 		q := question("discord.com", kind)
 		for _, failure := range []int{http.StatusBadGateway, http.StatusTooManyRequests, http.StatusOK} {

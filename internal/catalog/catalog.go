@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/byShadow64/volna/internal/dnsroute"
 	"github.com/byShadow64/volna/internal/netguard"
 	"github.com/byShadow64/volna/internal/profiles"
 )
@@ -63,9 +64,10 @@ var Categories = []Category{
 	},
 }
 
-var providers = []string{"google", "cloudflare", "quad9"}
+var providers = dnsroute.Providers()
 
 type Result struct {
+	Backup   string `json:"backup,omitempty"`
 	Provider string `json:"provider"`
 	Ms       int    `json:"ms"`
 	Passed   int    `json:"passed"`
@@ -83,7 +85,19 @@ func Validate(choices map[string]string) error {
 			return errors.New("Неизвестная категория DNS")
 		}
 		if provider != "auto" && !slices.Contains(providers, provider) {
-			return errors.New("Выберите автоматический подбор, Google, Cloudflare или Quad9")
+			return errors.New("Выберите автоматический подбор или DNS из списка")
+		}
+	}
+	return nil
+}
+
+// Validate accepts only resolved routes, including an empty plan for removal.
+func (p Plan) Validate() error {
+	for id, result := range p {
+		if !slices.ContainsFunc(Categories, func(c Category) bool { return c.ID == id }) ||
+			!slices.Contains(providers, result.Provider) || result.Backup == result.Provider ||
+			(result.Backup != "" && !slices.Contains(providers, result.Backup)) {
+			return errors.New("Проверьте категорию и выбор серверов DNS")
 		}
 	}
 	return nil
@@ -102,9 +116,13 @@ func (p Plan) Domains() []string {
 
 // Provider takes a DNS hostname, never a URL, IP or host:port pair.
 func (p Plan) Provider(host string) string {
+	return p.Route(host).Primary
+}
+
+func (p Plan) Route(host string) dnsroute.Route {
 	host = strings.TrimSuffix(host, ".")
 	if !netguard.ValidName(host) {
-		return ""
+		return dnsroute.Route{}
 	}
 	host = strings.ToLower(host)
 	for _, c := range Categories {
@@ -114,9 +132,9 @@ func (p Plan) Provider(host string) string {
 		}
 		for _, domain := range c.Domains {
 			if host == domain || strings.HasSuffix(host, "."+domain) {
-				return provider
+				return dnsroute.Route{Primary: provider, Backup: p[c.ID].Backup}
 			}
 		}
 	}
-	return ""
+	return dnsroute.Route{}
 }

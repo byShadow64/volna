@@ -16,7 +16,8 @@ namespace Volna
         private readonly Dictionary<string, TextBlock> answers = new Dictionary<string, TextBlock>();
         private static readonly Dictionary<string, string> providers = new Dictionary<string, string> {
             ["off"] = "Не менять", ["auto"] = "Авто", ["google"] = "Google",
-            ["cloudflare"] = "Cloudflare", ["quad9"] = "Quad9"
+            ["cloudflare"] = "Cloudflare", ["quad9"] = "Quad9",
+            ["adguard"] = "AdGuard", ["mullvad"] = "Mullvad", ["controld"] = "Control D"
         };
 
         private void SetScope(bool windows)
@@ -110,7 +111,8 @@ namespace Volna
         }
 
         private static string AnswerText(Answer result) =>
-            providers[result.provider] + " · " + result.ms + " мс · " + result.passed + "/" + result.total;
+            providers[result.provider] + " · " + result.ms + " мс · " + result.passed + "/" + result.total +
+            (String.IsNullOrEmpty(result.backup) ? "" : " · резерв " + providers[result.backup]);
 
         private void RenderDns()
         {

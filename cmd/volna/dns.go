@@ -26,7 +26,7 @@ func enableDNS(h *native.Hub, admin bool, plan catalog.Plan, scope string) (func
 	if !admin || scope != "windows" {
 		return nil, errors.New("Требуются права администратора Windows")
 	}
-	dns, err := dnsroute.Listen(plan.Provider)
+	dns, err := dnsroute.Listen(plan.Route)
 	if err != nil {
 		return nil, fmt.Errorf("не удалось открыть локальный DNS на 127.0.0.1:53: %w", err)
 	}

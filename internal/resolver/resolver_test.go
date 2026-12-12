@@ -3,7 +3,6 @@ package resolver
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -231,68 +230,48 @@ func TestNoNegativeOrZeroTTLCache(t *testing.T) {
 	}
 }
 
-type transport func(*http.Request) (*http.Response, error)
-
-func (rt transport) RoundTrip(req *http.Request) (*http.Response, error) { return rt(req) }
-
-func TestGoogleJSON(t *testing.T) {
-	const msg = `{"Status":0,"Question":[{"name":"Discord.com.","type":1}],"Answer":[
- {"name":"discord.com.","type":5,"TTL":4,"data":"alias.net."},
- {"name":"other.net.","type":1,"TTL":8,"data":"1.1.1.1"},
- {"name":"alias.net.","type":1,"TTL":58,"data":"8.8.8.8"}]}`
-	for i, body := range []string{msg, "", strings.Repeat(" ", 65<<10) + msg,
-		strings.Replace(msg, `"Status":0`, `"Status":3`, 1),
-		strings.Replace(msg, `"Status":0`, `"TC":true,"Status":0`, 1),
-		strings.Replace(msg, "Discord.com.", "wrong.net.", 1),
-		strings.Replace(msg, "alias.net.", "discord.com.", 1),
-		strings.Replace(msg, "8.8.8.8", "::1", 1),
-	} {
-		t.Run(fmt.Sprint(i), func(t *testing.T) {
-			client := &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
-				if req.URL.String() != "https://dns.google/resolve?name=discord.com&type=1" || req.Method != "GET" {
-					t.Fatal(req)
-				}
-				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
-			})}
-			a := query(t.Context(), client, "discord.com", typeA)
-			if i == 0 {
-				if len(a.ips) != 1 || a.ips[0].String() != "8.8.8.8" || a.ttl != 4*time.Second {
-					t.Fatal(a)
-				}
-			} else if len(a.ips) != 0 {
-				t.Fatal(a)
-			}
-		})
+func TestSecureProfileUsesCancellableDoH(t *testing.T) {
+	// Exercise the real provider path without sending a query. dnsroute
+	// validates the provider and hostname before checking cancellation.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, r := range []*Resolver{New(true), WithLookup(nil)} {
+		ips, ttl, err := r.lookup(ctx, "discord.com")
+		if !r.secure || len(ips) != 0 || ttl != 0 || err != context.Canceled {
+			t.Fatalf("secure path: addresses %v, TTL %v, error %v", ips, ttl, err)
+		}
 	}
 }
 
-func TestParallelDNS(t *testing.T) {
-	for _, fail := range []bool{false, true} {
-		var lookups atomic.Int32
-		d := dnsClient{client: &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
-			lookups.Add(1)
-			if fail {
-				return nil, errors.New("mock unavailable")
-			}
-			kind := req.URL.Query().Get("type")
-			ip := "8.8.8.8"
-			if kind == "28" {
-				ip = "2606:4700:4700::1111"
-			}
-			body := fmt.Sprintf(`{"Status":0,"Question":[{"name":"discord.com.","type":%s}],"Answer":[{"name":"discord.com.","type":%s,"TTL":5,"data":"%s"}]}`, kind, kind, ip)
-			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
-		})}}
-		r := New(true)
-		r.lookup = d.lookup
-		ips, _, err := r.resolve(t.Context(), "discord.com", nil)
-		if lookups.Load() != 2 {
-			t.Fatal(lookups.Load())
+func TestSecureLookupFailureAndRecovery(t *testing.T) {
+	// DNS packet validation is covered by dnsroute. Check the browser layer
+	// never dials on failure, never leaks provider errors, and retries another
+	// encrypted lookup before using either address family.
+	var calls atomic.Int32
+	v4 := netip.MustParseAddr("8.8.8.8")
+	v6 := netip.MustParseAddr("2606:4700:4700::1111")
+	r := WithLookup(func(ctx context.Context, host string) ([]netip.Addr, time.Duration, error) {
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) > 2*time.Second || host != "discord.com" {
+			t.Errorf("unexpected lookup parameters: %s %v", host, deadline)
 		}
-		if fail && !errors.Is(err, errDNS) {
-			t.Fatal(err)
+		if calls.Add(1) == 1 {
+			return nil, 0, errors.New("private provider details")
 		}
-		if !fail && (err != nil || len(ips) != 2) {
-			t.Fatalf("%v %v", ips, err)
+		return []netip.Addr{v6, v4}, 4 * time.Second, nil
+	})
+	r.proxy = withoutProxy().proxy
+	r.dial = func(context.Context, string, string) (net.Conn, error) {
+		t.Error("attempted to dial after encrypted lookup failed")
+		return nil, errDial
+	}
+	if conn, err := r.Dial(t.Context(), "Discord.COM"); conn != nil || err != errDNS || calls.Load() != 1 {
+		t.Fatalf("failed lookup: connection %v, error %v, lookups %d", conn, err, calls.Load())
+	}
+	for i := range 2 {
+		ips, cached, err := r.resolve(t.Context(), "discord.com", nil)
+		if err != nil || !slices.Equal(ips, []netip.Addr{v4, v6}) || cached != (i == 1) || calls.Load() != 2 {
+			t.Fatalf("recovery: addresses %v, cached %v, error %v, lookups %d", ips, cached, err, calls.Load())
 		}
 	}
 }

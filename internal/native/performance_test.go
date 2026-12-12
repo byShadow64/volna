@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/byShadow64/volna/internal/catalog"
+	"github.com/byShadow64/volna/internal/dnsroute"
 	"github.com/byShadow64/volna/internal/profiles"
 )
 
@@ -31,7 +32,7 @@ func BenchmarkHub(b *testing.B) {
 	if workers := runtime.GOMAXPROCS(0); workers > cap(h.slots) {
 		h.slots = make(chan struct{}, workers)
 	}
-	h.newDNSDialer = func(string) dialer {
+	h.newDNSDialer = func(dnsroute.Route) dialer {
 		return testDial(func(context.Context, string) (net.Conn, error) {
 			return nil, errors.New("offline")
 		})

@@ -119,3 +119,51 @@ func TestExitAfterStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestInitRetryIsBounded(t *testing.T) {
+	other := errors.New("other error")
+	for _, tc := range []struct {
+		name          string
+		first, second error
+		calls         int
+		want          error
+	}{
+		{"normal", nil, nil, 1, nil},
+		{"transient", ErrDLLInit, nil, 2, nil},
+		{"persistent", ErrDLLInit, ErrDLLInit, 2, ErrDLLInit},
+		{"new failure", ErrDLLInit, other, 2, other},
+		{"other", other, nil, 1, other},
+		{"failed cleanup", errors.Join(ErrDLLInit, other), nil, 1, other},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			n := 0
+			err := WithInitRetry(t.Context(), func() error {
+				n++
+				if n == 1 {
+					return tc.first
+				}
+				return tc.second
+			})
+			if n != tc.calls || !errors.Is(err, tc.want) {
+				t.Fatalf("calls=%d, error=%v", n, err)
+			}
+		})
+	}
+}
+
+func TestCancelInitRetry(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	n := 0
+	launch := func() error {
+		n++
+		cancel()
+		return ErrDLLInit
+	}
+	for range 2 {
+		if !errors.Is(WithInitRetry(ctx, launch), context.Canceled) || n != 1 {
+			t.Fatal("cancellation did not prevent launch")
+		}
+	}
+}

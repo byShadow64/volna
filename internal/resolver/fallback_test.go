@@ -5,11 +5,8 @@ package resolver
 import (
 	"context"
 	"errors"
-	"io"
 	"net"
-	"net/http"
 	"net/netip"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -115,25 +112,33 @@ func TestImmediateRefusalSkipsStagger(t *testing.T) {
 	})
 }
 
-func TestGoogleJSONDelayedAAAA(t *testing.T) {
+func TestSecurePartialAnswerExpiresOnProviderTTL(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		const body = `{"Status":0,"Question":[{"name":"discord.com.","type":1}],"Answer":[{"name":"discord.com.","type":1,"TTL":30,"data":"8.8.8.8"}]}`
-		done := make(chan struct{})
-		d := dnsClient{client: &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
-			if req.URL.Query().Get("type") == "28" {
-				<-req.Context().Done()
-				close(done)
-				return nil, req.Context().Err()
+		// A stalled family gives a partial answer with a short TTL. The next
+		// complete answer can carry an even shorter TTL from an alias.
+		v4 := netip.MustParseAddr("8.8.8.8")
+		v6 := netip.MustParseAddr("2606:4700:4700::1111")
+		var calls atomic.Int32
+		r := WithLookup(func(context.Context, string) ([]netip.Addr, time.Duration, error) {
+			if calls.Add(1) == 1 {
+				return []netip.Addr{v4}, 5 * time.Second, nil
 			}
-			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
-		})}}
-		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-		defer cancel()
-		ips, ttl, err := d.lookup(ctx, "discord.com")
-		<-done
-		if err != nil || len(ips) != 1 || ips[0].String() != "8.8.8.8" || ttl != 5*time.Second || ctx.Err() != nil {
-			t.Fatal(ips, ttl, err)
+			return []netip.Addr{v4, v6}, time.Second, nil
+		})
+		check := func(wantCalls int32, wantIPs int) {
+			t.Helper()
+			ips, _, err := r.resolve(t.Context(), "discord.com", nil)
+			if err != nil || len(ips) != wantIPs || calls.Load() != wantCalls {
+				t.Fatalf("addresses %v, error %v, lookups %d, want %d", ips, err, calls.Load(), wantCalls)
+			}
 		}
+		check(1, 1)
+		time.Sleep(5*time.Second - time.Millisecond)
+		check(1, 1)
+		time.Sleep(time.Millisecond)
+		check(2, 2)
+		time.Sleep(time.Second)
+		check(3, 2)
 	})
 }
 

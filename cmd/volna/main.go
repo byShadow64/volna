@@ -124,17 +124,26 @@ func run() error {
 			if !admin {
 				return nil, errors.New("Требуются права администратора")
 			}
-			if err := checkConflict(); err != nil {
-				return nil, err
-			}
 			args, err := sel.Args()
 			if err != nil {
 				return nil, err
 			}
-			if err := bundle.Verify(engine); err != nil {
-				return nil, errors.New("Файлы движка изменены. Повторите установку")
+			var process *runner.Process
+			err = runner.WithInitRetry(ctx, func() error {
+				if err := checkConflict(); err != nil {
+					return err
+				}
+				if err := bundle.Verify(engine); err != nil {
+					return errors.New("Файлы движка изменены. Повторите установку")
+				}
+				var problem error
+				process, problem = runner.Start(ctx, engine, args)
+				return problem
+			})
+			if err != nil {
+				return nil, err
 			}
-			return runner.Start(ctx, engine, args)
+			return process, nil
 		},
 	}
 	core := panel.Panel{
