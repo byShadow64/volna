@@ -14,7 +14,7 @@ function Test-UpdateFiles([Reflection.Assembly]$Assembly) {
     $model.GetField('Core').SetValue($payload, [IO.File]::ReadAllBytes($sourceCore))
 
     $sandbox = Join-Path ([IO.Path]::GetTempPath()) ('Volna test ' + [Guid]::NewGuid().ToString('N'))
-    $root = Join-Path $sandbox 'install'
+    $root = [IO.Path]::Combine($sandbox, 'install')
     $appDir = Join-Path $root 'app'
     $exe = Join-Path $root 'Volna.exe'
     $core = Join-Path $appDir 'Volna.Core.exe'
@@ -28,7 +28,7 @@ function Test-UpdateFiles([Reflection.Assembly]$Assembly) {
 
     function Assert-UpdateBlocked([string]$Folder) {
         $blocked = $false
-        try { $null = $install.Invoke($null, @($Folder, $payload)) }
+        try { $null = $install.Invoke($null, @($Folder.PSObject.BaseObject, $payload.PSObject.BaseObject)) }
         catch {
             $cause = $_.Exception.GetBaseException()
             if ($cause -isnot [IO.IOException] -and $cause -isnot [UnauthorizedAccessException] -and
@@ -81,7 +81,7 @@ function Test-UpdateFiles([Reflection.Assembly]$Assembly) {
             throw 'Rollback left unexpected files.'
         }
 
-        $null = $install.Invoke($null, @($root, $payload))
+        $null = $install.Invoke($null, @($root.PSObject.BaseObject, $payload.PSObject.BaseObject))
         if ($child.HasExited) { throw 'Installer terminated the original process.' }
         if ((Get-ImageDigest $exe) -ne (Get-ImageDigest $source) -or
             (Get-ImageDigest $core) -ne (Get-ImageDigest $sourceCore)) {
@@ -90,7 +90,7 @@ function Test-UpdateFiles([Reflection.Assembly]$Assembly) {
         $child.StandardInput.Close()
         if (-not $child.WaitForExit(10000)) { throw 'The original process did not exit.' }
 
-        $null = $cleanup.Invoke($null, @($root))
+        $null = $cleanup.Invoke($null, @($root.PSObject.BaseObject))
         if ([IO.File]::ReadAllText($keep) -ne 'unrelated backup' -or
             [IO.Directory]::GetFiles($root).Length -ne 2 -or [IO.Directory]::GetFiles($appDir).Length -ne 1) {
             throw 'Cleanup did not preserve exactly the expected files.'
@@ -98,7 +98,7 @@ function Test-UpdateFiles([Reflection.Assembly]$Assembly) {
 
         # A foreign receipt must not trigger deletion or be overwritten.
         [IO.File]::WriteAllText($marker, 'not a Volna receipt')
-        $null = $cleanup.Invoke($null, @($root))
+        $null = $cleanup.Invoke($null, @($root.PSObject.BaseObject))
         if ([IO.File]::ReadAllText($keep) -ne 'unrelated backup' -or
             [IO.File]::ReadAllText($marker) -ne 'not a Volna receipt') {
             throw 'Unowned files were changed during cleanup.'

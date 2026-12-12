@@ -156,6 +156,29 @@ def playback(context, results, pac=None):
         page.close()
 
 
+def discord_gateway(context, results, label):
+    page = context.new_page()
+    try:
+        # A public, unauthenticated gateway hello. Never identify or join a server.
+        hello = page.evaluate("""() => new Promise(resolve => {
+            const ws = new WebSocket("wss://gateway.discord.gg/?v=10&encoding=json");
+            const done = ok => { clearTimeout(timer); ws.close(); resolve(ok); };
+            const timer = setTimeout(() => done(false), 9000);
+            ws.onmessage = event => {
+                try {
+                    const msg = JSON.parse(event.data);
+                    done(msg.op === 10 && msg.d.heartbeat_interval > 0);
+                } catch { done(false); }
+            };
+            ws.onerror = () => done(false);
+        })""")
+        results.record(label, hello, "Gateway HELLO without login")
+    except BrowserError as error:
+        results.record(label, False, type(error).__name__)
+    finally:
+        page.close()
+
+
 def browser_check(results, pac):
     if not re.fullmatch(r"http://127[.]0[.]0[.]1:[1-9][0-9]{0,4}/volna[.]pac", pac):
         raise RuntimeError("Invalid PAC URL")
@@ -188,27 +211,7 @@ def browser_check(results, pac):
                 finally:
                     page.close()
 
-            page = context.new_page()
-            try:
-                # A public, unauthenticated gateway hello. Never identify or join a server.
-                hello = page.evaluate("""() => new Promise(resolve => {
-                    const ws = new WebSocket("wss://gateway.discord.gg/?v=10&encoding=json");
-                    const done = ok => { clearTimeout(timer); ws.close(); resolve(ok); };
-                    const timer = setTimeout(() => done(false), 9000);
-                    ws.onmessage = event => {
-                        try {
-                            const msg = JSON.parse(event.data);
-                            done(msg.op === 10 && msg.d.heartbeat_interval > 0);
-                        } catch { done(false); }
-                    };
-                    ws.onerror = () => done(false);
-                })""")
-                results.record("Discord WebSocket", hello, "Gateway HELLO without login")
-            except BrowserError as error:
-                results.record("Discord WebSocket", False, type(error).__name__)
-            finally:
-                page.close()
-
+            discord_gateway(context, results, "Discord WebSocket")
             playback(context, results, pac)
         finally:
             browser.close()
@@ -321,6 +324,79 @@ def tune(session, results, params):
         raise RuntimeError("Auto-selected profile could not be stopped")
 
 
+def system_media(results):
+    # Separate the public Discord handshake from a strictly local media test.
+    # No account, external peer, real microphone, camera, STUN or TURN server.
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="msedge", headless=True, chromium_sandbox=True)
+        try:
+            context = browser.new_context()
+            discord_gateway(context, results, "System / Discord WebSocket")
+            page = context.new_page()
+            try:
+                stats = page.evaluate("""async () => {
+                    const a = new RTCPeerConnection({iceServers: []});
+                    const b = new RTCPeerConnection({iceServers: []});
+                    const sound = new AudioContext();
+                    const out = sound.createMediaStreamDestination();
+                    const tone = sound.createOscillator();
+                    tone.connect(out);
+                    tone.start();
+                    const canvas = document.createElement('canvas');
+                    canvas.width=160; canvas.height=90;
+                    const ctx = canvas.getContext("2d");
+                    let frame=0;
+                    const paint = setInterval(() => {
+                        ctx.fillStyle = (++frame % 2) ? '#1988aa' : '#4ddd80';
+                        ctx.fillRect(0,0,160,90);
+                    }, 65);
+                    const stream = canvas.captureStream(15);
+                    const wait = n => new Promise(resolve => setTimeout(resolve, n));
+                    async function description(pc, offer) {
+                        await pc.setLocalDescription(offer);
+                        for (let n=0; n<40 && pc.iceGatheringState!=="complete"; n++) await wait(50);
+                        return pc.localDescription;
+                    }
+                    try {
+                        await sound.resume();
+                        a.addTrack(out.stream.getAudioTracks()[0]);
+                        a.addTrack(stream.getVideoTracks()[0]);
+                        const sink = document.createElement('video');
+                        sink.muted = true; sink.autoplay = true;
+                        sink.srcObject = new MediaStream();
+                        b.ontrack = e => sink.srcObject.addTrack(e.track);
+                        await b.setRemoteDescription(await description(a,await a.createOffer()));
+                        await a.setRemoteDescription(await description(b,await b.createAnswer()));
+                        let audio=0, video=0, udp=false;
+                        for (let n=0;n<40;n++) {
+                            await wait(250);
+                            const stats = await b.getStats();
+                            for (const r of stats.values()) {
+                                if (r.type==="inbound-rtp" && r.kind==="audio" && r.totalAudioEnergy>0)
+                                    audio=r.packetsReceived;
+                                if (r.type==="inbound-rtp" && r.kind==="video") video=r.framesDecoded||0;
+                                if (r.type==="candidate-pair" && r.state==="succeeded" && r.nominated)
+                                    udp=stats.get(r.localCandidateId)?.protocol==="udp";
+                            }
+                            if (audio>=50 && video>=20 && udp) break;
+                        }
+                        return {audio, video, udp};
+                    } finally {
+                        clearInterval(paint); tone.stop(); a.close(); b.close();
+                        stream.getTracks().forEach(t=>t.stop());
+                        await sound.close();
+                    }
+                }""")
+                passed = stats["audio"] >= 50 and stats["video"] >= 20 and stats["udp"]
+                results.record("System / local WebRTC", passed,
+                               f"UDP={stats['udp']}, {stats['audio']} audio packets, {stats['video']} decoded frames. "
+                               "Local peers only, no Discord call.")
+            except BrowserError as error:
+                results.record("System / local WebRTC", False, type(error).__name__)
+        finally:
+            browser.close()
+
+
 def system_profile(session, results):
     """Use only the published app's normal installer and start/stop controls."""
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
@@ -341,6 +417,9 @@ def system_profile(session, results):
         if checked["active"] != params or checked["measurements"][-1]["profile"] != params["profile"]:
             raise RuntimeError("System profile stopped during HTTPS checks")
         capture(results, "System", checked)
+        system_media(results)
+        if session.perform("state")["active"] != params:
+            raise RuntimeError("System profile stopped during media checks")
     finally:
         if session.perform("stop")["active"]:
             raise RuntimeError("System profile remained active")

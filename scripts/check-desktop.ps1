@@ -400,6 +400,7 @@ try {
     }
 } catch {
     # Preserve the nested exception, including any XAML line and position.
+    Write-Host $_.ScriptStackTrace
     throw $_.Exception.ToString()
 } finally {
     try {
