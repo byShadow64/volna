@@ -28,13 +28,13 @@
   <img src="docs/panel-en.png" width="100%" alt="Volna overview with service selection and network checks">
 </picture>
 
-[Latest release notes](https://github.com/byShadow64/volna/releases/latest) · [What changed in 0.2.4](CHANGELOG.md) · [0.2.2 audit results](https://github.com/byShadow64/volna/blob/v0.2.2/docs/AUDIT-0.2.2.md)
+[Latest release notes](https://github.com/byShadow64/volna/releases/latest) · [What changed in 0.2.5](CHANGELOG.md) · [0.2.2 audit results](https://github.com/byShadow64/volna/blob/v0.2.2/docs/AUDIT-0.2.2.md)
 
 ## Quick start
 
 Volna supports Windows 10 x64 (version 1903 or later) and Windows 11 x64. You need .NET Framework 4.8 or 4.8.1.
 
-1. Download `Volna-0.2.4-windows-amd64.zip` and `SHA256SUMS.txt` from the [latest release](https://github.com/byShadow64/volna/releases/latest). [Verify the ZIP file’s SHA-256 checksum](SECURITY.md#установка-и-права). The executables are unsigned.
+1. Download `Volna-0.2.5-windows-amd64.zip` and `SHA256SUMS.txt` from the [latest release](https://github.com/byShadow64/volna/releases/latest). [Verify the ZIP file’s SHA-256 checksum](SECURITY.md#установка-и-права). The executables are unsigned.
 2. **Extract the entire ZIP** into a new folder. Keep `Volna.exe` next to the `app` folder. When you open `Volna.exe`, Windows asks for administrator privileges. Choose **No** for a separate browser window, or hold **Shift** while opening Volna to skip the prompt. Choose **Yes** for [System mode](#system-mode) or Windows DNS rules.
 3. To switch between **Russian** and **English**, open **? → Settings & help → Language**.
 4. On the **Overview** tab, choose **Browser**. YouTube and Discord are selected by default. Turn on **AI** if you want to include AI services, then click **Auto-tune**. To start manually, choose a profile and click **Enable**. Hover over the profile to see its description.
@@ -92,11 +92,17 @@ The proxy auto-configuration (PAC) script sends requests for selected domains th
 
 Choose **Browser** for a separate browser window or **System** for Windows applications. Install the engine first if you plan to use System mode. Click **Auto-tune**. Connections may drop briefly during testing.
 
+### Repeating auto-tune
+
+If you repeat auto-tune within 10 minutes of a successful full evaluation, Volna first checks the current connection. Each URL must respond successfully three times with stable latency. If all checks pass, the current profile and DNS stay in place without restarting. This takes 18 HTTPS requests with all three services selected.
+
+A missed response, a significant increase in latency or a change to the network, mode, services or DNS categories under test triggers a full evaluation. To request one immediately, hold **Shift** and click **Auto-tune**. Active DNS rules are preserved during a full evaluation too. These checks run on request. Volna keeps the result in memory for the current session and does not store a network name.
+
 ### How Volna selects DNS providers
 
 By default, Volna compares your system DNS resolver with nine providers across all five categories, including AI. The DNS categories are independent of the service switches on **Overview**. To narrow the search, select categories and providers on the **DNS by category** tab. If you choose a provider manually, Volna tests only that provider for the category. Turn off **Tune DNS** to test profiles alone.
 
-- Volna looks up two test hostnames per category in each of two rounds. A provider must return usable addresses for all four queries to qualify. Auto-tune skips unreliable providers.
+- Volna looks up two test hostnames per category in each of two rounds. A provider must return usable addresses for all four queries to qualify. Auto-tune skips unreliable providers. If either hostname takes at least 60 ms and 25% longer to resolve than with system DNS in both rounds, the provider is excluded from automatic selection, including as a backup.
 - If the system resolver misses a query or returns an unusable address, Volna looks for a reliable alternative. If all system queries succeed, a replacement must be at least 25% and 20 ms faster in both rounds.
 - If Volna changes DNS for a selected service, it compares HTTPS results for the selected services before and after the change. If results get worse, it restores the previous rules. Auto-tune preserves DNS settings that are already active. Click **Stop** to start from scratch.
 - If no profile improves the connection, confirmed DNS improvements stay active until you stop Volna. If you cancel, Volna tries to restore the initial configuration. See the **DNS by category** tab for individual results.
@@ -107,10 +113,10 @@ DNS selection applies only to sites in the [domain catalog](internal/catalog/cat
 
 For YouTube and Discord, Volna requests the home page and an image. For AI, it checks `chatgpt.com` and `claude.ai`. These HTTPS checks cover only the services you select. Volna sends no cookies and does not sign in to your accounts. If no profile was active, Volna can reuse a successful post-DNS check. With all three services selected, this saves 18 HTTPS requests.
 
-1. Volna pauses the current profile, tests a direct connection and then tests each profile in the selected mode. It makes three attempts per URL.
+1. Volna measures the active connection before pausing the profile. It then tests a direct connection and each profile in the selected mode. It makes three attempts per URL.
 2. For each service, Volna chooses a route based on reachability, the proportion of successful requests and response time. Some services may keep a direct connection.
 3. Volna repeats the direct test and tests the combined routes, making five attempts per URL in each test. It also checks the previous profile if that profile handled any of the selected services.
-4. Volna saves the combination only if the changed route performs better than both direct tests and, where applicable, the previous profile. It restores the previous mode if you cancel, reliability drops or the new combination shows no improvement.
+4. Volna saves the combination only if the changed route performs better than both direct tests and, where applicable, the previous profile. Volna also compares the final combination against the working connection measured at the start. It restores the previous mode if you cancel, reliability drops or the new combination shows no improvement.
 
 For a previously unreachable URL, at least 2 of 3 attempts must succeed in the first round and 4 of 5 in the confirmation round. To qualify on speed alone, a profile must complete every request successfully. Volna calculates the median response time for each URL and averages those medians for the service. That average must fall by at least 25% and 60 ms. If the success rate drops for any URL, Volna restores the previous profile. See the [selection criteria](internal/tune/tune.go) for details.
 

@@ -1,37 +1,37 @@
-[**Волна 0.2.4 · Windows x64**](https://github.com/byShadow64/volna/releases/download/v0.2.4/Volna-0.2.4-windows-amd64.zip) · [SHA-256](https://github.com/byShadow64/volna/releases/download/v0.2.4/SHA256SUMS.txt) · [English guide](https://github.com/byShadow64/volna/blob/v0.2.4/README.en.md)
+[**Волна 0.2.5 · Windows x64**](https://github.com/byShadow64/volna/releases/download/v0.2.5/Volna-0.2.5-windows-amd64.zip) · [SHA-256](https://github.com/byShadow64/volna/releases/download/v0.2.5/SHA256SUMS.txt) · [English guide](https://github.com/byShadow64/volna/blob/v0.2.5/README.en.md)
 
-### Что изменилось
+### Повторная автонастройка
 
-- Когда доступна новая версия, в верхней панели появляется **Обновить**. Индикатор закреплён в углу значка **?**. Перед перезапуском Волна показывает номер выпуска и запрашивает подтверждение.
-- При запуске от администратора включите **? → Обновления → Автопроверка**, чтобы получать уведомления о новых версиях. Установка требует подтверждения и выполняется без повышения прав.
-- Тема сохраняется между запусками. Длинные строки в результатах проверок переносятся. Окно учитывает масштаб Windows и свободное место над панелью задач.
-- После изменения списка сервисов Волна скрывает устаревшие рекомендации. Одинаковые советы по подключению объединены. Текст ошибки можно скопировать из уведомления.
-- После **Авто для всех** на вкладке DNS видны число выбранных категорий и ссылка на кнопки применения. При смене языка результаты проверки сохраняются.
+В течение 10 минут после успешного полного подбора нажмите **Автонастройка** ещё раз. Волна проверит каждый адрес трижды. Если все ответы получены и задержки стабильны, подключение продолжит работать без перезапуска. Для трёх выбранных сервисов это 18 HTTPS-запросов.
 
-### Как установить
+При потере ответа, заметном замедлении или смене сети Волна выполнит полный подбор. Для принудительного полного подбора удерживайте **Shift** и нажмите **Автонастройка**. Во время полного подбора возможны краткие разрывы.
 
-**В версиях 0.2.1–0.2.3** удерживайте **Shift** при открытии Волны. Нажмите **? → Обновления → Проверить**, при необходимости **Загрузить**, дождитесь загрузки и выберите **× → Остановить и закрыть**. Снова откройте Волну. Кнопка **Обновить** появится в 0.2.4, когда выйдет следующая версия.
+### Стабильность
 
-Для ручной установки сверьте SHA-256 и распакуйте архив целиком в новую папку. Исполняемые файлы без цифровой подписи.
+- При выборе профиля Волна учитывает исходное качество связи, потери на самом нестабильном адресе и худшее время отклика. Повторный запуск того же профиля сохраняет открытые соединения.
+- Если DNS в двух раундах заметно замедляет один из сайтов категории, автоматический подбор исключает такой сервер из основного и резервного вариантов.
+- В Windows одновременные повторы одного DNS-запроса могут получить уже ожидаемый ответ. В браузере при смене IP-адреса сайта Волна может сразу использовать свежий адрес из параллельного запроса.
 
-[Руководство](https://github.com/byShadow64/volna/blob/v0.2.4/README.md) · [История версий](https://github.com/byShadow64/volna/blob/v0.2.4/CHANGELOG.md)
+**Для обновления с 0.2.4** откройте **? → Обновления → Проверить**. Нажмите **Обновить** и подтвердите перезапуск. При ручной установке сверьте SHA-256 и распакуйте весь архив в новую папку. Исполняемые файлы без цифровой подписи.
+
+[Руководство](https://github.com/byShadow64/volna/blob/v0.2.5/README.md) · [Критерии подбора и тесты](https://github.com/byShadow64/volna/blob/v0.2.5/docs/ARCHITECTURE.md) · [История версий](https://github.com/byShadow64/volna/blob/v0.2.5/CHANGELOG.md)
 
 ---
 
-[**Download Volna 0.2.4 for Windows x64**](https://github.com/byShadow64/volna/releases/download/v0.2.4/Volna-0.2.4-windows-amd64.zip) · [Checksums](https://github.com/byShadow64/volna/releases/download/v0.2.4/SHA256SUMS.txt)
+[**Download Volna 0.2.5 for Windows x64**](https://github.com/byShadow64/volna/releases/download/v0.2.5/Volna-0.2.5-windows-amd64.zip) · [Checksums](https://github.com/byShadow64/volna/releases/download/v0.2.5/SHA256SUMS.txt)
 
-### Changes
+### Repeat auto-tune
 
-- The **Update** button appears in the header when a new release is available. The indicator stays in the corner of the help icon. The confirmation dialog shows the target version before restart.
-- If running as administrator, enable **? → Updates → Auto-check** to get release notifications. Installation requires confirmation and runs with standard privileges.
-- Volna remembers the theme. Long results wrap in narrow windows. Window sizing accounts for Windows scaling and the taskbar.
-- Changing the selected services hides stale recommendations. Repeated connection tips are grouped together. You can copy error messages from the notification bar.
-- After selecting automatic DNS for all categories, you can see the number of selected categories and jump to the apply controls. Switching languages preserves DNS test results.
+Click **Auto-tune** again within 10 minutes of a successful full evaluation. Volna checks each URL three times. If all requests succeed with stable latency, the connection stays active without restarting. With all three services selected, this takes 18 HTTPS requests.
 
-### Installation
+A missed response, a significant slowdown or a network change triggers a full evaluation. Hold **Shift** and click **Auto-tune** to force a full evaluation. Connections may drop briefly during a full evaluation.
 
-**From 0.2.1–0.2.3**, hold **Shift** while opening Volna. Click **? → Updates → Check**, then **Download** if prompted. Wait for the download to finish, choose **× → Stop and exit**, then reopen Volna. The new **Update** button will appear in 0.2.4 when a later version becomes available.
+### Reliability
 
-To install manually, verify the SHA-256 checksum and extract the entire archive into a new folder. The executables are unsigned.
+- Profile selection considers initial connection quality, losses on the least reliable endpoint and worst response time. Starting the same profile again preserves open connections.
+- If a DNS provider slows down either test hostname in both rounds, auto-tune excludes it from both primary and backup choices.
+- In Windows, concurrent retries for the same DNS query can share a pending response. In browser mode, pending connections can use a fresh address from another lookup when the site's IP address changes.
 
-[English guide](https://github.com/byShadow64/volna/blob/v0.2.4/README.en.md) · [Report an issue](https://github.com/byShadow64/volna/issues/new?template=troubleshooting-en.yml)
+**From 0.2.4**, open **? → Updates → Check**, click **Update** and confirm the restart. To install manually, verify the SHA-256 checksum and extract the entire archive into a new folder. The executables are unsigned.
+
+[English guide](https://github.com/byShadow64/volna/blob/v0.2.5/README.en.md) · [Report an issue](https://github.com/byShadow64/volna/issues/new?template=troubleshooting-en.yml)
