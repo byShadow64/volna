@@ -217,7 +217,7 @@ def browser_check(results, pac):
             browser.close()
 
 
-def dns_recovery(results, pac):
+def dns_recovery(results, pac, manual=None):
     """Fail name resolution only inside two isolated Edge instances.
 
     The second instance gets the exact same DNS failure plus the real PAC.
@@ -225,7 +225,7 @@ def dns_recovery(results, pac):
     """
     if not re.fullmatch(r"http://127[.]0[.]0[.]1:[1-9][0-9]{0,4}/volna[.]pac", pac):
         raise RuntimeError("Missing DNS-only PAC URL")
-    hosts = ("chatgpt.com", "www.youtube.com", "discord.com", "github.com", "store.steampowered.com")
+    hosts = manual or ("chatgpt.com", "www.youtube.com", "discord.com", "github.com", "store.steampowered.com")
     rules = ",".join(f"MAP {host} ~NOTFOUND" for host in hosts)
     failed = set()
     with sync_playwright() as pw:
@@ -238,6 +238,7 @@ def dns_recovery(results, pac):
             try:
                 context = browser.new_context()
                 for host in hosts:
+                    label = f"Manual DNS / {manual[host]} / {host}" if manual else f"Simulated DNS failure / {host}"
                     page = context.new_page()
                     try:
                         response = page.goto(f"https://{host}/robots.txt", wait_until="commit", timeout=12000)
@@ -246,19 +247,40 @@ def dns_recovery(results, pac):
                             routed = addr.get("ipAddress") == "127.0.0.1" and addr.get("port") == urlsplit(pac).port
                             original = urlsplit(response.url).hostname == host
                             ok = host in failed and routed and original and response.ok
-                            results.record(f"Simulated DNS failure / {host}", ok,
+                            results.record(label, ok,
                                            f"Direct DNS failed={host in failed}, DNS-only PAC={routed}, "
                                            f"original site={original}, HTTP {response.status}")
                     except BrowserError as error:
                         if not enabled and "ERR_NAME_NOT_RESOLVED" in str(error):
                             failed.add(host)
                         if enabled:
-                            results.record(f"Simulated DNS failure / {host}", False,
+                            results.record(label, False,
                                            f"Direct DNS failed={host in failed}, {type(error).__name__}")
                     finally:
                         page.close()
             finally:
                 browser.close()
+
+
+def manual_dns_recovery(session, results):
+    # No automatic fallback or browser profile. Each operator must serve its
+    # own category, including when Edge cannot resolve the test name itself.
+    routes = {"ai": ("chatgpt.com", "libredns"), "video": ("www.youtube.com", "dnssb"),
+              "chat": ("discord.com", "uncensored")}
+    choices = {category: provider for category, (_, provider) in routes.items()}
+    active = session.perform("dns", scope="browser", dns=choices)
+    if not active["dns"]:
+        results.record("Manual DNS", False, "Could not apply all three categories")
+        return
+    try:
+        if active["active"] or active["scope"] != "browser" or any(
+                row.get("backup") for row in active["dns"].values()) or {
+                    k: v["provider"] for k, v in active["dns"].items()} != choices:
+            raise RuntimeError("Unexpected manual DNS route")
+        dns_recovery(results, active["pac"], dict(routes.values()))
+    finally:
+        if session.perform("dns-off")["dns"]:
+            raise RuntimeError("Manual DNS was not removed")
 
 
 def windows_dns(session, results):
@@ -487,6 +509,8 @@ def run():
                 dns_recovery(results, dns_only["pac"])
                 if session.perform("dns-off")["dns"]:
                     raise RuntimeError("DNS was not removed")
+                if "pings" in initial:
+                    manual_dns_recovery(session, results)
         stopped = session.perform("stop")
         if stopped["active"] or stopped["pac"] or stopped["dns"]:
             raise RuntimeError("Profile was not removed")
