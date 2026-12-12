@@ -1,6 +1,6 @@
 # Аудит Волны 0.2.8
 
-12 декабря 2026 · Windows x64 · [Исходная версия](https://github.com/byShadow64/volna/tree/v0.2.8) · [Изменения в 0.2.9](https://github.com/byShadow64/volna/compare/v0.2.8...v0.2.9) · [English summary](#english-summary)
+12 декабря 2026 · Windows x64 · [Исходная версия](https://github.com/byShadow64/volna/tree/v0.2.8) · [Изменения в 0.2.9](https://github.com/byShadow64/volna/compare/v0.2.8...v0.2.9) · [Краткий отчёт в PDF](Volna-0.2.9-checks.pdf) · [English summary](#english-summary)
 
 **Рекомендация — обновиться до [0.2.9](https://github.com/byShadow64/volna/releases/tag/v0.2.9).** Наибольший риск в 0.2.8 связан с восстановлением DNS и сетевого профиля после сбоя, а также с заменой файлов при двух запущенных копиях. Исправления внесены в ядро, окно и процедуру выпуска.
 
@@ -51,6 +51,34 @@
 | Discord | Получен Gateway HELLO без входа. Между локальными участниками WebRTC по UDP декодировано 61 звуковой и 20 видеокадров. Реального звонка в Discord не было. |
 | YouTube | Сайт и изображения ответили. С Волной и при прямом подключении проигрыватель потребовал проверку человека. Загрузку медиаданных подтвердить не удалось. |
 
+## Проверка после публикации 0.2.9
+
+[Выпуск из тега](https://github.com/byShadow64/volna/actions/runs/49018735621) и повторная локальная сборка из чистой копии тега дали одинаковый ZIP. Сверены скачанные с GitHub архив, файл контрольных сумм и оба исполняемых файла. В отдельном запуске из тега с детектором гонок снова прошли все 828 тестов и подтестов. Покрытие составило 85,1%.
+
+| Файл | SHA-256 |
+| --- | --- |
+| `Volna-0.2.9-windows-amd64.zip` | `6614a0c70627fe361080f0700cb60864793cc6c56753638b730f9bede11937e6` |
+| `Volna.exe` | `5e548155fb1f4570d0306ac954bb3ef26bd677e230991af4e1f73e5ecdd14ab1` |
+| `app/Volna.Core.exe` | `631b801f47ffdb3de47165238f3a41e997bc2134da2a6e197fb6905b14ed8b49` |
+
+Установку поверх предыдущей версии проверили на пяти отдельных машинах Windows. В каждом случае старый процесс завершился, хеши обоих файлов совпали с выпуском, открылось окно версии 0.2.9 и запустилось новое ядро.
+
+| Исходная версия | Проверка перехода на 0.2.9 |
+| --- | --- |
+| [0.2.4](https://github.com/byShadow64/volna/actions/runs/49019068018) | Прошла |
+| [0.2.5](https://github.com/byShadow64/volna/actions/runs/49019072412) | Прошла |
+| [0.2.6](https://github.com/byShadow64/volna/actions/runs/49019051375) | Прошла при повторном запуске без изменения файлов выпуска |
+| [0.2.7](https://github.com/byShadow64/volna/actions/runs/49019059585) | Прошла |
+| [0.2.8](https://github.com/byShadow64/volna/actions/runs/49019047078) | Прошла |
+
+Первая попытка с 0.2.6 прервалась на этапе проверки выпуска до замены файлов. По [исходному журналу](https://github.com/byShadow64/volna/actions/runs/49019051375/attempts/1) нельзя установить точную причину. Для следующих запусков [сценарий проверки](../scripts/check-upgrade-live.ps1) различает чтение метаданных, выбор выпуска и проверку скачанных файлов. В журнал выводится тип исходного исключения без адресов загрузки и путей пользователя.
+
+На тестовой сборке с пониженным номером версии отдельно проверены [повторный запуск с обычными правами](https://github.com/byShadow64/volna/actions/runs/49019014311) и [установка при выходе без перезапуска](https://github.com/byShadow64/volna/actions/runs/49019017889). [Проверка окна ИИ и запуска VS Code](https://github.com/byShadow64/volna/actions/runs/49018966676) прошла.
+
+[Фоновое обновление на 0.2.9](https://github.com/byShadow64/volna/actions/runs/49019064085) прошло отмену, принудительное завершение подготовившего пакет установщика и повторную установку. Состояние готовности сбросилось, исходные файлы оставались целыми до подтверждения. После штатного выхода установилась новая пара файлов. Отдельно проверяющий код версий с 0.2.2 по 0.2.8 принял скачанный архив с фактическими метаданными GitHub. Для 0.2.2 и 0.2.3 полная замена файлов не проверялась.
+
+[Повторная проверка сети со скачанным выпуском](https://github.com/byShadow64/volna/actions/runs/49019055426) подтвердила 27 ответов DNS из 27, применение всех пяти категорий и восстановление параметров при выходе. При конфликте порта 53 новые правила не создавались. Локальный тест WebRTC декодировал 74 звуковых и 24 видеокадра. Список сайтов и приложений, для которых доступ остался неподтверждённым, совпал с проверкой до публикации.
+
 ## Производительность локального прокси
 
 Медианы шести чередующихся запусков каждой версии на Linux amd64 с двумя логическими процессорами Go, по 400 мс на замер. [Тесты](../internal/native/performance_test.go) используют локальные данные. Время интернет-соединения, TLS и скорость видео здесь не измеряются.
@@ -94,3 +122,5 @@ python3 -I scripts/check_package.py --tag v0.2.9 --compare-build
 The 0.2.8 review found high-priority issues in Windows DNS cleanup, profile rollback and concurrent update installation. [Version 0.2.9](https://github.com/byShadow64/volna/releases/tag/v0.2.9) checks DNS rule identity and contents before cleanup, finishes pending stops before reusing a profile and checks the installed version and core hash under an exclusive update lock. A lost installer clears the ready state and allows a retry.
 
 The Linux race test run passed 828 tests and subtests with 85.0% Go statement coverage. On a disposable Windows machine all nine DNS services responded, all five categories applied twice, and adapter DNS, proxy settings and NRPT rules returned to their initial state after exit. ChatGPT, Gemini and AI Studio returned HTTP 200. Claude, Perplexity and YouTube playback required interactive verification. A Discord gateway handshake and local WebRTC test passed. Live calls, signed-in desktop AI clients and access from Russian residential networks remain unverified. Volna executables are unsigned.
+
+The downloaded 0.2.9 ZIP matched a clean build of its tag byte for byte. Windows upgrades from 0.2.4 through 0.2.8 verified both installed files, the restarted window and the new core. The first 0.2.6 run stopped during release validation. It passed on retry without a package change. The original log did not establish the cause. The background installer recovered after a forced stop and installed on confirmed exit.

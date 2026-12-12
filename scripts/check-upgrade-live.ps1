@@ -42,6 +42,14 @@ $archive = Join-Path $root 'old.zip'
 $old = $null
 $broker = $null
 
+# PowerShell wraps .NET task failures in MethodInvocationException.
+# Keep the original exception type, never its message or request URL.
+function Get-UpgradeFailure([System.Exception]$Failure) {
+    $category = $Failure.GetBaseException().GetType().Name
+    if ($category -cnotmatch '\A[A-Za-z][A-Za-z0-9]{0,80}\z') { return 'UnknownFailure' }
+    return $category
+}
+
 function Get-ImageDigest([byte[]]$Bytes) {
     $sha = [Security.Cryptography.SHA256]::Create()
     try { return [BitConverter]::ToString($sha.ComputeHash($Bytes)).Replace('-', '') }
@@ -220,19 +228,23 @@ try {
 
     # Read the pinned assembly into memory. LoadFrom would lock the very file
     # the test is trying to replace. The reference download is never executed.
-    $stage = 'validate the latest release with the old updater'
+    $stage = 'load the pinned updater assembly'
     $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($exe))
     if ($assembly.GetName().Version.ToString(3) -ne $FromVersion) { throw 'Wrong source version.' }
     $feed = $assembly.GetType('Volna.ReleaseFeed', $true)
     $ct = [Threading.CancellationToken]::None
+    $stage = 'fetch and verify the latest release metadata'
     $task = $feed.GetMethod('LatestAsync').Invoke($null, @($FromVersion, $ct))
     $next = $task.GetAwaiter().GetResult()
     if (!$next) { throw 'No newer stable release.' }
+    $stage = 'derive the release offer key'
     $key = $feed.GetMethod('OfferKey').Invoke($null, @($next))
     if ($key -cnotmatch '\A[a-f0-9]{64}\z') { throw 'Missing offer key.' }
+    $stage = 'download and verify the release payload'
     $task = $feed.GetMethod('DownloadAsync').Invoke($null, @($FromVersion, $next, $ct))
     $payload = $task.GetAwaiter().GetResult()
     if ($payload.Version -ne $next) { throw 'Unexpected reference version.' }
+    $stage = 'compare the verified image digests'
     $expectedExe = Get-ImageDigest $payload.Desktop
     $expectedCore = Get-ImageDigest $payload.Core
     Write-Host "Verified v$FromVersion and both reference images for v$next."
@@ -424,7 +436,7 @@ try {
     Write-Host "PASS | v$installed to v$next | old process exited, both hashes, restarted WPF window and core verified."
 } catch {
     # Never print network exceptions, signed CDN URLs, user paths or command lines.
-    throw "Failed to $stage ($($_.Exception.GetType().Name))."
+    throw "Failed to $stage ($(Get-UpgradeFailure $_.Exception))."
 } finally {
     try {
         if ($old) { $old.Dispose() }
