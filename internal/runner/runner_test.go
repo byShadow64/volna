@@ -123,32 +123,49 @@ func TestExitAfterStartup(t *testing.T) {
 func TestInitRetryIsBounded(t *testing.T) {
 	other := errors.New("other error")
 	for _, tc := range []struct {
-		name          string
-		first, second error
-		calls         int
-		want          error
+		name    string
+		results []error
+		want    error
 	}{
-		{"normal", nil, nil, 1, nil},
-		{"transient", ErrDLLInit, nil, 2, nil},
-		{"persistent", ErrDLLInit, ErrDLLInit, 2, ErrDLLInit},
-		{"new failure", ErrDLLInit, other, 2, other},
-		{"other", other, nil, 1, other},
-		{"failed cleanup", errors.Join(ErrDLLInit, other), nil, 1, other},
+		{"normal", []error{nil}, nil},
+		{"transient", []error{ErrDLLInit, nil}, nil},
+		{"late recovery", []error{ErrDLLInit, ErrDLLInit, nil}, nil},
+		{"persistent", []error{ErrDLLInit, ErrDLLInit, ErrDLLInit}, ErrDLLInit},
+		{"new failure", []error{ErrDLLInit, other}, other},
+		{"other", []error{other}, other},
+		{"failed cleanup", []error{errors.Join(ErrDLLInit, other)}, other},
+		{"retry cleanup failed", []error{ErrDLLInit, errors.Join(ErrDLLInit, other)}, other},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			n := 0
 			err := WithInitRetry(t.Context(), func() error {
-				n++
-				if n == 1 {
-					return tc.first
+				if n == len(tc.results) {
+					t.Fatal("unexpected extra launch")
 				}
-				return tc.second
+				n++
+				return tc.results[n-1]
 			})
-			if n != tc.calls || !errors.Is(err, tc.want) {
+			if n != len(tc.results) || !errors.Is(err, tc.want) {
 				t.Fatalf("calls=%d, error=%v", n, err)
 			}
 		})
+	}
+}
+
+func TestCancelAfterSecondInitFailure(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	n := 0
+	err := WithInitRetry(ctx, func() error {
+		n++
+		if n == 2 {
+			cancel()
+		}
+		return ErrDLLInit
+	})
+	if !errors.Is(err, context.Canceled) || n != 2 {
+		t.Fatalf("calls=%d, error=%v", n, err)
 	}
 }
 

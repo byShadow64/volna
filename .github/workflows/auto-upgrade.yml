@@ -1,0 +1,33 @@
+name: Windows automatic update
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  auto-upgrade:
+    if: github.repository == 'byShadow64/volna' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.405'
+      - name: Stage the current desktop and core as version 0.0.1
+        shell: pwsh
+        run: |
+          $build = Join-Path $env:RUNNER_TEMP 'build-auto-upgrade.go'
+          $code = Get-Content -Raw scripts/build.go
+          ($code -replace 'version  = "[0-9.]+"', 'version  = "0.0.1"') | Set-Content $build -Encoding utf8NoBOM
+          go run $build -stage
+      - name: Verify WPF background preparation, cancellation and install on exit
+        shell: powershell
+        run: ./scripts/check-upgrade-auto.ps1
