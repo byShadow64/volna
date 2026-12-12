@@ -20,7 +20,7 @@ namespace Volna
             map["Обновить Волну до версии "] = "Update Volna to version ";
             map["Волна проверит файлы до отключения профиля и DNS. После установки приложение откроется без прав администратора. Подключение можно включить вручную."] = "Volna will verify the files before stopping the profile and DNS. It will reopen with standard privileges. You can then reconnect manually.";
             map["Подготовка версии "] = "Preparing version ";
-            map["Проверяем файлы и доступ к папке приложения. До конца проверки подключение останется активным."] = "Checking the files and access to the app folder. Your connection will stay active during these checks.";
+            map["Проверяем файлы и доступ к папке приложения. Профиль и DNS пока останутся без изменений."] = "Checking the files and access to the app folder. Your profile and DNS stay unchanged during these checks.";
             map["Обновлено до "] = "Updated to ";
             map["После обновления запущена другая версия. Проверьте папку Волны и ярлык."] = "A different version started after the update. Check your Volna folder and shortcut.";
             map["Нет доступа к файлам обновления. Распакуйте весь архив в новую локальную папку и запустите Volna.exe без прав администратора."] = "Cannot access the update files. Extract the entire archive to a new local folder and open Volna.exe without administrator rights.";

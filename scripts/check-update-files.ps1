@@ -73,6 +73,9 @@ function Test-UpdateFiles([Reflection.Assembly]$Assembly) {
         try { Assert-Destination $exe -Blocked }
         finally { [IO.File]::Move($other, $core) }
 
+        $model.GetField('Version').SetValue($payload, '0.0.0')
+        try { Assert-UpdateBlocked $root }
+        finally { $model.GetField('Version').SetValue($payload, $Assembly.GetName().Version.ToString(3)) }
         $junction = Join-Path $sandbox 'alias'
         $null = New-Item -ItemType Junction -Path $junction -Target $root
         try {

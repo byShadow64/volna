@@ -103,6 +103,11 @@ namespace Volna
             return Verify(release, hashes, archive, ct);
         }
 
+        internal sealed class VerificationFailure : InvalidOperationException
+        {
+            public VerificationFailure() : base(English.T("Не удалось подтвердить версию или целостность выпуска. Проверьте обновления заново.")) { }
+        }
+
         private static async Task<T> Guarded<T>(int seconds, CancellationToken token,
             Func<HttpClient, CancellationToken, Task<T>> action)
         {
@@ -132,7 +137,7 @@ namespace Volna
                         throw new InvalidOperationException(ex.Message);
                     if (ex is HttpRequestException || ex is WebException || ex is IOException)
                         throw new InvalidOperationException(English.T("Не удалось получить обновление с GitHub. Повторите попытку позже."));
-                    throw new InvalidOperationException(English.T("Не удалось подтвердить версию или целостность выпуска. Проверьте обновления заново."));
+                    throw new VerificationFailure();
                 }
             }
         }

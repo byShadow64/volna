@@ -147,6 +147,21 @@ function Test-UpdateUI {
         Invoke-UiButton 'Theme'
         Wait-UiCondition { (Get-UiElement 'DownloadRate').Text -match '[0-9]' } 'traffic under update header'
         Save-UiView 'update-header'
+        $progress = $type.GetMethod('CreateProgressDialog', $flags).Invoke($desktop, @($version))
+        try {
+            $progress.Show()
+            $progress.UpdateLayout()
+            $root = $progress.FindName('DialogRoot')
+            if (!$progress.FindName('Question').Text.Contains($version) -or
+                $progress.FindName('SendToTray').IsVisible -or !$progress.FindName('StopAndExit').IsVisible) {
+                throw 'Expected a cancellable progress dialog with the selected version.'
+            }
+            $frame = [System.Windows.Media.Imaging.RenderTargetBitmap]::new(
+                [Math]::Ceiling($root.ActualWidth), [Math]::Ceiling($root.ActualHeight),
+                96, 96, [System.Windows.Media.PixelFormats]::Pbgra32)
+            $frame.Render($root)
+            Save-IntroPng $frame (Join-Path $outputDir 'update-progress.png')
+        } finally { $progress.Close() }
         Test-UpdateDismissal $version 'HeaderUpdate'
         Assert-UiButton 'HeaderUpdate'
         Assert-UpdateMarker

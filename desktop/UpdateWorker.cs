@@ -71,11 +71,8 @@ namespace Volna
                         UpdatePayload package;
                         try { package = fetch.GetAwaiter().GetResult(); }
                         catch (TimeoutException) { link.Send(DownloadTimedOut); return 1; }
-                        catch (InvalidOperationException ex)
-                        {
-                            link.Send(ex.Message == UpdateProblem(InvalidRelease) ? InvalidRelease : NetworkFailed);
-                            return 1;
-                        }
+                        catch (ReleaseFeed.VerificationFailure) { link.Send(InvalidRelease); return 1; }
+                        catch (InvalidOperationException) { link.Send(NetworkFailed); return 1; }
                         if (decision.IsCompleted) return 1;
                         link.Send(ReadyToInstall);
                         if (decision.GetAwaiter().GetResult() != ConfirmStop) return 1;

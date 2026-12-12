@@ -219,6 +219,11 @@ namespace Volna
                 try
                 {
                     desktop.Prepare(payload.Desktop);
+                    // Read the version resource without loading the assembly.
+                    // A release labelled with the wrong version must not replace
+                    // either executable, even when all its checksums match.
+                    var info = System.Diagnostics.FileVersionInfo.GetVersionInfo(desktop.Staging);
+                    Require(info.FileVersion == payload.Version + ".0");
                     core.Prepare(payload.Core);
                     Require(Id(desktop.Target) == desktop.Original && Id(core.Target) == core.Original);
                     try

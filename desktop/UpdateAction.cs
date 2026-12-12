@@ -1,7 +1,6 @@
 using System;
-using System.Threading;
 using System.Runtime.InteropServices;
-
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -112,7 +111,7 @@ namespace Volna
             dialog.Title = English.T("Обновление Волны");
             ((TextBlock)dialog.FindName("Question")).Text = English.T("Подготовка версии ") + version;
             ((TextBlock)dialog.FindName("DialogHint")).Text =
-                English.T("Проверяем файлы и доступ к папке приложения. До конца проверки подключение останется активным.");
+                English.T("Проверяем файлы и доступ к папке приложения. Профиль и DNS пока останутся без изменений.");
             var cancel = (Button)dialog.FindName("StopAndExit");
             var install = (Button)dialog.FindName("SendToTray");
             install.Visibility = Visibility.Collapsed;
