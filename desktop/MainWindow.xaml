@@ -16,15 +16,68 @@
     <SolidColorBrush x:Key="Good" Color="#007A60"/>
     <SolidColorBrush x:Key="Bad" Color="#BE344A"/>
     <LinearGradientBrush x:Key="Blue" StartPoint="0,0" EndPoint="1,0.5">
-      <GradientStop Color="#0D255A" Offset="0"/>
-      <GradientStop Color="#133D9E" Offset=".49"/>
-      <GradientStop Color="#234CEF" Offset="1"/>
+      <GradientStop Color="#102957" Offset="0"/>
+      <GradientStop Color="#1346B5" Offset=".49"/>
+      <GradientStop Color="#4642EC" Offset="1"/>
     </LinearGradientBrush>
     <LinearGradientBrush x:Key="Ocean" StartPoint="0,0" EndPoint="1,0.4">
       <GradientStop Color="#0A3352" Offset="0"/>
       <GradientStop Color="#075778" Offset=".51"/>
       <GradientStop Color="#00887B" Offset="1"/>
     </LinearGradientBrush>
+    <LinearGradientBrush x:Key="Brand" StartPoint="0,0" EndPoint="1,1">
+      <GradientStop Color="#1C92FF" Offset="0"/>
+      <GradientStop Color="#2458ED" Offset=".55"/>
+      <GradientStop Color="#5B47EF" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="Action" StartPoint="0,0" EndPoint="1,.3">
+      <GradientStop Color="#1567EE" Offset="0"/>
+      <GradientStop Color="#364FED" Offset="1"/>
+    </LinearGradientBrush>
+    <Style TargetType="Expander">
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Expander">
+            <Border BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+              <StackPanel>
+                <ToggleButton IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                              Content="{TemplateBinding Header}" Cursor="Hand" Foreground="{TemplateBinding Foreground}">
+                  <ToggleButton.Template>
+                    <ControlTemplate TargetType="ToggleButton">
+                      <Border Name="Head" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="7" Padding="1">
+                        <DockPanel>
+                          <Path Name="Caret" Data="M0 0 L5 5 10 0" Stroke="{DynamicResource Muted}" StrokeThickness="1.6"
+                                StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" DockPanel.Dock="Right"
+                                VerticalAlignment="Center" Margin="9,0,6,0" RenderTransformOrigin=".5,.5"/>
+                          <ContentPresenter VerticalAlignment="Center"/>
+                        </DockPanel>
+                      </Border>
+                      <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                          <Setter TargetName="Caret" Property="Stroke" Value="{DynamicResource Accent}"/>
+                          <Setter TargetName="Head" Property="Background" Value="{DynamicResource Soft}"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                          <Setter TargetName="Head" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                          <Setter TargetName="Caret" Property="Data" Value="M0 5 L5 0 10 5"/>
+                        </Trigger>
+                      </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                  </ToggleButton.Template>
+                </ToggleButton>
+                <ContentPresenter Name="More" Margin="0,6,0,0" Visibility="Collapsed"/>
+              </StackPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsExpanded" Value="True"><Setter TargetName="More" Property="Visibility" Value="Visible"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style x:Key="Small" TargetType="TextBlock">
       <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
       <Setter Property="FontSize" Value="13"/>
@@ -89,7 +142,7 @@
       </Setter>
     </Style>
     <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-      <Setter Property="Background" Value="#235DF5"/>
+      <Setter Property="Background" Value="{StaticResource Action}"/>
       <Setter Property="Foreground" Value="White"/>
       <Setter Property="MinHeight" Value="42"/>
     </Style>
@@ -124,8 +177,11 @@
           <ControlTemplate TargetType="CheckBox">
             <Grid Height="{TemplateBinding Height}" Background="Transparent">
               <ContentPresenter VerticalAlignment="Center"/>
+              <Border Name="FocusRing" HorizontalAlignment="Right" BorderThickness="2" Width="46" Height="30" CornerRadius="15" Margin="-4,0"/>
               <Border x:Name="Track" HorizontalAlignment="Right" Width="38" Height="22" CornerRadius="11" Background="#8494AD">
-                <Ellipse Name="Thumb" Fill="White" HorizontalAlignment="Left" Width="16" Height="16" Margin="3"/>
+                <Ellipse Name="Thumb" Fill="White" HorizontalAlignment="Left" Width="16" Height="16" Margin="3">
+                  <Ellipse.RenderTransform><TranslateTransform/></Ellipse.RenderTransform>
+                </Ellipse>
               </Border>
             </Grid>
             <ControlTemplate.Triggers>
@@ -133,6 +189,7 @@
                 <Setter TargetName="Track" Property="Background" Value="#235DF5"/>
                 <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
               </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="FocusRing" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
               <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Track" Property="Opacity" Value=".80"/></Trigger>
               <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".53"/></Trigger>
             </ControlTemplate.Triggers>
@@ -201,7 +258,7 @@
             BorderThickness="0,0,0,1" Padding="26,12">
       <DockPanel MaxWidth="1250">
         <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
-          <Border Background="#235DF5" Width="36" Height="36" CornerRadius="10">
+          <Border Background="{StaticResource Brand}" Width="36" Height="36" CornerRadius="10">
             <Path Stroke="White" Data="M7 15 C14 5 22 24 29 13 M7 23 C14 13 22 32 29 21"
                   StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeThickness="3.3"/>
           </Border>
@@ -211,9 +268,18 @@
           </Border>
         </StackPanel>
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-          <Button Name="OverviewTab" Content="Обзор" Style="{StaticResource Tab}" Tag="selected"/>
+          <Path Name="Rights" Style="{StaticResource Icon}" Width="16" Height="18" Stroke="{DynamicResource Muted}" Margin="0,0,14,0"
+                Visibility="Collapsed" Data="M12 2 L21 6 V12 Q20 18 12 22 Q4 18 3 12 V6 Z M12 2 V21"
+                ToolTip="Запущено от администратора" AutomationProperties.Name="Запущено от администратора"/>
+          <Button Name="OverviewTab" AutomationProperties.Name="Обзор" Style="{StaticResource Tab}" Tag="selected">
+            <StackPanel Orientation="Horizontal">
+              <Path Style="{StaticResource Icon}" Width="15" Height="15" Data="M3 3 H10 V10 H3 Z M14 3 H21 V10 H14 Z M3 14 H10 V21 H3 Z M14 14 H21 V21 H14 Z"/>
+              <TextBlock Text="Обзор"/>
+            </StackPanel>
+          </Button>
           <Button Name="DnsTab" Style="{StaticResource Tab}" AutomationProperties.Name="DNS по категориям">
             <StackPanel Orientation="Horizontal">
+              <Path Style="{StaticResource Icon}" Width="16" Height="16" Data="M3 3 H21 V10 H3 Z M3 14 H21 V21 H3 Z M6 6.5 H7 M6 17.5 H7"/>
               <TextBlock Text="DNS по категориям"/>
               <Ellipse Name="DnsDot" Margin="7,0,0,0" Width="7" Height="7" Fill="{DynamicResource Good}" Visibility="Collapsed"/>
             </StackPanel>
@@ -231,14 +297,6 @@
         <Grid/>
       </DockPanel>
     </Border>
-    <Grid DockPanel.Dock="Bottom" Margin="28,8,28,12" MaxWidth="1248">
-      <StackPanel Orientation="Horizontal" TextElement.Foreground="{DynamicResource Muted}">
-        <Path Style="{StaticResource Icon}" Width="13" Height="13"
-              Data="M5,10 H19 V21 H5 Z M8,10 V7 A4,4 0 0 1 16,7 V10"/>
-        <TextBlock Text="Управление только на этом устройстве" FontSize="12"/>
-      </StackPanel>
-      <TextBlock Name="Rights" FontSize="12" Foreground="{DynamicResource Muted}" HorizontalAlignment="Right"/>
-    </Grid>
     <Border Name="Notice" DockPanel.Dock="Top" Background="{DynamicResource Tint}" Visibility="Collapsed">
       <DockPanel>
         <ProgressBar Name="Progress" Height="2" DockPanel.Dock="Bottom" BorderThickness="0" Foreground="#235DF5" Visibility="Collapsed"/>
@@ -249,20 +307,31 @@
       </DockPanel>
     </Border>
     <ScrollViewer Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-      <StackPanel Name="Pages" Margin="26,18,26,4" MaxWidth="1250" IsEnabled="False">
+      <StackPanel Name="Pages" Margin="26,20,26,22" MaxWidth="1250" IsEnabled="False">
         <Border Name="Hero" Background="{StaticResource Blue}" CornerRadius="19">
           <Grid>
+            <Border Name="ActiveOcean" Background="{StaticResource Ocean}" CornerRadius="19" Opacity="0" IsHitTestVisible="False"/>
             <Viewbox Stretch="Fill" IsHitTestVisible="False" Height="184">
               <Canvas Name="Waves" Width="1024" Height="196">
                 <Canvas.Clip><RectangleGeometry Rect="0,0,1024,196" RadiusX="19" RadiusY="19"/></Canvas.Clip>
+                <Ellipse Canvas.Left="437" Canvas.Top="-126" Width="594" Height="420">
+                  <Ellipse.Fill>
+                    <RadialGradientBrush>
+                      <GradientStop Color="#6027D8FF" Offset="0"/>
+                      <GradientStop Color="#0027D8FF" Offset="1"/>
+                    </RadialGradientBrush>
+                  </Ellipse.Fill>
+                </Ellipse>
+                <Canvas Name="Ribbon" Width="1024" Height="196"/>
+                <Canvas Name="Surge" Width="1024" Height="196"/>
               </Canvas>
             </Viewbox>
             <DockPanel Margin="34,17,48,17">
               <Button Name="Power" DockPanel.Dock="Right" Background="Transparent" Foreground="White" Padding="5,0" Width="150"
                       IsEnabled="False" VerticalAlignment="Center">
                 <StackPanel>
-                  <Border Background="#15FFFFFF" Width="124" Height="124" CornerRadius="62" Padding="9">
-                    <Border Background="#26FFFFFF" CornerRadius="54" Padding="9">
+                  <Border Name="PowerDisc" Background="#19FFFFFF" Width="124" Height="124" CornerRadius="62" Padding="9">
+                    <Border Background="#39FFFFFF" BorderBrush="#66FFFFFF" BorderThickness="1" CornerRadius="54" Padding="8">
                       <Border Background="White" CornerRadius="45">
                         <Path Name="PowerGlyph" Width="34" Height="36" Stretch="Uniform" Stroke="#235DF5"
                             StrokeThickness="3.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
@@ -276,12 +345,12 @@
               <StackPanel VerticalAlignment="Center" HorizontalAlignment="Left">
                 <StackPanel Orientation="Horizontal">
                   <Border Name="Led" Background="#B2CFFF" Padding="4" CornerRadius="6" VerticalAlignment="Center" Margin="0,0,9,0"/>
-                  <TextBlock Name="Mode" Foreground="#D7E5FF" Text="Волна для Windows"/>
+                  <TextBlock Name="Mode" Foreground="#E1ECFF" FontWeight="SemiBold"/>
                 </StackPanel>
-                <TextBlock Name="Status" Text="Запуск…" Margin="0,2" FontSize="36" FontWeight="Bold" Foreground="White"/>
-                <TextBlock Name="Subtitle" Text="Загружаем настройки" Foreground="#EFF6FF" TextWrapping="Wrap" FontSize="15"/>
-                <Button Name="Tune" Margin="0,16,0,0" Foreground="White" HorizontalAlignment="Left" IsEnabled="False"
-                        Background="#24FFFFFF" BorderBrush="#66FFFFFF" BorderThickness="1" AutomationProperties.Name="Автонастройка">
+                <TextBlock Name="Status" Text="Запуск…" Margin="0,3" FontSize="38" FontWeight="Bold" Foreground="White"/>
+                <TextBlock Name="Subtitle" Visibility="Collapsed" Foreground="#EFF6FF" TextWrapping="Wrap" FontSize="15"/>
+                <Button Name="Tune" Margin="0,13,0,0" Padding="17,9" Foreground="White" HorizontalAlignment="Left" IsEnabled="False"
+                        Background="#2EFFFFFF" BorderBrush="#77FFFFFF" BorderThickness="1" AutomationProperties.Name="Автонастройка">
                   <StackPanel Orientation="Horizontal">
                     <Path Style="{StaticResource Icon}" Stroke="White" Data="M10 3 Q11,11 19 13 Q11 14 10 22 Q8 14 1 13 Q9 11 10 3 Z M19 2 V8 M16 5 H22"/>
                     <TextBlock Text="Автонастройка"/>
@@ -301,19 +370,17 @@
             </Border>
             <StackPanel Margin="0,0,15,0">
               <TextBlock Text="DNS по категориям" FontWeight="Bold" FontSize="27"/>
-              <TextBlock Text="Волна проверит серверы в вашей сети и выберет DNS для каждой категории."
-                         Style="{StaticResource Small}" Margin="0,5,0,0"/>
             </StackPanel>
           </DockPanel>
           <Border Style="{StaticResource Card}">
             <StackPanel>
               <DockPanel Margin="0,0,0,7">
-                <Button Name="AutoAll" DockPanel.Dock="Right" Content="Авто для всех"/>
+                <Button Name="AutoAll" DockPanel.Dock="Right" Content="Авто для всех" ToolTip="Проверить два имени из каждой категории у всех шести операторов DNS"/>
                 <TextBlock Style="{StaticResource Title}" Text="Категории"/>
               </DockPanel>
               <StackPanel Name="Zones"/>
-              <TextBlock Name="ScopeHint" Margin="0,15" Style="{StaticResource Small}"/>
-              <DockPanel>
+              <TextBlock Name="ScopeHint" Margin="0,14,0,0" Style="{StaticResource Small}"/>
+              <DockPanel Margin="0,18,0,0">
                 <Button Name="DnsOff" DockPanel.Dock="Left" Content="Отключить DNS Волны" MinHeight="42"/>
                 <Button Name="DnsApply" DockPanel.Dock="Right" Content="Проверить и применить" Style="{StaticResource Primary}"/>
                 <Button Name="DnsTest" DockPanel.Dock="Right" Content="Только проверить" Margin="0,0,10,0"/>
@@ -321,7 +388,8 @@
               </DockPanel>
             </StackPanel>
           </Border>
-          <TextBlock Margin="2,15" Style="{StaticResource Small}" Text="«Авто» проверяет по два имени у Google, Cloudflare, Quad9, AdGuard, Mullvad и Control D через HTTPS. При сбое запрос может получить резервный сервер. DNS не меняет ваш IP-адрес."/>
+          <TextBlock Name="DnsProviders" Margin="2,14,2,0" Style="{StaticResource Small}" Visibility="Collapsed"
+                     Text="Автовыбор DNS   ·   Google, Cloudflare, Quad9, AdGuard, Mullvad, Control D"/>
         </StackPanel>
         <Border Name="Running" Style="{StaticResource Card}" Padding="20,14" Visibility="Collapsed" Margin="0,14,0,0">
           <DockPanel>
@@ -329,7 +397,6 @@
             <Button Name="CopyPac" DockPanel.Dock="Right" Content="Копировать PAC" ToolTip="Для ручной настройки прокси в браузере"/>
             <StackPanel>
               <TextBlock Name="RunningTitle" FontWeight="SemiBold" TextWrapping="Wrap"/>
-              <TextBlock Name="BrowserHelp" Style="{StaticResource Small}" Text="Для Edge и Chrome с отдельным профилем"/>
               <TextBox Name="Pac" AutomationProperties.Name="Адрес PAC для ручной настройки" Foreground="{DynamicResource Muted}" FontSize="13" IsReadOnly="True" BorderThickness="0" Background="Transparent"/>
             </StackPanel>
           </DockPanel>
@@ -394,8 +461,8 @@
                 </CheckBox>
                 <TextBlock Text="Профиль" FontWeight="SemiBold" Style="{StaticResource Small}" Margin="0,11,0,8"/>
                 <ComboBox Name="Profile" AutomationProperties.Name="Профиль"/>
-                <TextBlock Name="Hint" Style="{StaticResource Small}" Margin="0,8,0,4"/>
-                <DockPanel>
+                <TextBlock Name="Hint" Style="{StaticResource Small}" Visibility="Collapsed" Margin="0,8,0,4"/>
+                <DockPanel Margin="0,13,0,0">
                   <Button Name="Reference" Content="Контрольный замер" Style="{StaticResource Quiet}" MinHeight="28" Padding="0,4"
                           Foreground="{DynamicResource Accent}" HorizontalAlignment="Left" FontSize="13" ToolTipService.ShowOnDisabled="True"/>
                   <CheckBox Name="AutoCheck" Content="Автопроверка" IsChecked="False" FontSize="13" Height="28" Width="145"
@@ -423,15 +490,29 @@
                     <TextBlock Style="{StaticResource Title}" Text="Проверка сети"/>
                   </StackPanel>
                 </DockPanel>
-                <Border Name="Metrics" Background="{DynamicResource Soft}" CornerRadius="12" Padding="16,11" Margin="0,0,0,9">
+                <Border Name="Metrics" Background="{DynamicResource Soft}" CornerRadius="12" Padding="14,11" Margin="0,0,0,9">
                   <UniformGrid Rows="1">
-                    <StackPanel>
-                      <TextBlock Style="{StaticResource Small}" Text="Доступно"/>
-                      <TextBlock Name="Passed" Style="{StaticResource Title}"/>
-                    </StackPanel>
+                    <DockPanel>
+                      <Grid Name="Coverage" Width="35" Height="35" Margin="0,0,12,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                        <Ellipse Stroke="{DynamicResource Line}" StrokeThickness="4"/>
+                        <Ellipse Name="CoverageArc" Stroke="{DynamicResource Good}" StrokeThickness="4" StrokeDashOffset="0" StrokeDashArray="0,32" RenderTransformOrigin=".5,.5">
+                          <Ellipse.RenderTransform><RotateTransform Angle="-90"/></Ellipse.RenderTransform>
+                        </Ellipse>
+                        <Path Name="CoverageGlyph" Stroke="{DynamicResource Muted}" StrokeThickness="2" StrokeLineJoin="Round"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M12,17.5 H23"/>
+                      </Grid>
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Small}" Text="Доступно"/>
+                        <TextBlock Name="Passed" Style="{StaticResource Title}"/>
+                      </StackPanel>
+                    </DockPanel>
                     <Border BorderBrush="{DynamicResource Line}" BorderThickness="1,0,0,0" Padding="16,0,0,0">
                       <StackPanel>
-                        <TextBlock Style="{StaticResource Small}" Text="Медиана"/>
+                        <StackPanel Orientation="Horizontal">
+                          <TextBlock Style="{StaticResource Small}" Text="Медиана"/>
+                          <Path Style="{StaticResource Icon}" Width="14" Height="14" Margin="7,0,0,0" Stroke="{DynamicResource Muted}"
+                                Data="M12 3 A9 9 0 1 1 11.99 3 M12 7 V12 L16 14"/>
+                        </StackPanel>
                         <TextBlock Name="Median" Style="{StaticResource Title}"/>
                       </StackPanel>
                     </Border>
@@ -439,7 +520,7 @@
                 </Border>
                 <TextBlock Name="Baseline" Style="{StaticResource Small}" Foreground="{DynamicResource Accent}" Margin="0,3,0,6" Visibility="Collapsed"/>
                 <StackPanel Name="Results"/>
-                <TextBlock Name="Caption" Style="{StaticResource Small}" Margin="0,12,0,0"/>
+                <TextBlock Name="Caption" Style="{StaticResource Small}" Margin="0,10,0,0"/>
                 <Border Name="AdviceBox" Visibility="Collapsed" CornerRadius="9" Padding="12,10" Margin="0,10,0,0"
                         Background="{DynamicResource Tint}">
                   <TextBlock Name="Advice" TextWrapping="Wrap" FontSize="13" AutomationProperties.LiveSetting="Polite"/>
@@ -450,7 +531,16 @@
           </Border>
         </Grid>
         <StackPanel Name="Help" Visibility="Collapsed">
-          <TextBlock Text="Как пользоваться Волной" FontWeight="Bold" FontSize="27" Margin="2,0,0,16"/>
+          <TextBlock Text="Справка" FontWeight="Bold" FontSize="27" Margin="2,0,0,16"/>
+          <Border Style="{StaticResource Card}" Padding="22,10" Margin="0,0,0,14">
+            <DockPanel>
+              <CheckBox Name="Motion" DockPanel.Dock="Right" Width="144" Content="Анимации" AutomationProperties.Name="Анимации интерфейса"/>
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="Эффекты интерфейса" FontSize="16" FontWeight="SemiBold"/>
+                <TextBlock Name="MotionHint" Style="{StaticResource Small}"/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
           <Border Style="{StaticResource Card}">
             <StackPanel Name="Guide"/>
           </Border>

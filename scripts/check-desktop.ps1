@@ -88,6 +88,12 @@ function Invoke-UiButton([string]$Name) {
 }
 
 function Save-UiView([string]$Name) {
+    # Give WPF time to settle transitions before taking the static preview.
+    $settle = [Diagnostics.Stopwatch]::StartNew()
+    while ($settle.ElapsedMilliseconds -lt 420) {
+        Invoke-UiEvents
+        Start-Sleep -Milliseconds 20
+    }
     Invoke-UiEvents
     $window.UpdateLayout()
     $root = Get-UiElement 'Root'
@@ -124,6 +130,9 @@ try {
     Invoke-UiButton 'BrowserMode'
     Assert-UiButton 'Power'
     Assert-UiButton 'Tune'
+    if ((Get-UiElement 'Subtitle').IsVisible -or (Get-UiElement 'Hint').IsVisible) {
+        throw 'Idle overview should not show instructions.'
+    }
     Save-UiView 'panel'
     Invoke-UiButton 'DnsTab'
     Save-UiView 'dns'
@@ -134,7 +143,21 @@ try {
     Save-UiView 'dark'
     Invoke-UiButton 'HelpTab'
     if (-not (Get-UiElement 'Guide').IsVisible) { throw 'Help page is not visible.' }
+    # Exercise both presentation modes even if the CI desktop defaults to
+    # reduced motion. This changes only the test window, never Windows.
+    $configure = $type.GetMethod('ConfigureMotion', [Reflection.BindingFlags]'NonPublic, Instance')
+    $null = $configure.Invoke($desktop, @($false))
+    if ((Get-UiElement 'Motion').IsEnabled -or (Get-UiElement 'Motion').IsChecked) {
+        throw 'Reduced motion not respected.'
+    }
+    $null = $configure.Invoke($desktop, @($true))
+    (Get-UiElement 'Motion').IsChecked = $true
+    Invoke-UiButton 'Motion'
     Invoke-UiButton 'OverviewTab'
+    if ((Get-UiElement 'Pages').RenderTransform -isnot [System.Windows.Media.TranslateTransform]) {
+        throw 'Missing page transition.'
+    }
+    Write-Host 'Reduced motion and animated navigation passed.'
     if ($env:VOLNA_TEST_LOCAL_PROFILE -eq '1') {
         # Inspect the controls without applying DNS or sending test queries.
         Invoke-UiButton 'DnsTab'

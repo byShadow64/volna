@@ -37,17 +37,20 @@ namespace Volna
                     "Контрольный замер   ·   " + Score(baseline) : "Контрольный замер выполнен для других сервисов");
             bool compare = set.Length > 1 || state.busy == "compare" || state.busy == "tune";
             Show("Metrics", !compare);
+            Show("Caption", set.Length > 0);
+            Get<Border>("Metrics").ToolTip = "Доступность по HTTPS. Видео и голосовая связь проверяются отдельно.";
             Show("Recommend", false);
             if (!compare)
             {
                 var m = set.FirstOrDefault();
+                Coverage(networkChanged ? null : m);
                 Text("Passed", (m == null ? "—" : m.passed.ToString()) + " из " + hosts.Length);
                 Text("Median", m?.passed > 0 ? m.medianMs + " мс" : "— мс");
                 if (m == null)
                     foreach (string host in hosts) rows.Children.Add(ResultRow(host, null));
                 else
                     foreach (var r in m.results) rows.Children.Add(ResultRow(r.host, r));
-                Text("Caption", m == null ? "Проверка HTTPS не оценивает качество видео и звонков." :
+                Text("Caption", m == null ? "" :
                     "Последняя проверка HTTPS   ·   " + NameOf(m.profile));
                 return;
             }
@@ -111,7 +114,7 @@ namespace Volna
                 Child = symbol, Margin = new Thickness(0,0,9,0) };
             mark.SetResourceReference(Border.BackgroundProperty, "Soft");
             panel.Children.Add(mark);
-            string label = r == null ? "Нет замеров" : r.ok ? r.ms + " мс" : ShortProblem(r);
+            string label = r == null ? "—" : r.ok ? r.ms + " мс" : ShortProblem(r);
             var result = new TextBlock { Text = label, FontSize = 13, MaxWidth = 115, TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right };
             DockPanel.SetDock(result, Dock.Right);
@@ -128,6 +131,8 @@ namespace Volna
             }
             panel.Children.Add(title);
             var row = new Border { Child = panel, BorderThickness = new Thickness(0,0,0,1) };
+            if (r != null && motion)
+                row.Loaded += (s,e) => Enter(row);
             row.SetResourceReference(Border.BorderBrushProperty, "Line");
             return row;
         }

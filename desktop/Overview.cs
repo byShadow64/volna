@@ -63,6 +63,7 @@ namespace Volna
 
         private void Navigate(string target)
         {
+            bool changedPage = page != target;
             page = target;
             foreach (string id in new [] { "Overview", "Dns", "Help" }) Mark(id + "Tab", target == id);
             Show("Hero", target == "Overview");
@@ -71,6 +72,11 @@ namespace Volna
             Show("Help", target == "Help");
             Get<ScrollViewer>("Scroll").ScrollToTop();
             if (state != null && !disconnected) Render();
+            if (changedPage)
+            {
+                Enter(Get<StackPanel>("Pages"));
+                UpdateWaves(target == "Overview");
+            }
         }
 
         private void Render()
@@ -86,13 +92,13 @@ namespace Volna
             bool running = active != null;
             Mark("BrowserMode", browser);
             Mark("SystemMode", !browser);
-            Get<Border>("Hero").Background = (Brush)Window.FindResource(running ? "Ocean" : "Blue");
+            StatusMotion(running);
             Get<Border>("Led").Background = ColorBrush(running ? "#72FFDC" : "#B2CFFF");
-            Text("Mode", isBrowser ? "Встроенный режим" : "Системный режим");
+            Text("Mode", isBrowser ? "Браузер" : "Система");
             Text("Status", state.busy == "tune" ? "Автонастройка" : state.busy == "compare" ? "Сравнение" :
                 running ? "Профиль активен" : state.dns != null ? "DNS активен" : "Отключено");
-            Text("Subtitle", running ? Describe(active) : browser ?
-                "Отдельное окно браузера. Драйвер не нужен." : "Приложения Windows и голосовая связь Discord.");
+            Show("Subtitle", running);
+            Text("Subtitle", running ? Describe(active) : "");
 
             powerAction = running && (!changed || !valid || !available) ? "stop" :
                 available ? "start" : state.supported ? "install" : "elevate";
@@ -105,7 +111,8 @@ namespace Volna
                 powerAction == "elevate" ? "M12 2 L21 6 V12 Q20 18 12 22 Q4 18 3 12 V6 Z" :
                 powerAction == "start" && running ? "M4 13 L9 18 20 6" : "M12 2 V11 M6 5 A9 9 0 1 0 18 5";
             Get<Path>("PowerGlyph").Data = Geometry.Parse(glyph);
-            string hint = Current.description;
+            Get<ComboBox>("Profile").ToolTip = Current.description;
+            string hint = Smart(Current.id) ? Current.description : "";
             if (!browser && !state.supported)
                 hint = state.dns != null || running ? "Отключите профиль и DNS Волны перед перезапуском от администратора." :
                     "Нажмите «Перезапустить», чтобы открыть Волну от имени администратора.";
@@ -115,6 +122,7 @@ namespace Volna
             else if (browser && state.proxy)
                 hint = "Используется HTTPS_PROXY. Профиль «Защищённый DNS» недоступен.";
             Text("Hint", hint);
+            Show("Hint", hint.Length != 0);
             foreach (var id in new [] { "BrowserMode", "SystemMode", "Profile", "Youtube", "Discord" }) Enable(id, !Busy);
             Enable("Power", !Busy && (powerAction != "start" || valid) && (powerAction != "elevate" || state.dns == null));
             Enable("Tune", !Busy && valid && available);
@@ -129,12 +137,11 @@ namespace Volna
             Show("Running", page != "Help" && !String.IsNullOrEmpty(state.pac));
             Show("Open", !state.supported);
             Show("Pac", state.supported || revealPac);
-            Show("BrowserHelp", !state.supported);
             Enable("Open", !Busy);
             Enable("CopyPac", !Busy);
             Get<TextBox>("Pac").Text = state.pac ?? "";
             Get<Button>("Open").Content = running && isBrowser ? "Открыть сайты" : "Открыть браузер";
-            Text("RunningTitle", state.supported ? "Укажите PAC в отдельном профиле браузера" : "Отдельное окно браузера");
+            Text("RunningTitle", state.supported ? "Адрес PAC" : "Edge или Chrome");
             string problem = String.IsNullOrEmpty(error) ? state.error : error;
             string message = !String.IsNullOrEmpty(problem) ? problem : !String.IsNullOrEmpty(state.progress) ? state.progress :
                 page == "Overview" && !valid ? "Выберите хотя бы один сервис." :
@@ -153,7 +160,7 @@ namespace Volna
             Text("Message", String.IsNullOrWhiteSpace(message) ? "Подготовка…" : message);
             Get<TextBlock>("Message").SetResourceReference(TextBlock.ForegroundProperty, problem ? "Bad" : "Ink");
             Show("Progress", busy);
-            Get<ProgressBar>("Progress").IsIndeterminate = busy;
+            Get<ProgressBar>("Progress").IsIndeterminate = busy && motion;
             Show("Cancel", busy && new[] { "tune", "compare", "check", "install", "recover", "dns-test", "dns", "reference" }.Contains(state.busy));
             Enable("Cancel", !pending);
         }
@@ -172,34 +179,23 @@ namespace Volna
             string[] colors = dark
                 ? new[] { "#0C1424", "#151F34", "#202E48", "#30405B", "#F2F6FF", "#ABBEDC", "#92B7FF", "#223861", "#63DBC4", "#FF9DAB" }
                 : new[] { "#F3F6FB", "#FFFFFF", "#F0F4FA", "#DFE6F2", "#132342", "#54698A", "#1C56E0", "#EAF1FF", "#007A60", "#BE344A" };
-            for (int i = 0; i < keys.Length; i++) Window.Resources[keys[i]] = ColorBrush(colors[i]);
+            for (int i = 0; i < keys.Length; i++)
+            {
+                var old = (SolidColorBrush)Window.Resources[keys[i]];
+                var next = ColorBrush(colors[i]).Clone();
+                Window.Resources[keys[i]] = next;
+                if (motion)
+                {
+                    var color = new System.Windows.Media.Animation.ColorAnimation(old.Color, next.Color, TimeSpan.FromMilliseconds(225)) {
+                        FillBehavior = System.Windows.Media.Animation.FillBehavior.Stop
+                    };
+                    next.BeginAnimation(SolidColorBrush.ColorProperty, color);
+                }
+            }
+            if (state != null && !disconnected) RenderDns();
             Get<Path>("ThemeIcon").Data = Geometry.Parse(dark ?
                 "M12 8 A4 4 0 1 1 11.99 8 M12 2 V4 M12 20 V22 M2 12 H4 M20 12 H22 M5 5 L6.5 6.5 M19 19 L17.5 17.5 M5 19 L6.5 17.5 M19 5 L17.5 6.5" :
                 "M21 13A9 9 0 0 1 11 3A9 9 0 1 0 21 13Z");
-        }
-
-        private void DrawWaves()
-        {
-            var grad = new LinearGradientBrush { StartPoint = new Point(0,0), EndPoint = new Point(1,0) };
-            grad.GradientStops.Add(new GradientStop(Colors.Transparent, 0));
-            grad.GradientStops.Add(new GradientStop(Color.FromRgb(64,142,255), .32));
-            grad.GradientStops.Add(new GradientStop(Color.FromRgb(155,248,255), .64));
-            grad.GradientStops.Add(new GradientStop(Color.FromRgb(120,176,255), 1));
-            grad.Freeze();
-            var canvas = Get<Canvas>("Waves");
-            for (int i = 0; i <= 56; i++)
-            {
-                double t = i / 56.0;
-                var curve = new StreamGeometry();
-                using (var c = curve.Open())
-                {
-                    c.BeginFigure(new Point(130, 170 + 83*t), false, false);
-                    c.BezierTo(new Point(338,239-167*t), new Point(427,14+298*t), new Point(591,126-50*t), true, false);
-                    c.BezierTo(new Point(755,238-398*t), new Point(805,-73+376*t), new Point(1082,172-203*t), true, false);
-                }
-                curve.Freeze();
-                canvas.Children.Add(new Path { Data = curve, Stroke = grad, StrokeThickness = 1, Opacity = .75-.43*t });
-            }
         }
 
         private void MakeGuide()
@@ -216,7 +212,7 @@ namespace Volna
             Block("В браузере", "Запустите Волну без прав администратора. После включения нажмите «Открыть сайты». Сайты откроются в отдельном окне Edge или Chrome. При смене сервисов, категорий DNS или перезапуске Волны закройте все такие окна и откройте их заново. Для ручной настройки можно скопировать адрес PAC.");
             Block("В приложениях Windows", "Для настольных приложений и голосовой связи Discord выберите «Система». При необходимости перезапустите Волну от имени администратора и установите zapret2. Если загрузка недоступна, заранее положите официальный ZIP рядом с Volna.exe. Волна проверяет контрольные суммы.");
             Block("Автонастройка", "Волна проверяет каждый профиль и собирает стратегию по сервисам. Если новая серия из пяти попыток подтверждает выигрыш без ухудшения стабильности, стратегия включается и сохраняется. Во время подбора возможны краткие разрывы соединений.");
-            Block("DNS по категориям", "Выберите браузер или Windows и укажите нужные категории. В режиме «Авто» Волна выбирает основной DNS и, если возможно, резервный. При выборе вручную запросы получает только один оператор. Для AdGuard, Mullvad и Control D используются варианты без фильтрации. Для Windows нужны права администратора. Отключайте DNS отдельно на этой же вкладке.");
+            Block("DNS по категориям", "Выберите браузер или Windows и укажите нужные категории. В режиме «Авто» шесть операторов получают по два тестовых имени из каждой выбранной категории. Волна выбирает основной DNS и, если возможно, резервный. При сбое запрос может получить резервный сервер. Смена DNS не меняет ваш IP-адрес. При выборе вручную запросы получает только один оператор. Для AdGuard, Mullvad и Control D используются варианты без фильтрации. Для Windows нужны права администратора. Отключайте DNS отдельно на этой же вкладке.");
             Block("Проверка соединения", "«Профиль активен» означает, что движок запущен. Для проверки сайтов нажмите «Проверить сейчас». Счётчик рядом с сервисом показывает число доступных адресов по HTTPS на момент замера. Чтобы запускать проверку после каждого ручного включения или смены профиля, включите «Автопроверку». Выбор действует до закрытия окна. При смене сети Волна предложит повторить замер.");
             Block("Сравнение и отчёты", "Отключите профиль и DNS Волны. Выполните контрольный замер с другой программой, остановите её и нажмите «Сравнить профили». Строки результатов раскрываются по нажатию. Значок загрузки в разделе проверки сохраняет отчёт JSON. Тест HTTPS не оценивает качество видео и голосовой связи.");
         }

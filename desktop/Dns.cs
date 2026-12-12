@@ -4,6 +4,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Shapes;
 
@@ -12,16 +13,89 @@ namespace Volna
     internal sealed partial class Desktop
     {
         private bool windowsDns;
-        private readonly Dictionary<string, ComboBox> servers = new Dictionary<string, ComboBox>();
-        private readonly Dictionary<string, TextBlock> answers = new Dictionary<string, TextBlock>();
+        private int previewNetwork;
+        private readonly Dictionary<string, DnsRow> dnsRows = new Dictionary<string, DnsRow>();
         private static readonly Dictionary<string, string> providers = new Dictionary<string, string> {
             ["off"] = "Не менять", ["auto"] = "Авто", ["google"] = "Google",
             ["cloudflare"] = "Cloudflare", ["quad9"] = "Quad9",
             ["adguard"] = "AdGuard", ["mullvad"] = "Mullvad", ["controld"] = "Control D"
         };
 
+        // Each glyph is drawn on the same 24-unit grid without stretching.
+        // Resolve by category ID so reordering the catalog keeps the artwork.
+        private static (string geometry, string light, string dark) CategoryArt(string id)
+        {
+            switch (id)
+            {
+                case "ai": return (
+                    "M10 3 Q11 11 18 12 Q11 13 10 21 Q9 13 2 12 Q9 11 10 3 Z " +
+                    "M18 2 V8 M15 5 H21 M19 16 V20 M17 18 H21", "#7042CE", "#C6A7FF");
+                case "video": return (
+                    "M7 5 H17 Q22 5 22 10 V14 Q22 19 17 19 H7 Q2 19 2 14 V10 Q2 5 7 5 Z " +
+                    "M10 9 L15 12 10 15 Z", "#D32E49", "#FF91A2");
+                case "chat": return (
+                    "M7 4 H17 Q21 4 21 8 V13 Q21 17 17 17 H11 L5 21 V16.5 Q3 15.5 3 13 V8 Q3 4 7 4 Z " +
+                    "M8 9 H16 M8 12.5 H13", "#00739C", "#76D6FF");
+                case "dev": return (
+                    "M7 7 L2 12 7 17 M17 7 L22 12 17 17 M14 4 L10 20", "#295AD9", "#94B8FF");
+                case "games": return (
+                    "M8 6 H16 C20 6 21 9 22 16 Q22.5 21 19 19 L15.5 16 H8.5 L5 19 " +
+                    "Q1.5 21 2 16 C3 9 4 6 8 6 Z M6 11 H10 M8 9 V13 M15 12 H15.2 M18 10 H18.2",
+                    "#00796C", "#60E3C9");
+                default: return ("M3 7 H21 M3 12 H21 M3 17 H21", "#485D81", "#BDD0EE");
+            }
+        }
+
+        private sealed class DnsRow
+        {
+            public readonly ComboBox Server;
+            public readonly Border Tile;
+            public readonly TextBlock Applied = AnswerLine();
+            public readonly TextBlock Preview = AnswerLine();
+            public bool Stale;
+            private readonly string light, dark;
+            private bool? paintedDark;
+
+            public DnsRow(string id, ComboBox server)
+            {
+                Server = server;
+                var art = CategoryArt(id);
+                light = art.light;
+                dark = art.dark;
+                var icon = new Path {
+                    Width = 24, Height = 24, Stretch = Stretch.None,
+                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                    Data = Geometry.Parse(art.geometry), StrokeThickness = 1.85, StrokeLineJoin = PenLineJoin.Round,
+                    StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
+                };
+                Tile = new Border {
+                    Width = 40, Height = 40, CornerRadius = new CornerRadius(12), Child = icon,
+                    Margin = new Thickness(0,0,14,0), VerticalAlignment = VerticalAlignment.Top
+                };
+            }
+
+            public void Paint(bool useDark)
+            {
+                if (paintedDark == useDark) return;
+                paintedDark = useDark;
+                string ink = useDark ? dark : light;
+                ((Path)Tile.Child).Stroke = ColorBrush(ink);
+                Tile.Background = ColorBrush((useDark ? "#29" : "#16") + ink.Substring(1));
+            }
+
+            private static TextBlock AnswerLine()
+            {
+                var line = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,5,0,0),
+                    FontSize = 13, Visibility = Visibility.Collapsed };
+                line.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+                return line;
+            }
+        }
+
         private void SetScope(bool windows)
         {
+            if (windows != windowsDns)
+                foreach (var row in dnsRows.Values) row.Stale = true;
             windowsDns = windows;
             RenderDns();
         }
@@ -34,14 +108,17 @@ namespace Volna
         private Dictionary<string,string> Zones()
         {
             var zones = new Dictionary<string,string>();
-            foreach (var row in servers)
-                if (row.Value.SelectedItem is KeyValuePair<string,string> option && option.Key != "off")
+            foreach (var row in dnsRows)
+                if (row.Value.Server.SelectedItem is KeyValuePair<string,string> option && option.Key != "off")
                     zones.Add(row.Key, option.Key);
             return zones;
         }
 
-        private void DnsSelectionChanged(object sender, SelectionChangedEventArgs args)
+        private void DnsSelectionChanged(DnsRow row)
         {
+            // Manually selecting the winning server is still a different
+            // choice from Auto, which can include a fallback provider.
+            row.Stale = true;
             if (dnsUpdatePending) return;
             dnsUpdatePending = true;
             Window.Dispatcher.InvokeAsync(() =>
@@ -53,86 +130,109 @@ namespace Volna
 
         private void AutoAll()
         {
-            foreach (var box in servers.Values) box.SelectedValue = "auto";
+            foreach (var row in dnsRows.Values) row.Server.SelectedValue = "auto";
         }
 
         private void MakeDns()
         {
             windowsDns = state.scope == "windows" || (state.supported && String.IsNullOrEmpty(state.scope));
             var items = Get<StackPanel>("Zones");
-            string[] icons = {
-                "M10 3 Q11,11 19 13 Q11 14 10 22 Q8 14 1 13 Q9 11 10 3 Z M19 2 V8 M16 5 H22",
-                "M6 4 V20 L20 12 Z",
-                "M3 4 H21 V17 H11 L5 21 V17 H3 Z M8 10 H16",
-                "M8 6 L2 12 8 18 M16 6 L22 12 16 18 M14 3 L10 21",
-                "M2 12 H7 L10 3 14 21 17 12 H22"
-            };
+            On("DnsTest", () =>
+            {
+                previewNetwork = networkVersion;
+                foreach (var line in dnsRows.Values) line.Stale = false;
+            });
             foreach (var category in state.categories)
             {
                 var row = new DockPanel();
                 var box = new ComboBox {
                     ItemsSource = providers.ToList(), DisplayMemberPath = "Value", SelectedValuePath = "Key",
                     SelectedValue = state.dns != null && state.dns.ContainsKey(category.id) ? state.dns[category.id].provider : "off",
-                    Width = 172, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12,0,0,0)
+                    Width = 172, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12,0,0,0)
                 };
                 AutomationProperties.SetName(box, "DNS · " + category.name);
                 DockPanel.SetDock(box, Dock.Right);
                 row.Children.Add(box);
-                var icon = new Path { Style = (Style)Window.FindResource("Icon"), Margin = new Thickness(0),
-                    HorizontalAlignment = HorizontalAlignment.Center, Data = Geometry.Parse(icons[servers.Count % icons.Length]) };
-                icon.SetResourceReference(Shape.StrokeProperty, "Accent");
-                var tile = new Border { Width = 39, Height = 39, CornerRadius = new CornerRadius(10), Child = icon, Margin = new Thickness(0,0,14,0) };
-                tile.SetResourceReference(Border.BackgroundProperty, "Tint");
-                row.Children.Add(tile);
-                var detail = new StackPanel();
+                var card = new DnsRow(category.id, box);
+                row.Children.Add(card.Tile);
+                var detail = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
                 var examples = new TextBlock { Text = category.examples, FontWeight = FontWeights.Normal, TextWrapping = TextWrapping.Wrap, FontSize = 13 };
                 examples.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
                 var title = new StackPanel();
                 title.Children.Add(new TextBlock { Text = category.name, FontWeight = FontWeights.SemiBold, FontSize = 15 });
                 title.Children.Add(examples);
                 var domains = new TextBlock { Text = String.Join(", ", category.domains), TextWrapping = TextWrapping.Wrap,
-                    FontSize = 13, Margin = new Thickness(26,5,0,4) };
+                    FontSize = 13, Margin = new Thickness(0,6,0,3) };
                 domains.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
                 var expand = new Expander { Header = title, Content = domains, ToolTip = "Показать домены", BorderThickness = new Thickness(0) };
                 expand.SetResourceReference(Control.ForegroundProperty, "Ink");
                 AutomationProperties.SetName(expand, category.name);
                 detail.Children.Add(expand);
-                var info = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(26,4,0,0), FontSize = 13 };
-                info.SetResourceReference(TextBlock.ForegroundProperty, "Good");
-                detail.Children.Add(info);
+                detail.Children.Add(card.Applied);
+                detail.Children.Add(card.Preview);
                 row.Children.Add(detail);
                 var separator = new Border { BorderThickness = new Thickness(0,0,0,1), Padding = new Thickness(0,11,0,11), Child = row };
                 separator.SetResourceReference(Border.BorderBrushProperty, "Line");
                 items.Children.Add(separator);
-                servers.Add(category.id, box);
-                answers.Add(category.id, info);
-                box.SelectionChanged += DnsSelectionChanged;
+                dnsRows.Add(category.id, card);
+                box.SelectionChanged += (_, args) => DnsSelectionChanged(card);
             }
         }
 
-        private static string AnswerText(Answer result) =>
-            providers[result.provider] + " · " + result.ms + " мс · " + result.passed + "/" + result.total +
-            (String.IsNullOrEmpty(result.backup) ? "" : " · резерв " + providers[result.backup]);
+        private static string ProviderName(string id) =>
+            id != null && providers.TryGetValue(id, out var name) ? name : "Неизвестный DNS";
+
+        private void ShowDnsAnswer(TextBlock line, string label, Answer result)
+        {
+            line.Visibility = result == null ? Visibility.Collapsed : Visibility.Visible;
+            if (result == null) return;
+
+            var key = (label, result.provider, result.backup, result.ms, result.passed, result.total, dark);
+            if (key.Equals(line.Tag)) return;
+            line.Tag = key;
+            line.Inlines.Clear();
+            line.Inlines.Add(label + "  ·  ");
+            var primary = new Run(ProviderName(result.provider)) { FontWeight = FontWeights.SemiBold };
+            primary.SetResourceReference(TextElement.ForegroundProperty, "Ink");
+            line.Inlines.Add(primary);
+            if (result.ms > 0) line.Inlines.Add("  ·  " + result.ms + " мс");
+            line.Inlines.Add("  ·  ");
+
+            bool complete = result.total > 0 && result.passed == result.total;
+            string count = result.passed + " из " + result.total;
+            var health = new Run(result.passed == 0 ? "Нет ответа" : complete ? count : "Частично · " + count)
+                { FontWeight = FontWeights.SemiBold };
+            if (result.passed > 0 && !complete)
+                health.Foreground = ColorBrush(dark ? "#FFD185" : "#935100");
+            else
+                health.SetResourceReference(TextElement.ForegroundProperty, complete ? "Good" : "Bad");
+            line.Inlines.Add(health);
+            if (!String.IsNullOrEmpty(result.backup))
+                line.Inlines.Add("  ·  Резерв " + ProviderName(result.backup));
+        }
 
         private void RenderDns()
         {
             Show("DnsDot", state.dns != null);
             Mark("DnsWindows", windowsDns);
             Mark("DnsBrowser", !windowsDns);
-            Text("ScopeHint", windowsDns ? state.supported ?
-                "Временные правила Windows действуют до выхода из Волны. Приложения со своим DNS могут их игнорировать." :
-                "Для всей Windows запустите Volna.exe от имени администратора." :
-                "После смены категорий закройте все отдельные окна браузера Волны и откройте их заново.");
-            foreach (var row in servers)
+            bool adminNeeded = windowsDns && !state.supported;
+            bool reopen = !windowsDns && state.scope == "browser";
+            Show("ScopeHint", adminNeeded || reopen);
+            Text("ScopeHint", adminNeeded ? "Для Windows нужны права администратора." :
+                "После смены категорий откройте браузер Волны заново.");
+            Show("DnsProviders", Zones().ContainsValue("auto"));
+            foreach (var row in dnsRows)
             {
-                var messages = new List<string>();
-                if (state.dns != null && state.dns.TryGetValue(row.Key, out var answer))
-                    messages.Add((state.scope == "windows" ? "Windows · " : "Браузер · ") + AnswerText(answer));
-                if (state.preview != null && state.preview.TryGetValue(row.Key, out var preview))
-                    messages.Add("Проверка · " + AnswerText(preview));
-                answers[row.Key].Text = String.Join(Environment.NewLine, messages);
-                answers[row.Key].Visibility = messages.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-                row.Value.IsEnabled = !Busy;
+                var card = row.Value;
+                card.Paint(dark);
+                card.Server.IsEnabled = !Busy;
+                Answer active = null, preview = null;
+                state.dns?.TryGetValue(row.Key, out active);
+                if (!card.Stale && networkVersion == previewNetwork && observation != "dns-test")
+                    state.preview?.TryGetValue(row.Key, out preview);
+                ShowDnsAnswer(card.Applied, state.scope == "windows" ? "В Windows" : "В браузере", active);
+                ShowDnsAnswer(card.Preview, "Проверка", preview);
             }
             bool valid = !Busy && Zones().Count != 0;
             Enable("DnsBrowser", !Busy);

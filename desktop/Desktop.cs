@@ -72,6 +72,7 @@ namespace Volna
             timer.Tick += async (_, args) => await Exchange("state");
             Text("Version", "v" + BuildInfo.Version);
             DrawWaves();
+            InitializeMotion();
             MakeGuide();
             On("Theme", ToggleTheme);
             On("OverviewTab", () => Navigate("Overview"));
@@ -125,7 +126,7 @@ namespace Volna
             state = reply.state;
             if (state.version != BuildInfo.Version || !String.IsNullOrEmpty(reply.error))
                 throw new InvalidDataException("Проверьте версию файлов приложения и распакуйте архив целиком.");
-            Text("Rights", state.supported ? "Запущено от администратора" : "Обычный запуск");
+            Show("Rights", state.supported);
             MakeDns();
             var initial = state.active ?? state.Initial;
             plan = initial.routes != null ? initial : state.plan;
@@ -216,6 +217,7 @@ namespace Volna
             {
                 if (closing || ticket != generation) return;
                 disconnected = true;
+                UpdateWaves();
                 Enable("Pages", false);
                 Text("Status", "Нет связи");
                 Text("Subtitle", "Перезапустите Волну");
@@ -233,6 +235,7 @@ namespace Volna
                 "Отдельные окна браузера закройте вручную.", "Волна", MessageBoxButton.YesNo,
                 MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
             closing = true;
+            UpdateWaves();
             StopWatchingNetwork();
             timer.Stop();
             Enable("Root", false);
