@@ -1,0 +1,47 @@
+name: Report a problem
+description: Help troubleshoot setup, desktop UI, connections, DNS or updates
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public.** Remove PAC URLs, IP addresses, usernames, file paths, tokens and account details from the text and any screenshots. A short excerpt is usually sufficient. Please keep full logs and reports private.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Explain what you expected, what happened instead and how often the problem occurs.
+      placeholder: The YouTube check succeeds, but a video in Volna’s separate window keeps loading.
+  - type: input
+    id: environment
+    attributes:
+      label: Volna and Windows versions
+      description: Include the display scale for UI issues or the browser name and version for browser issues.
+      placeholder: Volna 0.2.3, Windows 11 24H2, 125% scale, Edge
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Where did you see the issue?
+      multiple: true
+      options:
+        - Setup or startup
+        - Desktop window
+        - Browser
+        - System
+        - Auto-tune or profile comparison
+        - DNS by category
+        - Updates
+        - Closing Volna
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce this?
+      description: List the steps in order. If Volna fails to start, check whether you extracted the entire ZIP and the app folder is next to Volna.exe.
+      placeholder: |
+        1. Select Browser and YouTube.
+        2. Enable the Standard profile.
+        3. Click Open sites and play a video.
+  - type: textarea
+    id: observations
+    attributes:
+      label: What have you tried?
+      description: Share a short result without personal information. For port 53 errors include the operation and Windows error code, if available.

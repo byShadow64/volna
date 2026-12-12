@@ -1,0 +1,19 @@
+name: Suggest an improvement
+description: Propose a new use case or a change to an existing feature
+body:
+  - type: textarea
+    id: task
+    attributes:
+      label: What are you trying to accomplish?
+      description: Explain what gets in the way and how you handle it today.
+      placeholder: When my connection changes, I want to compare Auto-tune results with the previous run.
+  - type: textarea
+    id: behavior
+    attributes:
+      label: How would it work?
+      description: Describe your actions and the expected outcome. Include the relevant Volna mode.
+  - type: textarea
+    id: example
+    attributes:
+      label: How could we verify the improvement?
+      description: Give a short example with fictional data. Keep PAC URLs and personal information private.
