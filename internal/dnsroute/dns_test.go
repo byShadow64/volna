@@ -71,7 +71,12 @@ func mock(t *testing.T, endpoint string, modify func(*dns.Message)) *http.Client
 
 func TestProviders(t *testing.T) {
 	for provider, endpoint := range map[string]string{
-		"google": "https://dns.google/dns-query", "cloudflare": "https://cloudflare-dns.com/dns-query", "quad9": "https://dns.quad9.net/dns-query",
+		"google":     "https://dns.google/dns-query",
+		"cloudflare": "https://cloudflare-dns.com/dns-query",
+		"quad9":      "https://dns.quad9.net/dns-query",
+		"adguard":    "https://unfiltered.adguard-dns.com/dns-query",
+		"mullvad":    "https://dns.mullvad.net/dns-query",
+		"controld":   "https://freedns.controld.com/p0",
 	} {
 		c := mock(t, endpoint, nil)
 		ips, ttl, err := lookup(t.Context(), c, provider, "Discord.com.")

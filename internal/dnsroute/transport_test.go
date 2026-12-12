@@ -213,3 +213,53 @@ func TestProviderDelayedFallbackClosesLoser(t *testing.T) {
 		t.Fatal("leaked losing connection", err)
 	}
 }
+
+// Exercise net/http's pooled HTTP/2 code path against the local test server.
+// Only the TLS endpoint and trust anchor change. The request keeps its
+// provider hostname, path and DNS wire format.
+func TestProviderHTTP2(t *testing.T) {
+	s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var q dns.Message
+		body, err := io.ReadAll(r.Body)
+		if err != nil || q.Unpack(body) != nil || len(q.Questions) != 1 || r.ProtoMajor != 2 || r.Host != "freedns.controld.com" || r.URL.Path != "/p0" || r.Method != "POST" {
+			t.Error("unexpected request", r.Host, r.Method, r.URL.Path, r.Proto, err)
+			http.Error(w, "invalid", 400)
+			return
+		}
+		q.Response = true
+		if q.Questions[0].Type == dns.TypeA {
+			q.Answers = []dns.Resource{resource(q.Questions[0].Name, 90, &dns.AResource{A: [4]byte{8, 8, 8, 8}})}
+		}
+		out, err := q.Pack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		w.Header().Set("Content-Type", wireType)
+		w.Write(out)
+	}))
+	s.EnableHTTP2 = true
+	s.StartTLS()
+	defer s.Close()
+	cert := s.Certificate()
+	pool := x509.NewCertPool()
+	pool.AddCert(cert)
+	tr := newProviderTransport()
+	tr.selectProxy = http.ProxyURL(nil)
+	direct := directTransport(func(ctx context.Context, host string, ip netip.Addr) (net.Conn, error) {
+		if host != "freedns.controld.com" || !slices.Contains(bootstrap[host], ip) {
+			return nil, errProvider
+		}
+		d := tlsDialer(cert.DNSNames[0])
+		d.Config.RootCAs = pool
+		return d.DialContext(ctx, "tcp", s.Listener.Addr().String())
+	})
+	defer direct.CloseIdleConnections()
+	tr.direct = direct
+	for range 2 {
+		ips, ttl, err := lookup(t.Context(), &http.Client{Transport: tr}, "controld", "discord.com")
+		if err != nil || len(ips) != 1 || ips[0].String() != "8.8.8.8" || ttl != 90*time.Second {
+			t.Fatal(ips, ttl, err)
+		}
+	}
+}

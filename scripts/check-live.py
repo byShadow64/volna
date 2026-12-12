@@ -214,6 +214,50 @@ def browser_check(results, pac):
             browser.close()
 
 
+def dns_recovery(results, pac):
+    """Fail name resolution only inside two isolated Edge instances.
+
+    The second instance gets the exact same DNS failure plus the real PAC.
+    The browser profile is stopped, so only category DNS can route these names.
+    """
+    if not re.fullmatch(r"http://127[.]0[.]0[.]1:[1-9][0-9]{0,4}/volna[.]pac", pac):
+        raise RuntimeError("Missing DNS-only PAC URL")
+    hosts = ("chatgpt.com", "www.youtube.com", "discord.com", "github.com", "store.steampowered.com")
+    rules = ",".join(f"MAP {host} ~NOTFOUND" for host in hosts)
+    failed = set()
+    with sync_playwright() as pw:
+        for enabled in (False, True):
+            flags = ["--disable-quic", "--host-resolver-rules=" + rules, "--no-first-run",
+                     "--no-default-browser-check", "--disable-background-mode"]
+            if enabled:
+                flags.append("--proxy-pac-url=" + pac)
+            browser = pw.chromium.launch(channel="msedge", headless=True, chromium_sandbox=True, args=flags)
+            try:
+                context = browser.new_context()
+                for host in hosts:
+                    page = context.new_page()
+                    try:
+                        response = page.goto(f"https://{host}/robots.txt", wait_until="commit", timeout=12000)
+                        if enabled:
+                            addr = response.server_addr() or {}
+                            routed = addr.get("ipAddress") == "127.0.0.1" and addr.get("port") == urlsplit(pac).port
+                            original = urlsplit(response.url).hostname == host
+                            ok = host in failed and routed and original and response.ok
+                            results.record(f"Simulated DNS failure / {host}", ok,
+                                           f"Direct DNS failed={host in failed}, DNS-only PAC={routed}, "
+                                           f"original site={original}, HTTP {response.status}")
+                    except BrowserError as error:
+                        if not enabled and "ERR_NAME_NOT_RESOLVED" in str(error):
+                            failed.add(host)
+                        if enabled:
+                            results.record(f"Simulated DNS failure / {host}", False,
+                                           f"Direct DNS failed={host in failed}, {type(error).__name__}")
+                    finally:
+                        page.close()
+            finally:
+                browser.close()
+
+
 def windows_dns(session, results):
     # Only the disposable hosted VM changes its own policy. Test one category,
     # use a fresh name through the Windows resolver and verify rule removal.
@@ -344,6 +388,10 @@ def run():
             results.record("Browser DNS applied", ok, "All five categories")
             if ok:
                 capture(results, "Category DNS", session.perform("check", **params))
+                dns_only = session.perform("stop")
+                if dns_only["active"] or dns_only["dns"] != state["dns"]:
+                    raise RuntimeError("Stopping the profile also changed DNS")
+                dns_recovery(results, dns_only["pac"])
                 if session.perform("dns-off")["dns"]:
                     raise RuntimeError("DNS was not removed")
         stopped = session.perform("stop")
