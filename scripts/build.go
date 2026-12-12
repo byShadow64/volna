@@ -241,7 +241,7 @@ func bundle() error {
 	files := []string{exeName, coreName, "README.md", "THIRD_PARTY.md",
 		"licenses/go.txt", "licenses/winws2-notices.txt", "licenses/zapret2.txt",
 		"CHANGELOG.md", "SECURITY.md", "CONTRIBUTING.md", "docs/panel.png",
-		"docs/dns.png", "docs/volna.svg", "docs/ARCHITECTURE.md"}
+		"docs/dns.png", "docs/dark.png", "docs/volna.svg", "docs/ARCHITECTURE.md"}
 	for _, name := range files {
 		path := name
 		if filepath.Ext(name) == ".exe" {
