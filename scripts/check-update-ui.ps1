@@ -80,7 +80,8 @@ function Test-UpdateUI {
     $updateRu = [Regex]::Unescape('\u041e\u0431\u043d\u043e\u0432\u0438\u0442\u044c')
     $cancelRu = [Regex]::Unescape('\u041e\u0442\u043c\u0435\u043d\u0438\u0442\u044c')
     $checkRu = [Regex]::Unescape('\u041f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c')
-    $version = '0.2.5'
+    $running = $assembly.GetName().Version
+    $version = '{0}.{1}.{2}' -f $running.Major, $running.Minor, ($running.Build + 1)
     $package = [Activator]::CreateInstance($assembly.GetType('Volna.UpdatePayload', $true), $true)
     $package.Version = $version
 

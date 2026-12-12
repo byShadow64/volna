@@ -173,6 +173,8 @@ try {
     Test-UpdateUI
     . "$PSScriptRoot/check-cards.ps1"
     Test-Cards
+    . "$PSScriptRoot/check-recheck.ps1"
+    Test-QuickCheck
     Invoke-UiButton 'DnsTab'
     Assert-UiButton 'DnsPing'
     Save-UiView 'dns'
