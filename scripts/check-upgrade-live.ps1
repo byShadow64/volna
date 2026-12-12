@@ -39,6 +39,27 @@ function Get-UpgradeProcesses {
     }
 }
 
+function Show-UpgradeState {
+    try {
+        Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+        $old.Refresh()
+        Write-Host "Window exists: $($old.MainWindowHandle -ne [IntPtr]::Zero). Running images: $((Get-UpgradeProcesses | Measure-Object).Count)."
+        $match = [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $old.Id)
+        $windows = [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
+            [System.Windows.Automation.TreeScope]::Children, $match)
+        foreach ($w in $windows) {
+            $controls = $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+            foreach ($c in $controls) {
+                $id = $c.Current.AutomationId
+                if ($id -notin @('Version','UpdateStatus','CheckUpdate','UpdateNow','65535')) { continue }
+                $label = $c.Current.Name
+                if ($label -and $label -notmatch '[/\\:]' -and $label.Length -lt 240) { Write-Host "Control $id | $label" }
+            }
+        }
+    } catch { Write-Host 'No accessible update controls.' }
+}
+
 $null = New-Item -ItemType Directory -Path $root
 try {
     $stage = 'download the pinned source ZIP'
@@ -115,7 +136,8 @@ try {
     Write-Host "Started the v$FromVersion WPF updater without administrator rights."
 
     $stage = 'wait for installation and successful exit of the old WPF process'
-    if (-not $old.WaitForExit(135000) -or $old.ExitCode -ne 0) { throw 'Update did not finish.' }
+    if (-not $old.WaitForExit(10000)) { Show-UpgradeState }
+    if (-not $old.WaitForExit(125000) -or $old.ExitCode -ne 0) { Show-UpgradeState; throw 'Update did not finish.' }
     $stage = 'verify the installed executable pair'
     if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $expectedExe -or
         (Get-FileHash -LiteralPath $core -Algorithm SHA256).Hash -ne $expectedCore) {
