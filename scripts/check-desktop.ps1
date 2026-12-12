@@ -151,6 +151,8 @@ try {
     } 'live network counters'
     Write-Host 'Windows supplied download and upload counters.'
     Save-UiView 'panel'
+    . "$PSScriptRoot/check-switch.ps1"
+    Test-SwitchLayout
     Invoke-UiButton 'DnsTab'
     Assert-UiButton 'DnsPing'
     Save-UiView 'dns'

@@ -167,29 +167,45 @@
         <Trigger Property="Tag" Value="selected"><Setter Property="Background" Value="{DynamicResource Surface}"/></Trigger>
       </Style.Triggers>
     </Style>
+    <!-- Let WPF show the focus adorner for keyboard navigation. Reserve
+         the same 48-unit slot in the template and in its focus visual. -->
+    <Style x:Key="SwitchFocus" TargetType="Control">
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Control">
+            <Grid Width="48" HorizontalAlignment="Right" UseLayoutRounding="False">
+              <Border Name="FocusRing" Width="46" Height="30" CornerRadius="15"
+                      BorderThickness="2" BorderBrush="{DynamicResource Accent}"/>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style TargetType="CheckBox">
       <Setter Property="Height" Value="45"/>
+      <Setter Property="MinHeight" Value="34"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource SwitchFocus}"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
       <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
       <Setter Property="Cursor" Value="Hand"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="CheckBox">
-            <Grid Height="{TemplateBinding Height}" Background="Transparent">
-              <ContentPresenter VerticalAlignment="Center"/>
-              <Border Name="FocusRing" HorizontalAlignment="Right" BorderThickness="2" Width="46" Height="30" CornerRadius="15" Margin="-4,0"/>
-              <Border x:Name="Track" HorizontalAlignment="Right" Width="38" Height="22" CornerRadius="11" Background="#8494AD">
-                <Ellipse Name="Thumb" Fill="White" HorizontalAlignment="Left" Width="16" Height="16" Margin="3">
-                  <Ellipse.RenderTransform><TranslateTransform/></Ellipse.RenderTransform>
-                </Ellipse>
-              </Border>
-            </Grid>
+            <DockPanel Background="Transparent">
+              <Grid DockPanel.Dock="Right" Width="48" UseLayoutRounding="False">
+                <Border x:Name="Track" Width="38" Height="22" CornerRadius="11" Background="#8494AD">
+                  <Ellipse Name="Thumb" Fill="White" HorizontalAlignment="Left" Width="16" Height="16" Margin="3">
+                    <Ellipse.RenderTransform><TranslateTransform/></Ellipse.RenderTransform>
+                  </Ellipse>
+                </Border>
+              </Grid>
+              <ContentPresenter Name="SwitchLabel" VerticalAlignment="Center" Margin="0,0,10,0"/>
+            </DockPanel>
             <ControlTemplate.Triggers>
               <Trigger Property="IsChecked" Value="True">
                 <Setter TargetName="Track" Property="Background" Value="#235DF5"/>
                 <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
               </Trigger>
-              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="FocusRing" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
               <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Track" Property="Opacity" Value=".80"/></Trigger>
               <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".53"/></Trigger>
             </ControlTemplate.Triggers>
@@ -441,7 +457,7 @@
           </Grid.ColumnDefinitions>
           <Border Style="{StaticResource Card}">
             <DockPanel>
-              <Button Name="Compare" DockPanel.Dock="Bottom" MinHeight="42" Margin="0,11,0,0" AutomationProperties.Name="Сравнить профили">
+              <Button Name="Compare" DockPanel.Dock="Bottom" MinHeight="42" Margin="0,8,0,0" AutomationProperties.Name="Сравнить профили">
                 <StackPanel Orientation="Horizontal">
                   <Path Style="{StaticResource Icon}" Data="M3 19 V13 M9 19 V7 M15 19 V3 M21 19 V10"/>
                   <TextBlock Text="Сравнить профили"/>
@@ -496,10 +512,10 @@
                 <TextBlock Text="Профиль" FontWeight="SemiBold" Style="{StaticResource Small}" Margin="0,11,0,8"/>
                 <ComboBox Name="Profile" AutomationProperties.Name="Профиль"/>
                 <TextBlock Name="Hint" Style="{StaticResource Small}" Visibility="Collapsed" Margin="0,8,0,4"/>
-                <DockPanel Margin="0,13,0,0">
+                <DockPanel Margin="0,10,0,0">
                   <Button Name="Reference" Content="Контрольный замер" Style="{StaticResource Quiet}" MinHeight="28" Padding="0,4"
                           Foreground="{DynamicResource Accent}" HorizontalAlignment="Left" FontSize="13" ToolTipService.ShowOnDisabled="True"/>
-                  <CheckBox Name="AutoCheck" Content="Автопроверка" IsChecked="False" FontSize="13" Height="28" Width="145"
+                  <CheckBox Name="AutoCheck" Content="Автопроверка" IsChecked="False" FontSize="13" Height="34"
                             HorizontalAlignment="Right" ToolTip="Проверять доступность выбранных сайтов после ручного включения профиля"/>
                 </DockPanel>
               </StackPanel>
