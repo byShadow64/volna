@@ -360,7 +360,8 @@
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
           <Path Name="Rights" Style="{StaticResource Icon}" Width="16" Height="18" Stroke="{DynamicResource Muted}" Margin="0,0,14,0"
                 Visibility="Collapsed" Data="M12 2 L21 6 V12 Q20 18 12 22 Q4 18 3 12 V6 Z M12 2 V21"
-                ToolTip="Запущено от администратора" AutomationProperties.Name="Запущено от администратора"/>
+                Fill="Transparent" ToolTip="Волна запущена от имени администратора. Доступны режим «Система» и DNS Windows."
+                AutomationProperties.Name="Запущено от администратора"/>
           <Button Name="OverviewTab" AutomationProperties.Name="Обзор" Style="{StaticResource Tab}" Tag="selected">
             <StackPanel Orientation="Horizontal">
               <Path Style="{StaticResource Icon}" Width="15" Height="15" Data="M3 3 H10 V10 H3 Z M14 3 H21 V10 H14 Z M3 14 H10 V21 H3 Z M14 14 H21 V21 H14 Z"/>
@@ -415,12 +416,14 @@
                 </Ellipse>
                 <Canvas Name="Ribbon" Width="1024" Height="196"/>
                 <Canvas Name="Surge" Width="1024" Height="196"/>
-                <Canvas Name="Flow" Width="1024" Height="196" Visibility="Collapsed">
+                <Canvas Name="Flow" Width="1024" Height="196" ClipToBounds="True" Visibility="Collapsed">
                   <Canvas.OpacityMask>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                      <GradientStop Color="#00FFFFFF" Offset=".16"/>
-                      <GradientStop Color="#25FFFFFF" Offset=".34"/>
-                      <GradientStop Color="#F0FFFFFF" Offset=".58"/>
+                    <LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="1024,0">
+                      <GradientStop Color="#00FFFFFF" Offset=".20"/>
+                      <GradientStop Color="#1CFFFFFF" Offset=".38"/>
+                      <GradientStop Color="#FFFFFFFF" Offset=".58"/>
+                      <GradientStop Color="#FFFFFFFF" Offset=".76"/>
+                      <GradientStop Color="#4FFFFFFF" Offset=".87"/>
                       <GradientStop Color="#FFFFFFFF" Offset="1"/>
                     </LinearGradientBrush>
                   </Canvas.OpacityMask>

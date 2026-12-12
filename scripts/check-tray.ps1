@@ -165,3 +165,28 @@ public static class VolnaCloseCheck
     if (-not $task.Wait(20000)) { throw 'UI Automation timed out while confirming the exit.' }
     Write-Host 'Confirmed the external close dialog via UI Automation.'
 }
+
+function Test-ActiveTray($Desktop) {
+    $flags = [Reflection.BindingFlags]'NonPublic, Instance'
+    $type = $Desktop.GetType()
+    # Do not request a real hide on a machine without Explorer: that path
+    # correctly opens an informational message box and needs a human.
+    if (-not $type.GetMethod('HideToTray', $flags).Invoke($Desktop, $null)) { return }
+    $type.GetMethod('RestoreFromTray', $flags).Invoke($Desktop, $null)
+    Invoke-UiEvents
+    $answer = [Action]{
+        $dialog = $window.OwnedWindows[0]
+        $button = $dialog.FindName('SendToTray')
+        $click = [System.Windows.Controls.Primitives.ButtonBase]::ClickEvent
+        $button.RaiseEvent([System.Windows.RoutedEventArgs]::new($click, $button))
+    }
+    $null = $window.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Background, $answer)
+    $window.Close()
+    Wait-UiCondition { -not $window.IsVisible } 'close to tray'
+    if ((Get-UiElement 'Flow').Children.Count -or $type.GetField('trafficTimer', $flags).GetValue($Desktop).IsEnabled) {
+        throw 'Animation or traffic sampling still running in the tray.'
+    }
+    $type.GetMethod('RestoreFromTray', $flags).Invoke($Desktop, $null)
+    Wait-UiCondition { (Get-UiElement 'Flow').IsVisible } 'active wave after tray restore'
+    Write-Host 'Closing to tray with an active profile, pause and restore passed.'
+}

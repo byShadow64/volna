@@ -73,7 +73,7 @@ namespace Volna
                 UpdateState(saved ? "Версия " + BuildInfo.Version : "Настройка действует до закрытия окна");
                 if (enabled && !closing) ScheduleUpdateCheck(1);
             };
-            UpdateState(updateRestricted ? "Для установки откройте Волну с зажатым Shift без прав администратора" :
+            UpdateState(updateRestricted ? "Для установки откройте Волну, удерживая Shift" :
                 "Версия " + BuildInfo.Version);
             if (!updateRestricted)
             {
@@ -119,7 +119,7 @@ namespace Volna
                     else if (updateRestricted)
                     {
                         available = true;
-                        message = "Доступна " + next + ". Для установки откройте Волну с зажатым Shift без прав администратора.";
+                        message = "Доступна " + next + ". Для установки откройте Волну, удерживая Shift.";
                     }
                     else if (approved == null && Get<CheckBox>("AutoUpdate").IsChecked != true)
                     {

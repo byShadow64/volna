@@ -323,6 +323,8 @@ try {
             $pac = (Get-UiElement 'Pac').Text
             Assert-LocalPac $pac $true
             Test-ConnectedWaves
+            Test-ActiveTray $desktop
+            Assert-LocalPac $pac $true
 
             # Raising Click alone does not toggle a CheckBox. Change its value
             # first, then raise the same routed event the desktop handles.
@@ -478,6 +480,31 @@ try {
             $window.remove_Closing($onClose)
             throw
         } finally { $server.Stop() }
+
+        # Sign-in is silent: exercise the window that has never been shown,
+        # including a direct exit from its tray menu.
+        $core.Dispose()
+        $core = $null
+        $desktop = [Activator]::CreateInstance($type, $true)
+        $window = $type.GetProperty('Window').GetValue($desktop, $null)
+        $app.MainWindow = $window
+        $type.GetField('startInTray', $flags).SetValue($desktop, $true)
+        $type.GetMethod('ConfigureMotion', $flags).Invoke($desktop, @($true))
+        (Get-UiElement 'ShowIntro').IsChecked = $true
+        $task = $type.GetMethod('LaunchAsync', $flags).Invoke($desktop, $null)
+        if ($window.IsVisible -or $app.Windows.Count -ne 1) { throw 'Sign-in displayed an intro or main window.' }
+        Wait-UiCondition { $task.IsCompleted } 'background launch'
+        $null = $task.GetAwaiter().GetResult()
+        $core = Find-VolnaCore $PID
+        if ($null -eq $core) { throw 'Sign-in core is missing.' }
+        $icon = $type.GetField('tray', $flags).GetValue($desktop)
+        if ($window.IsVisible -eq ($null -ne $icon) -or (Get-UiElement 'Flow').Children.Count) {
+            throw 'Unexpected background state after sign-in.'
+        }
+        $null = $type.GetMethod('ExitFromTray', $flags).Invoke($desktop, $null)
+        Wait-UiCondition { $type.GetField('finished', $flags).GetValue($desktop) } 'background exit'
+        Assert-CleanExit $core
+        Write-Host "Sign-in without animation, background launch and tray exit passed (tray: $($null -ne $icon))."
     }
 } catch {
     # Preserve the nested exception, including any XAML line and position.

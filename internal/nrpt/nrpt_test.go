@@ -46,6 +46,12 @@ function Fake-Policy([switch]$Effective) {
     if (!$Effective) { throw 'Expected effective policy' }
     if ($env:VOLNA_TEST_MODE -eq 'ignored') { return }
     if ($env:VOLNA_TEST_MODE -eq 'policy') { [PSCustomObject]@{ Namespace = '.example.org' } }
+    if ($env:VOLNA_TEST_MODE -eq 'wrong-address') {
+        foreach ($rule in $script:rules) {
+            [PSCustomObject]@{ Namespace=$rule.Namespace; NameServers='127.0.0.1' }
+        }
+        return
+    }
     $script:rules
 }
 function Fake-AddRule($Namespace, $NameServers, $DisplayName, $Comment) {
@@ -148,6 +154,17 @@ func TestGuardUsesBoundAddress(t *testing.T) {
 		if err := stop(); err != nil || log() != strings.Replace(add, "127.0.0.1", server, 1)+remove {
 			t.Fatal(server, log(), err)
 		}
+	}
+}
+
+func TestGuardRejectsWrongEffectiveServer(t *testing.T) {
+	f, log := mockShell(t, "wrong-address", ".other.org")
+	stop, err := apply("example.org", netip.MustParseAddrPort("127.0.0.2:53"), f)
+	if stop != nil {
+		defer stop()
+	}
+	if !errors.Is(err, errIgnored) || log() != strings.Replace(add, "127.0.0.1", "127.0.0.2", 1)+remove {
+		t.Fatal(err, log())
 	}
 }
 
