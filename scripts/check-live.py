@@ -24,7 +24,7 @@ class Results:
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
             print("### Volna on Windows — independent network observations\n", file=out)
             print("An unavailable result may be specific to the runner or provider. "
-                  "No voice call, user login or system driver is involved.\n", file=out)
+                  "No voice call or user login is involved. The system engine is tested only on explicit request.\n", file=out)
             print("| Check | Result | Details |\n|---|---|---|", file=out)
             for test, ok, info in self.items:
                 print(f"| {test} | {'OK' if ok else 'Unavailable'} | {info} |", file=out)
@@ -53,7 +53,10 @@ class Session:
             time.sleep(.15)
             state = self.send("state")["state"]
         if state["error"] and action not in ("dns", "dns-test"):
-            raise RuntimeError(f"Core failed to complete {action}")
+            # Never include arbitrary error text, addresses or paths in logs.
+            code = re.search(r"(?:кодом|код Windows) (\d+)", state["error"])
+            suffix = " (Windows " + code[1] + ")" if code else ""
+            raise RuntimeError(f"Core failed to complete {action}" + suffix)
         return state
 
     def close(self):
@@ -243,6 +246,32 @@ def windows_dns(session, results):
     results.record("Windows DNS cleanup", True, "Checked NRPT after disabling")
 
 
+def system_profile(session, results):
+    """Use only the published app's normal installer and start/stop controls."""
+    if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        raise RuntimeError("System profile requires a disposable runner")
+    if not session.perform("state")["supported"]:
+        raise RuntimeError("Runner has no Windows administrator rights")
+    installed = session.perform("install")
+    if not installed["ready"]:
+        raise RuntimeError("Engine did not pass its file checks")
+    results.record("System installation", True, "Verified " + installed["engine"])
+    params = dict(profile="split", services=["youtube", "discord"])
+    try:
+        started = session.perform("start", **params)
+        if started["active"] != params:
+            raise RuntimeError("System profile did not start")
+        results.record("System start", True, "Standard app controls")
+        checked = session.perform("check", **params)
+        if checked["active"] != params or checked["measurements"][-1]["profile"] != params["profile"]:
+            raise RuntimeError("System profile stopped during HTTPS checks")
+        capture(results, "System", checked)
+    finally:
+        if session.perform("stop")["active"]:
+            raise RuntimeError("System profile remained active")
+    results.record("System stop", True, "Core confirmed process exit")
+
+
 def run():
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.name != "nt":
         raise RuntimeError("Only run this script in the dedicated hosted Windows job")
@@ -283,6 +312,8 @@ def run():
             raise RuntimeError("Profile was not removed")
         if initial["supported"]:
             windows_dns(session, results)
+        if os.environ.get("VOLNA_LIVE_SYSTEM") == "true":
+            system_profile(session, results)
     finally:
         try:
             session.close()

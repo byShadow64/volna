@@ -1,11 +1,11 @@
 name: Windows connectivity
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/connectivity.yml'
-      - 'scripts/check-live.py'
+    inputs:
+      system:
+        description: Test the system profile and its driver on this disposable Windows VM
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -46,4 +46,6 @@ jobs:
       - name: Prepare Edge test client
         run: 'python -m pip install --only-binary=:all: --disable-pip-version-check playwright==1.56.0'
       - name: Exercise released core, real DNS and Edge in a temporary profile
+        env:
+          VOLNA_LIVE_SYSTEM: ${{ inputs.system }}
         run: python -X utf8 scripts/check-live.py
