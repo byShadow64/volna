@@ -136,3 +136,47 @@ func TestExplicitAIBypassOverridesDefault(t *testing.T) {
 		}
 	}
 }
+
+// The optimizer omits overrides that inherit the ChatGPT route. Verify
+// every combination after applying the same JSON round trip as a saved plan.
+func TestAllGeneratedAIRoutesRoundTrip(t *testing.T) {
+	ids := RouteIDs([]string{"ai"})
+	if len(ids) != 5 || ids[0] != "ai" {
+		t.Fatal(ids)
+	}
+	for _, family := range []string{SmartBrowser, SmartSystem} {
+		choices := []string{"direct"}
+		for _, option := range For(family) {
+			choices = append(choices, option.ID)
+		}
+		count := 1
+		for range ids {
+			count *= len(choices)
+		}
+		for n := 1; n < count; n++ { // All-direct is not an active profile.
+			want := map[string]string{}
+			s := Selection{Profile: family, Services: []string{"ai"}, Routes: map[string]string{}}
+			index := n
+			for _, id := range ids {
+				want[id] = choices[index%len(choices)]
+				index /= len(choices)
+				if id == "ai" || want[id] != want["ai"] {
+					s.Routes[id] = want[id]
+				}
+			}
+			data, err := json.Marshal(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var restored Selection
+			if err := json.Unmarshal(data, &restored); err != nil || restored.Validate() != nil {
+				t.Fatalf("invalid saved plan %s: %v", data, err)
+			}
+			for id, expected := range want {
+				if got := restored.Route(id); got != expected {
+					t.Fatalf("%s changed %s to %s, expected %s", data, id, got, expected)
+				}
+			}
+		}
+	}
+}

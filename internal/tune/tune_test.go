@@ -174,6 +174,21 @@ func TestLegacyCounts(t *testing.T) {
 	}
 }
 
+func TestSkippedOrCancelledMeasurementIsNotARecovery(t *testing.T) {
+	services := []string{"youtube"}
+	up := report(row(page, 3, 3, 120, 150))
+	for _, invalid := range []probe.Result{
+		{Host: page, Service: "youtube", Problem: "proxy"},
+		{Host: page, Service: "youtube", Attempts: 3, Ms: 5, Problem: "cancelled"},
+	} {
+		base := report(invalid)
+		if Complete(base, services, 3) || Confirm(up, base, services) ||
+			Choose(base, []probe.Report{up}, "youtube") != -1 || NoRegression(up, base, services) {
+			t.Errorf("a skipped or interrupted check justified a change: %+v", invalid)
+		}
+	}
+}
+
 func TestLiveReportCompleteness(t *testing.T) {
 	full := row(page, 5, 5, 100, 120)
 	short := row(page, 3, 3, 100, 120)

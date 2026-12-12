@@ -125,6 +125,11 @@ func hosts(r probe.Report, service string) map[string]measurement {
 		if _, duplicate := out[row.Host]; duplicate || row.Host == "" {
 			return nil
 		}
+		// A proxy exclusion or cancellation did not measure the route.
+		// In particular, zero attempts here is not a legacy failed sample.
+		if row.Problem == "proxy" || row.Problem == "cancelled" {
+			return nil
+		}
 		// Reports produced before sample counts were added carry just OK.
 		if row.Attempts == 0 && row.Successes == 0 {
 			row.Attempts = 1

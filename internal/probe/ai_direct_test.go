@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -105,6 +106,10 @@ func TestAIDirectRequiresTwoUsableReplies(t *testing.T) {
 	if len(routes) != 0 || got.Passed != 0 || got.Total != 5 || calls.Load() != 2 {
 		t.Fatalf("accepted region denial followed by a login: %+v, routes %v", got, routes)
 	}
+	row := got.Results[0]
+	if row.Problem != "region" || row.IPv4.Problem != "region" || !strings.Contains(row.Detail, region.text) {
+		t.Fatalf("the login prompt hid the restriction that prevented selecting the route: %+v", row)
+	}
 }
 
 func TestAIDirectHonorsProxyBeforeAnyRequest(t *testing.T) {
@@ -197,5 +202,68 @@ func TestAIDirectLatencyAndCancellation(t *testing.T) {
 	cancel()
 	if got, families := CheckAIDirect(ctx); got.Total != 0 || len(families) > 0 {
 		t.Fatal("cancelled run retained results")
+	}
+}
+
+func TestDirectTransportUsesAnotherPublicAddressAfterRefusal(t *testing.T) {
+	first, second := netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("8.8.4.4")
+	lookup := func(context.Context, string, string) ([]netip.Addr, error) {
+		return []netip.Addr{first, first, netip.MustParseAddr("10.0.0.1"),
+			netip.MustParseAddr("2606:4700:4700::1111"), second}, nil
+	}
+	var calls []string
+	tr := directTransport("tcp4", lookup, func(ctx context.Context, family, addr string) (net.Conn, error) {
+		calls = append(calls, addr)
+		switch addr {
+		case "8.8.8.8:443":
+			return nil, errors.New("connection refused")
+		case "8.8.4.4:443":
+			client, server := net.Pipe()
+			server.Close()
+			return client, nil
+		default:
+			t.Fatalf("unexpected address %s", addr)
+			return nil, nil
+		}
+	})
+	defer tr.CloseIdleConnections()
+	conn, err := tr.DialContext(t.Context(), "tcp", "chatgpt.com:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	if len(calls) != 2 {
+		t.Fatalf("expected one attempt per eligible address, got %v", calls)
+	}
+}
+
+func TestDirectAddressFallbackKeepsDeadlineAndCancellation(t *testing.T) {
+	for _, interrupt := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			calls := 0
+			tr := directTransport("tcp4", func(context.Context, string, string) ([]netip.Addr, error) {
+				return []netip.Addr{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("8.8.4.4"),
+					netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("1.0.0.1")}, nil
+			}, func(ctx context.Context, _, _ string) (net.Conn, error) {
+				calls++
+				if interrupt {
+					cancel()
+				}
+				<-ctx.Done()
+				return nil, ctx.Err()
+			})
+			defer tr.CloseIdleConnections()
+			start := time.Now()
+			_, err := tr.DialContext(ctx, "tcp", "chatgpt.com:443")
+			if interrupt {
+				if !errors.Is(err, context.Canceled) || calls != 1 || time.Since(start) != 0 {
+					t.Fatal("cancellation did not stop attempts", calls, err)
+				}
+			} else if !errors.Is(err, context.DeadlineExceeded) || calls != 3 || time.Since(start) != probeTimeout {
+				t.Fatal("exceeded shared budget", calls, time.Since(start), err)
+			}
+		})
 	}
 }

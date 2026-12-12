@@ -115,9 +115,11 @@ func (job *dnsTrial) improves(before *dnsTrial) bool {
 		}
 	}
 	for round := range 2 {
-		old := evaluate("", before.round(round)).Ms
-		current := evaluate(job.provider, job.round(round)).Ms
-		if old-current < 20 || 4*(old-current) < old {
+		// Rounding each endpoint for display can move a measurement
+		// across either threshold in both directions.
+		old, _ := sampleMedian(before.round(round))
+		current, _ := sampleMedian(job.round(round))
+		if old-current < 20*time.Millisecond || 4*(old-current) < old {
 			return false
 		}
 	}

@@ -182,3 +182,22 @@ func TestManualComparisonRequiresStableResponses(t *testing.T) {
 		}
 	}
 }
+
+func TestManualComparisonRejectsUnconfirmedSpeedup(t *testing.T) {
+	measured := func(ms, successes, attempts int) Report {
+		r := fixture(ms)
+		r.Results[0].Attempts = attempts
+		r.Results[0].Successes = successes
+		r.Results[0].TailMs = ms + 20
+		return r
+	}
+	if Better(measured(100, 2, 3), measured(400, 2, 3)) {
+		t.Fatal("equal losses were presented as a speed-only improvement")
+	}
+	if Better(measured(100, 1, 1), measured(400, 3, 3)) {
+		t.Fatal("shortened measurement was presented as a speed improvement")
+	}
+	if !Better(measured(100, 3, 3), measured(400, 2, 3)) {
+		t.Fatal("stable recovery was rejected")
+	}
+}

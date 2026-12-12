@@ -32,7 +32,7 @@ type Result struct {
 	OK        bool         `json:"ok"`
 	Ms        int          `json:"ms"`
 	Detail    string       `json:"detail"`
-	Problem   string       `json:"problem,omitempty"` // Last failure category on unsuccessful rows.
+	Problem   string       `json:"problem,omitempty"` // Failure category on unsuccessful rows.
 	Attempts  int          `json:"attempts"`
 	Successes int          `json:"successes"`
 	TailMs    int          `json:"tailMs"` // Slowest successful response. Zero if none succeeded.
@@ -205,19 +205,24 @@ func measure(ctx context.Context, client *http.Client, target endpoint, rounds i
 		ms = median(failed)
 		code = last.code
 	}
-	detail := last.text
-	if detail == "" {
-		detail = "HTTP 200"
-	}
-	if rounds > 1 {
-		detail = fmt.Sprintf("Успешно %d из %d · %s", len(times), rounds, detail)
-	}
+	detail := resultDetail(len(times), rounds, last)
 	tail := 0
 	if len(times) > 0 {
 		tail = slices.Max(times)
 	}
 	return Result{Service: target.service, Host: target.host, OK: ok, Ms: ms, Detail: detail, Problem: code,
 		Attempts: len(times) + len(failed), Successes: len(times), TailMs: tail}, problems
+}
+
+func resultDetail(successes, rounds int, problem issue) string {
+	detail := problem.text
+	if detail == "" {
+		detail = "HTTP 200"
+	}
+	if rounds > 1 {
+		detail = fmt.Sprintf("Успешно %d из %d · %s", successes, rounds, detail)
+	}
+	return detail
 }
 
 func check(ctx context.Context, client *http.Client, target endpoint) issue {
@@ -274,14 +279,18 @@ func Better(candidate, baseline Report) bool {
 		len(candidate.Results) != candidate.Total || len(baseline.Results) != baseline.Total {
 		return false
 	}
+	stable := true
 	for i, old := range baseline.Results {
 		cur := candidate.Results[i] // Run always emits the same order, independent of timing.
 		if cur.Service != old.Service || cur.Host != old.Host {
 			return false
 		}
 		// A faster median cannot offset a less reliable connection.
-		if old.Attempts > 0 && (cur.Attempts <= 0 || cur.Successes*old.Attempts < old.Successes*cur.Attempts) {
+		if old.Attempts > 0 && (cur.Attempts < old.Attempts || cur.Successes*old.Attempts < old.Successes*cur.Attempts) {
 			return false
+		}
+		if cur.OK && cur.Successes < cur.Attempts {
+			stable = false
 		}
 		if old.OK && (!cur.OK || cur.Ms-old.Ms > max(100, old.Ms/4) ||
 			old.TailMs > 0 && cur.TailMs-old.TailMs > max(100, old.TailMs/4)) {
@@ -292,5 +301,5 @@ func Better(candidate, baseline Report) bool {
 		return candidate.Passed > baseline.Passed
 	}
 	gain := baseline.MedianMs - candidate.MedianMs
-	return candidate.Passed > 0 && gain >= 50 && gain*5 >= baseline.MedianMs
+	return stable && candidate.Passed > 0 && gain >= 50 && gain*5 >= baseline.MedianMs
 }

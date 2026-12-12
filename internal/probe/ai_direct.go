@@ -60,14 +60,40 @@ func directTransport(family string, lookup lookupFunc, dial dialFunc) *http.Tran
 		if err != nil {
 			return nil, err
 		}
+		// The browser resolver can use up to three addresses of one
+		// family. A single refused TCP connection need not rule it out.
+		var addrs []netip.Addr
 		for _, ip := range ips {
-			if !netguard.Public(ip) || ip.Unmap().Is4() != (family == "tcp4") {
+			if !netguard.Public(ip) || ip.Unmap().Is4() != (family == "tcp4") || slices.Contains(addrs, ip.Unmap()) {
 				continue
 			}
-			// Pin the verified address without changing the TLS or HTTP hostname.
-			return dial(ctx, family, netip.AddrPortFrom(ip.Unmap(), 443).String())
+			addrs = append(addrs, ip.Unmap())
+			if len(addrs) == 3 {
+				break
+			}
 		}
-		return nil, &net.DNSError{Name: host, IsNotFound: true, Err: "no public address"}
+		if len(addrs) == 0 {
+			return nil, &net.DNSError{Name: host, IsNotFound: true, Err: "no public address"}
+		}
+		for i, ip := range addrs {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			// Share the original deadline. Only retry a socket failure,
+			// never a TLS error or an HTTP response.
+			budget := probeTimeout
+			if i+1 < len(addrs) {
+				budget = 1500 * time.Millisecond
+			}
+			attempt, stop := context.WithTimeout(ctx, budget)
+			conn, dialErr := dial(attempt, family, netip.AddrPortFrom(ip, 443).String())
+			stop()
+			if dialErr == nil {
+				return conn, nil
+			}
+			err = dialErr
+		}
+		return nil, err
 	}
 	return tr
 }
@@ -128,9 +154,7 @@ func checkAIDirect(ctx context.Context, v4, v6 http.RoundTripper) (Report, map[s
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				row, failures := measure(ctx, client, site, 2)
-				pairs[i][j] = directResult{row, row.Attempts == 2 && !slices.ContainsFunc(failures,
-					func(f issue) bool { return f != login && f != challenge })}
+				pairs[i][j] = directOutcome(measure(ctx, client, site, 2))
 			}()
 		}
 	}
@@ -160,6 +184,20 @@ func checkAIDirect(ctx context.Context, v4, v6 http.RoundTripper) (Report, map[s
 type directResult struct {
 	row       Result
 	available bool
+}
+
+// Show the failure that prevented selecting this route. A later sign-in
+// prompt cannot erase an earlier interruption or geographic restriction.
+func directOutcome(row Result, failures []issue) directResult {
+	for i := len(failures) - 1; i >= 0; i-- {
+		f := failures[i]
+		if f != login && f != challenge {
+			row.Problem = f.code
+			row.Detail = resultDetail(row.Successes, row.Attempts, f)
+			return directResult{row: row}
+		}
+	}
+	return directResult{row: row, available: row.Attempts == 2}
 }
 
 func (d directResult) priority() int {

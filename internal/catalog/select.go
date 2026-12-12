@@ -42,18 +42,25 @@ func sample(ctx context.Context, lookup measurement, provider, host string) samp
 	return sampleResult{elapsed, ok && ctx.Err() == nil}
 }
 
-func evaluate(provider string, samples []sampleResult) Result {
-	r := Result{Provider: provider, Total: len(samples)}
+func sampleMedian(samples []sampleResult) (time.Duration, int) {
 	times := make([]time.Duration, 0, len(samples))
 	for _, sample := range samples {
 		if sample.ok {
 			times = append(times, sample.elapsed)
 		}
 	}
-	r.Passed = len(times)
+	n := len(times)
+	if n == 0 {
+		return 0, 0
+	}
+	slices.Sort(times)
+	return (times[(n-1)/2] + times[n/2]) / 2, n
+}
+
+func evaluate(provider string, samples []sampleResult) Result {
+	median, passed := sampleMedian(samples)
+	r := Result{Provider: provider, Total: len(samples), Passed: passed}
 	if r.Passed > 0 {
-		slices.Sort(times)
-		median := (times[(r.Passed-1)/2] + times[r.Passed/2]) / 2
 		r.Ms = max(1, int(median.Round(time.Millisecond).Milliseconds()))
 	}
 	return r

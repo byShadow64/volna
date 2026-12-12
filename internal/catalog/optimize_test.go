@@ -193,6 +193,26 @@ func TestOptimizeRepeatedSlowdown(t *testing.T) {
 	}
 }
 
+func TestOptimizeThresholdsUseMeasuredDurations(t *testing.T) {
+	trial := func(micros int) *dnsTrial {
+		answer := sampleResult{time.Duration(micros) * time.Microsecond, true}
+		return &dnsTrial{category: Category{samples: []string{"example.com"}}, answers: []sampleResult{answer, answer}}
+	}
+	for _, tc := range []struct {
+		baseline, candidate int
+		want                bool
+	}{
+		{79_600, 59_900, false}, // Only 19.7 ms, shown as 80 and 60 ms.
+		{80_400, 60_350, false}, // More than 20 ms, less than 25 percent.
+		{80_000, 60_000, true},
+		{81_000, 60_750, true}, // Exactly 25 percent, shown as 81 and 61 ms.
+	} {
+		if got := trial(tc.candidate).improves(trial(tc.baseline)); got != tc.want {
+			t.Errorf("%d -> %d microseconds, got %v, want %v", tc.baseline, tc.candidate, got, tc.want)
+		}
+	}
+}
+
 func TestOptimizeAvailabilityAndManualIsolation(t *testing.T) {
 	choices := map[string]string{"ai": "auto", "video": "auto", "dev": "auto", "chat": "mullvad", "games": "quad9"}
 	var mu sync.Mutex
