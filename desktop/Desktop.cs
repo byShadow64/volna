@@ -39,20 +39,10 @@ namespace Volna
             {
                 var app = new Application();
                 var ui = new Desktop();
-                ui.Window.Loaded += async (sender, args) =>
-                {
-                    if (ui.starting != null || ui.closing) return;
-                    try { await ui.InitializeAsync(); }
-                    catch (Exception ex)
-                    {
-                        if (ui.closing) return;
-                        MessageBox.Show(ui.Window, ex.Message, "Не удалось запустить Волну",
-                            MessageBoxButton.OK, MessageBoxImage.Error);
-                        Environment.ExitCode = 1;
-                        ui.Window.Close();
-                    }
-                };
-                app.Run(ui.Window);
+                app.MainWindow = ui.Window;
+                app.ShutdownMode = ShutdownMode.OnMainWindowClose;
+                app.Startup += async (_, args) => await ui.LaunchAsync();
+                app.Run();
                 return Environment.ExitCode;
             }
             catch (Exception ex)

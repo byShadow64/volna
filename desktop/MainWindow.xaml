@@ -586,6 +586,15 @@
               </StackPanel>
             </DockPanel>
           </Border>
+          <Border Style="{StaticResource Card}" Padding="22,10" Margin="0,0,0,14">
+            <DockPanel>
+              <CheckBox Name="ShowIntro" DockPanel.Dock="Right" Width="144" Content="Заставка" AutomationProperties.Name="Заставка при запуске"/>
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="При запуске" FontSize="16" FontWeight="SemiBold"/>
+                <TextBlock Name="IntroHint" Style="{StaticResource Small}" Text="Пропустить заставку можно щелчком мыши или клавишей Esc."/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
           <Border Style="{StaticResource Card}">
             <StackPanel Name="Guide"/>
           </Border>

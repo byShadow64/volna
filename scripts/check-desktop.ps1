@@ -114,10 +114,13 @@ $window = $null
 $core = $null
 try {
     $assembly = [Reflection.Assembly]::LoadFrom($exePath)
+    . "$PSScriptRoot/check-intro.ps1"
+    Test-Intro $assembly
     $type = $assembly.GetType('Volna.Desktop', $true)
     $desktop = [Activator]::CreateInstance($type, $true)
     $window = $type.GetProperty('Window').GetValue($desktop, $null)
     $app.MainWindow = $window
+    $mainTitle = $window.Title
     $window.Width = 1080
     $window.Height = 820
     $window.Show()
@@ -174,9 +177,10 @@ try {
     if ((Get-UiElement 'Motion').IsEnabled -or (Get-UiElement 'Motion').IsChecked) {
         throw 'Reduced motion not respected.'
     }
+    if ((Get-UiElement 'ShowIntro').IsEnabled) { throw 'Intro must respect reduced motion.' }
+    $type.GetField('wantsMotion', [Reflection.BindingFlags]'NonPublic, Instance').SetValue($desktop, $true)
     $null = $configure.Invoke($desktop, @($true))
-    (Get-UiElement 'Motion').IsChecked = $true
-    Invoke-UiButton 'Motion'
+    if (-not (Get-UiElement 'ShowIntro').IsEnabled) { throw 'Intro setting is unavailable.' }
     Invoke-UiButton 'OverviewTab'
     if ((Get-UiElement 'Pages').RenderTransform -isnot [System.Windows.Media.TranslateTransform]) {
         throw 'Missing page transition.'
@@ -427,7 +431,7 @@ try {
         Start-Sleep -Milliseconds 150
         $gui.Refresh()
         if ($null -eq $core) { $core = Find-VolnaCore $gui.Id }
-    } until ($null -ne $core -and $gui.MainWindowHandle -ne [IntPtr]::Zero)
+    } until ($null -ne $core -and $gui.MainWindowHandle -ne [IntPtr]::Zero -and $gui.MainWindowTitle -eq $mainTitle)
     $null = $gui.WaitForInputIdle(5000)
     Start-Sleep -Milliseconds 700
     if ($core.HasExited) { throw 'Volna.Core.exe exited before the window closed.' }

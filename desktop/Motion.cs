@@ -61,16 +61,26 @@ namespace Volna
         {
             Get<Canvas>("Ribbon").RenderTransform = ribbonMotion;
             Get<Canvas>("Surge").RenderTransform = surgeMotion;
-            foreach (var name in new[] { "Youtube", "Discord", "AutoCheck", "Motion", "AutoUpdate" })
+            foreach (var name in new[] { "Youtube", "Discord", "AutoCheck", "Motion", "ShowIntro", "AutoUpdate" })
             {
                 var toggle = Get<CheckBox>(name);
                 toggle.Checked += MoveThumb;
                 toggle.Unchecked += MoveThumb;
             }
+            wantsMotion = Preference("Motion");
+            var intro = Get<CheckBox>("ShowIntro");
+            intro.IsChecked = Preference("ShowIntro");
+            intro.Click += (_, args) =>
+            {
+                Text("IntroHint", Remember("ShowIntro", intro.IsChecked == true)
+                    ? "Пропустить заставку можно щелчком мыши или клавишей Esc."
+                    : "Не удалось сохранить настройку.");
+            };
             Get<CheckBox>("Motion").Click += (s, e) =>
             {
                 wantsMotion = Get<CheckBox>("Motion").IsChecked == true;
                 ConfigureMotion(motionAvailable);
+                if (!Remember("Motion", wantsMotion)) Text("MotionHint", "Настройка действует до закрытия окна.");
             };
             Window.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((s,e) =>
             {
@@ -107,7 +117,10 @@ namespace Volna
             control.IsEnabled = available;
             control.IsChecked = motion;
             Text("MotionHint", !available ? "Эффекты отключены в параметрах Windows." :
-                "Переходы и движение волны до закрытия окна.");
+                "Переходы, движение волны и эффекты при запуске.");
+            Get<CheckBox>("ShowIntro").IsEnabled = motion;
+            Text("IntroHint", motion ? "Пропустить заставку можно щелчком мыши или клавишей Esc." :
+                "Для заставки нужны анимации.");
             motionSetup = true;
             UpdateWaves();
             if (state != null) Get<ProgressBar>("Progress").IsIndeterminate = motion && Busy;

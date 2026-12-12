@@ -80,4 +80,4 @@ jobs:
         with:
           name: desktop-preview
           if-no-files-found: warn
-          path: dist/ui-smoke/*.png
+          path: dist/ui-smoke/**/*.png

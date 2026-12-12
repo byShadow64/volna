@@ -161,6 +161,14 @@ namespace Volna {
 			}
 		}
 	}
+	avatar, err := os.ReadFile("desktop/byShadow64.jpg")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "byShadow64.jpg"), avatar, 0600); err != nil {
+		return err
+	}
+	args = append(args, "-resource:byShadow64.jpg,byShadow64.jpg")
 	cmd := exec.Command("dotnet", args...)
 	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr

@@ -1,0 +1,83 @@
+<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Name="IntroRoot" Width="588" Height="264" CornerRadius="30"
+        TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale">
+  <Border.Background>
+    <LinearGradientBrush StartPoint="0,0" EndPoint=".88,1">
+      <GradientStop Color="#071226" Offset="0"/>
+      <GradientStop Color="#0E2550" Offset=".44"/>
+      <GradientStop Color="#111A42" Offset=".82"/>
+      <GradientStop Color="#211E59" Offset="1"/>
+    </LinearGradientBrush>
+  </Border.Background>
+  <Grid>
+    <Grid.Clip>
+      <RectangleGeometry Rect="0,0,588,264" RadiusX="30" RadiusY="30"/>
+    </Grid.Clip>
+    <Rectangle>
+      <Rectangle.Fill>
+        <RadialGradientBrush Center=".19,.6" GradientOrigin=".19,.6" RadiusX=".54" RadiusY=".83">
+          <GradientStop Color="#492056FF" Offset="0"/>
+          <GradientStop Color="#001772FA" Offset="1"/>
+        </RadialGradientBrush>
+      </Rectangle.Fill>
+    </Rectangle>
+    <Rectangle>
+      <Rectangle.Fill>
+        <RadialGradientBrush Center=".815,.45" GradientOrigin=".815,.45" RadiusX=".32" RadiusY=".65">
+          <GradientStop Color="#695054F8" Offset="0"/>
+          <GradientStop Color="#004850FB" Offset="1"/>
+        </RadialGradientBrush>
+      </Rectangle.Fill>
+    </Rectangle>
+    <Canvas Name="Ripples"/>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,22">
+      <Grid Name="IconTile" Width="88" Height="88" RenderTransformOrigin=".5,.5">
+        <Border CornerRadius="24" BorderThickness="1" BorderBrush="#5DB9E8FF">
+          <Border.Background>
+            <LinearGradientBrush StartPoint="0,0" EndPoint=".93,1">
+              <GradientStop Color="#22ABFF" Offset="0"/>
+              <GradientStop Color="#1C61F5" Offset=".54"/>
+              <GradientStop Color="#6243FA" Offset="1"/>
+            </LinearGradientBrush>
+          </Border.Background>
+        </Border>
+        <Viewbox>
+          <Canvas Width="64" Height="64">
+            <Path Name="Wave1" Data="M12 27 C25 9 39 42 52 23" Stroke="White" StrokeThickness="6"
+                  StrokeDashArray="10 10" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeDashCap="Round"/>
+            <Path Name="Wave2" Data="M12 41 C25 23 39 56 52 37" Stroke="#D5F6FF" StrokeThickness="6"
+                  StrokeDashArray="10 10" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeDashCap="Round"/>
+          </Canvas>
+        </Viewbox>
+      </Grid>
+      <TextBlock Name="Wordmark" Text="Волна" Foreground="White" FontFamily="Segoe UI" FontWeight="Bold"
+                 VerticalAlignment="Center" FontSize="64" Margin="20,-6,0,0"/>
+      <Rectangle Name="Divider" Width="1" Height="72" VerticalAlignment="Center" Margin="32,0">
+        <Rectangle.Fill>
+          <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+            <GradientStop Color="#079DC9FF" Offset="0"/>
+            <GradientStop Color="#AA9DC9FF" Offset=".5"/>
+            <GradientStop Color="#079DC9FF" Offset="1"/>
+          </LinearGradientBrush>
+        </Rectangle.Fill>
+      </Rectangle>
+      <Grid Name="Signature" Width="114" Height="114" RenderTransformOrigin=".5,.5">
+        <Ellipse StrokeThickness="1.5">
+          <Ellipse.Stroke>
+            <LinearGradientBrush StartPoint=".17,0" EndPoint=".67,.97">
+              <GradientStop Color="#BCDEFFFF" Offset="0"/>
+              <GradientStop Color="#207D9AFF" Offset=".54"/>
+              <GradientStop Color="#A78D89FF" Offset="1"/>
+            </LinearGradientBrush>
+          </Ellipse.Stroke>
+        </Ellipse>
+        <Image Name="Author" AutomationProperties.Name="byShadow64" Width="104" Height="104"
+               Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality">
+          <Image.Clip><EllipseGeometry Center="52,52" RadiusX="52" RadiusY="52"/></Image.Clip>
+        </Image>
+      </Grid>
+    </StackPanel>
+    <Border BorderBrush="#3DB7D2FF" BorderThickness="1" CornerRadius="30"/>
+  </Grid>
+</Border>
