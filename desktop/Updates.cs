@@ -73,7 +73,7 @@ namespace Volna
                 UpdateState(saved ? "Версия " + BuildInfo.Version : "Настройка действует до закрытия окна");
                 if (enabled && !closing) ScheduleUpdateCheck(1);
             };
-            UpdateState(updateRestricted ? "Для установки запустите Волну без прав администратора" :
+            UpdateState(updateRestricted ? "Для установки откройте Волну с зажатым Shift без прав администратора" :
                 "Версия " + BuildInfo.Version);
             if (!updateRestricted)
             {
@@ -110,16 +110,18 @@ namespace Volna
                 bool available = false;
                 try
                 {
-                    var next = await Task.Run(() => ReleaseFeed.LatestAsync(BuildInfo.Version, request.Token));
+                    // A manual download must revalidate the exact release shown
+                    // on the first click. DownloadAsync performs that check.
+                    var next = approved ?? await Task.Run(() => ReleaseFeed.LatestAsync(BuildInfo.Version, request.Token));
                     if (request != updateRequest || closing) return;
                     if (next == null)
                         message = "Установлена последняя версия · " + BuildInfo.Version;
                     else if (updateRestricted)
                     {
                         available = true;
-                        message = "Доступна " + next + ". Для установки запустите Волну без прав администратора.";
+                        message = "Доступна " + next + ". Для установки откройте Волну с зажатым Shift без прав администратора.";
                     }
-                    else if (approved != next && Get<CheckBox>("AutoUpdate").IsChecked != true)
+                    else if (approved == null && Get<CheckBox>("AutoUpdate").IsChecked != true)
                     {
                         available = true;
                         manualOffer = next;

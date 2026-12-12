@@ -34,19 +34,32 @@ namespace Volna
         private const int MiB = 1024 * 1024;
         private const int ArchiveLimit = 24 * MiB;
         private const int ChecksumsLimit = 4096;
-        private static volatile Release offered;
+        private static readonly object OfferLock = new object();
+        private static Release offered;
 
         public static async Task<string> LatestAsync(string current, CancellationToken token)
         {
             var release = await Guarded(15, token, FetchRelease).ConfigureAwait(false);
-            if (!Newer(current, release.Version)) return null;
-            offered = release;
-            return release.Version;
+            lock (OfferLock)
+            {
+                // A cancelled check must not replace a later manual offer.
+                token.ThrowIfCancellationRequested();
+                offered = Newer(current, release.Version) ? release : null;
+                return offered?.Version;
+            }
         }
 
         public static async Task<UpdatePayload> DownloadAsync(string current, string expected, CancellationToken token)
         {
-            var original = offered;
+            Release original;
+            lock (OfferLock)
+            {
+                token.ThrowIfCancellationRequested();
+                if (offered == null || offered.Version != expected)
+                    throw new InvalidOperationException("Выпуск изменился. Проверьте обновления заново.");
+                original = offered;
+                offered = null;
+            }
             return await Guarded(90, token, async (client, ct) =>
             {
                 var release = await FetchRelease(client, ct).ConfigureAwait(false);

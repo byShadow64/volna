@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -33,15 +32,16 @@ namespace Volna
         private bool revealPac;
 
         [STAThread]
-        public static int Main()
+        public static int Main(string[] args)
         {
             try
             {
+                if (TryElevatedStartup(args)) return 0;
                 var app = new Application();
-                var ui = new Desktop();
+                var ui = new Desktop { startInTray = args.Length == 1 && args[0] == "--startup" };
                 app.MainWindow = ui.Window;
                 app.ShutdownMode = ShutdownMode.OnMainWindowClose;
-                app.Startup += async (_, args) => await ui.LaunchAsync();
+                app.Startup += async (_, e) => await ui.LaunchAsync();
                 app.Run();
                 return Environment.ExitCode;
             }
@@ -63,6 +63,7 @@ namespace Volna
             Text("Version", "v" + BuildInfo.Version);
             DrawWaves();
             InitializeMotion();
+            InitializeStartup();
             MakeGuide();
             On("Theme", ToggleTheme);
             On("OverviewTab", () => Navigate("Overview"));
@@ -139,6 +140,7 @@ namespace Volna
 
         private async Task<Reply> Send(string action, bool skipUnchanged = false)
         {
+            int requestGeneration = generation;
             var data = new Dictionary<string, object> { ["action"] = action };
             if (new[] { "start", "tune", "compare", "check", "reference" }.Contains(action))
             {
@@ -152,6 +154,7 @@ namespace Volna
                 data["dns"] = Zones();
             }
             string line = await client.RequestAsync(json.Serialize(data));
+            if (requestGeneration != generation || closing) return null;
             // The core emits deterministic JSON. Idle snapshots can skip both
             // object allocation and the entire WPF layout/update pass.
             if (skipUnchanged && line == lastSnapshot) return null;
@@ -188,6 +191,14 @@ namespace Volna
                     tuning = false;
                 }
                 pending = false;
+                // A network change can race with the acknowledgement of a
+                // comparison. Request rollback once the core is cancellable.
+                SyncNetwork();
+                if (CancelStaleComparison)
+                {
+                    await Exchange("cancel");
+                    return;
+                }
                 if (!Busy && CompleteObservation())
                 {
                     await Exchange("check");
@@ -196,7 +207,7 @@ namespace Volna
                 if (!Busy && tuning)
                 {
                     tuning = false;
-                    if (state.plan != null && Smart(state.best))
+                    if (!networkChanged && !observationCancelled && state.plan != null && Smart(state.best))
                     {
                         plan = state.plan;
                         SelectServices(plan.services);
@@ -210,6 +221,7 @@ namespace Volna
             {
                 if (closing || ticket != generation) return;
                 disconnected = true;
+                if (!Window.IsVisible) RestoreFromTray();
                 UpdateWaves();
                 Enable("Pages", false);
                 Text("Status", "Нет связи");
@@ -223,11 +235,9 @@ namespace Volna
             if (finished) return;
             args.Cancel = true;
             if (closing) return;
-            if (!disconnected && state != null && (state.active != null || state.dns != null || Busy) &&
-                MessageBox.Show(Window, "Завершить работу Волны? Профиль и правила DNS Волны будут отключены. " +
-                "Отдельные окна браузера закройте вручную.", "Волна", MessageBoxButton.YesNo,
-                MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            if (!preparingElevation && state != null && !disconnected && !ConfirmClose()) return;
             closing = true;
+            DisposeTray();
             UpdateWaves();
             StopWatchingNetwork();
             StopTraffic();
@@ -241,8 +251,10 @@ namespace Volna
                 if (starting != null && !starting.IsFaulted)
                 {
                     client = await starting;
-                    await client.CloseAsync();
-                    if (!disconnected) await InstallOnExit();
+                    bool confirmed = await client.CloseAsync();
+                    if (!confirmed && !disconnected)
+                        throw new InvalidOperationException("Ядро не подтвердило завершение работы Волны. Проверьте состояние DNS после перезапуска.");
+                    if (confirmed && !disconnected) await InstallOnExit();
                 }
             }
             catch (Exception ex)
@@ -264,17 +276,11 @@ namespace Volna
             if (Busy || state.active != null || state.dns != null || state.supported) return;
             try
             {
-                var path = Assembly.GetExecutingAssembly().Location;
-                using (var next = Process.Start(new ProcessStartInfo(path) {
-                    UseShellExecute = true, Verb = "runas", WorkingDirectory = System.IO.Path.GetDirectoryName(path)
-                }))
+                if (RequestAdmin())
                 {
-                    if (next != null)
-                    {
-                        // A second instance is about to open these same files.
-                        preparingElevation = true;
-                        Window.Close();
-                    }
+                    // A second instance is about to open these same files.
+                    preparingElevation = true;
+                    Window.Close();
                 }
             }
             catch (Win32Exception ex)

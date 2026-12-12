@@ -172,14 +172,14 @@ namespace Volna
         private async Task LaunchAsync()
         {
             Intro splash = null;
-            if (motion && Get<CheckBox>("ShowIntro").IsChecked == true)
+            if (!startInTray && motion && Get<CheckBox>("ShowIntro").IsChecked == true)
             {
                 try { splash = new Intro(); splash.Show(); }
                 catch (Exception) { splash?.Skip(); splash = null; }
             }
             try
             {
-                if (splash == null) Window.Show();
+                if (splash == null && !startInTray) Window.Show();
                 var ready = InitializeAsync();
                 if (splash != null)
                 {
@@ -191,6 +191,8 @@ namespace Volna
                     if (!closing) Window.Show();
                 }
                 await ready;
+                if (startInTray && !closing && (!String.IsNullOrEmpty(state.error) || !HideToTray()))
+                    Window.Show();
             }
             catch (Exception ex)
             {
@@ -200,6 +202,7 @@ namespace Volna
                 MessageBox.Show(Window, ex.Message, "Не удалось запустить Волну",
                     MessageBoxButton.OK, MessageBoxImage.Error);
                 Environment.ExitCode = 1;
+                disconnected = true;
                 Window.Close();
             }
         }

@@ -24,7 +24,7 @@ namespace Volna
         private readonly Stream input;
         private readonly StreamReader output;
         private readonly Task<string> diagnostic;
-        private volatile Task closing;
+        private volatile Task<bool> closing;
         private string failure;
 
         public CoreClient()
@@ -163,7 +163,7 @@ namespace Volna
             throw new InvalidOperationException(failure);
         }
 
-        public Task CloseAsync()
+        public Task<bool> CloseAsync()
         {
             lock (closeLock)
             {
@@ -172,27 +172,39 @@ namespace Volna
             }
         }
 
-        private async Task CloseCoreAsync()
+        private async Task<bool> CloseCoreAsync()
         {
             await serial.WaitAsync().ConfigureAwait(false);
             try
             {
-                if (failure != null) return; // A failed exchange already closed all pipes.
-                string raw = await ExchangeAsync("{\"action\":\"quit\"}").ConfigureAwait(false);
-                string exitProblem = await FinishAsync().ConfigureAwait(false);
-                Reply reply;
-                try { reply = new JavaScriptSerializer().Deserialize<Reply>(raw); }
-                catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException)
+                // A failed request can finish after the window starts closing.
+                // Its pipes are already closed, but quit was never acknowledged.
+                Reply reply = null;
+                string exitProblem = null;
+                if (failure == null)
                 {
-                    throw new InvalidOperationException(exitProblem ?? "Не удалось проверить завершение работы Волны.", ex);
+                    string raw = await ExchangeAsync("{\"action\":\"quit\"}").ConfigureAwait(false);
+                    exitProblem = await FinishAsync().ConfigureAwait(false);
+                    try { reply = new JavaScriptSerializer().Deserialize<Reply>(raw); }
+                    catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException)
+                    {
+                        throw new InvalidOperationException(exitProblem ?? "Не удалось проверить завершение работы Волны.", ex);
+                    }
                 }
-                if (reply != null && !String.IsNullOrWhiteSpace(reply.error))
-                    throw new InvalidOperationException(reply.error.Trim());
-                if (exitProblem != null) throw new InvalidOperationException(exitProblem);
-                if (reply == null || !reply.quit)
-                    throw new InvalidOperationException("Ядро не подтвердило завершение работы Волны.");
+                return ConfirmedQuit(failure, reply, exitProblem);
             }
             finally { serial.Release(); }
+        }
+
+        private static bool ConfirmedQuit(string previousFailure, Reply reply, string exitProblem)
+        {
+            if (previousFailure != null) return false;
+            if (reply != null && !String.IsNullOrWhiteSpace(reply.error))
+                throw new InvalidOperationException(reply.error.Trim());
+            if (exitProblem != null) throw new InvalidOperationException(exitProblem);
+            if (reply == null || !reply.quit)
+                throw new InvalidOperationException("Ядро не подтвердило завершение работы Волны.");
+            return true;
         }
 
         private Task<string> FinishAsync()

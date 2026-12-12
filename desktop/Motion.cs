@@ -12,7 +12,7 @@ namespace Volna
     internal sealed partial class Desktop
     {
         private bool motion, wantsMotion = true, motionAvailable, motionSetup;
-        private bool? lastRunning, lastBusy;
+        private bool? lastRunning, lastBusy, lastDns;
         private readonly TranslateTransform ribbonMotion = new TranslateTransform();
         private readonly TranslateTransform surgeMotion = new TranslateTransform();
 
@@ -61,7 +61,7 @@ namespace Volna
         {
             Get<Canvas>("Ribbon").RenderTransform = ribbonMotion;
             Get<Canvas>("Surge").RenderTransform = surgeMotion;
-            foreach (var name in new[] { "Youtube", "Discord", "AutoCheck", "Motion", "ShowIntro", "AutoUpdate" })
+            foreach (var name in new[] { "Youtube", "Discord", "AutoCheck", "Motion", "ShowIntro", "Startup", "AskAdmin", "AutoUpdate" })
             {
                 var toggle = Get<CheckBox>(name);
                 toggle.Checked += MoveThumb;
@@ -91,8 +91,7 @@ namespace Volna
                 if (e.Source is Expander expander && expander.Content is FrameworkElement detail) Enter(detail);
             }));
             Window.StateChanged += (s,e) => UpdateWaves();
-            Window.Activated += (s,e) => UpdateWaves();
-            Window.Deactivated += (s,e) => UpdateWaves();
+            Window.IsVisibleChanged += (s,e) => UpdateWaves();
             Window.Closed += (s,e) => SystemParameters.StaticPropertyChanged -= MotionSettingsChanged;
             SystemParameters.StaticPropertyChanged += MotionSettingsChanged;
             ReadMotionSettings();
@@ -130,7 +129,9 @@ namespace Volna
         {
             if (!motionSetup) return;
             bool visible = motion && !closing && !disconnected && page == "Overview" &&
-                Window.IsActive && Window.WindowState != WindowState.Minimized;
+                Window.IsVisible && Window.WindowState != WindowState.Minimized;
+            SetFlow(visible && state != null && (state.active != null || state.dns != null));
+            if (flowing) visible = false;
             bool cycle = visible && state != null && Busy;
             void Animate(TranslateTransform layer, DependencyProperty axis, double distance, int duration)
             {
@@ -154,7 +155,9 @@ namespace Volna
 
         private void StatusMotion(bool running)
         {
-            if (lastRunning == running && lastBusy == Busy) return;
+            bool hasDns = state.dns != null;
+            if (lastRunning == running && lastBusy == Busy && lastDns == hasDns) return;
+            lastDns = hasDns;
             var ocean = Get<Border>("ActiveOcean");
             double from = ocean.Opacity;
             ocean.Opacity = running ? 1 : 0;

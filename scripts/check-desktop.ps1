@@ -153,6 +153,9 @@ try {
     Save-UiView 'panel'
     . "$PSScriptRoot/check-switch.ps1"
     Test-SwitchLayout
+    . "$PSScriptRoot/check-tray.ps1"
+    . "$PSScriptRoot/check-waves.ps1"
+    Test-Tray $desktop
     Invoke-UiButton 'DnsTab'
     Assert-UiButton 'DnsPing'
     Save-UiView 'dns'
@@ -178,6 +181,19 @@ try {
     Invoke-UiButton 'HelpTab'
     if (-not (Get-UiElement 'Guide').IsVisible) { throw 'Help page is not visible.' }
     Assert-UiButton 'CheckUpdate'
+    Assert-UiButton 'Startup'
+    Assert-UiButton 'AskAdmin'
+    Test-Startup $desktop
+    $decide = $type.GetMethod('ShouldRequestAdmin', [Reflection.BindingFlags]'NonPublic, Static')
+    foreach ($bits in 0..15) {
+        $inputs = @(foreach ($mask in 1,2,4,8) { [bool]($bits -band $mask) })
+        if ($decide.Invoke($null, $inputs) -ne ($bits -eq 5)) {
+            throw "Unexpected UAC prompt decision ($bits)."
+        }
+    }
+    Write-Host 'Manual launch, sign-in, admin, Shift and elevation preferences passed.'
+    Save-UiView 'settings'
+    Test-VerticalScroll
     if ($env:VOLNA_TEST_LOCAL_PROFILE -eq '1') {
         . "$PSScriptRoot/check-traffic.ps1"
         Test-Traffic $assembly
@@ -306,6 +322,7 @@ try {
             }
             $pac = (Get-UiElement 'Pac').Text
             Assert-LocalPac $pac $true
+            Test-ConnectedWaves
 
             # Raising Click alone does not toggle a CheckBox. Change its value
             # first, then raise the same routed event the desktop handles.
@@ -323,6 +340,7 @@ try {
             }
             Assert-UiButton 'Reference'
             Assert-UiButton 'Tune'
+            if ((Get-UiElement 'Flow').Children.Count) { throw 'Wave still running after stop.' }
             Assert-LocalPac $pac $false -Inactive
             Write-Host 'Local activation, service changes, PAC refresh and stop passed.'
         } catch {
@@ -335,7 +353,8 @@ try {
     Invoke-UiEvents
     Assert-UiButton 'Tune'
     Save-UiView 'compact'
-    $window.Close()
+    Test-VerticalScroll
+    $null = $type.GetMethod('ExitFromTray', $flags).Invoke($desktop, $null)
     Wait-UiCondition { -not $window.IsVisible } 'the WPF window to close'
     Assert-CleanExit $core
     Write-Host 'WPF controls, rendering and graceful shutdown passed.'
@@ -373,9 +392,8 @@ try {
             Invoke-UiButton 'BrowserMode'
             if ((Get-UiElement 'AutoCheck').IsChecked) { throw 'Diagnostic requests must be opt-in.' }
             (Get-UiElement 'AutoCheck').IsChecked = $true
-            Invoke-UiButton 'Power'
             $requests = @{}
-            Wait-UiCondition {
+            $serveChecks = {
                 while ($server.Pending()) {
                     $peer = $server.AcceptTcpClient()
                     try {
@@ -393,7 +411,9 @@ try {
                     } finally { $peer.Close() }
                 }
                 (Get-UiElement 'Power').IsEnabled
-            } 'automatic HTTPS checks'
+            }
+            Invoke-UiButton 'Power'
+            Wait-UiCondition $serveChecks 'automatic HTTPS checks'
             if ($requests.Count -ne 4 -or -not (Get-UiElement 'AdviceBox').IsVisible) {
                 throw 'Expected a clear diagnosis for all four blocked requests.'
             }
@@ -407,14 +427,53 @@ try {
             $changed = $type.GetMethod('OnAddressChanged', [Reflection.BindingFlags]'NonPublic, Instance')
             $null = $changed.Invoke($desktop, @($null, [EventArgs]::Empty))
             Invoke-UiEvents
-            if ((Get-UiElement 'YoutubeHealth').Text -eq '0/2 HTTPS' -or (Get-UiElement 'AdviceBox').IsVisible) {
-                throw 'Network change left stale status badges.'
+            $warning = (Get-UiElement 'Message').Text
+            function Assert-StaleCheck {
+                if (-not (Get-UiElement 'Notice').IsVisible -or -not $warning -or
+                    (Get-UiElement 'Message').Text -ne $warning -or (Get-UiElement 'AdviceBox').IsVisible -or
+                    (Get-UiElement 'YoutubeHealth').Text -eq '0/2 HTTPS' -or
+                    $null -ne (Get-UiElement 'Results').Children[0].Child.ToolTip) {
+                    throw 'A stale or cancelled check was presented as current.'
+                }
+            }
+            Assert-StaleCheck
+
+            # Stop a real check before replying to any CONNECT request.
+            Invoke-UiButton 'Check'
+            Wait-UiCondition { $server.Pending() -and (Get-UiElement 'Cancel').IsEnabled -and
+                (Get-UiElement 'Cancel').IsVisible } 'pending requests before cancellation'
+            Invoke-UiButton 'Cancel'
+            Wait-UiCondition { (Get-UiElement 'Check').IsEnabled } 'cancelled check'
+            while ($server.Pending()) { $server.AcceptTcpClient().Close() }
+            Assert-StaleCheck
+
+            # A change after the probe has started invalidates even a complete report.
+            $requests.Clear()
+            Invoke-UiButton 'Check'
+            Wait-UiCondition { $server.Pending() } 'in-flight check'
+            $null = $changed.Invoke($desktop, @($null, [EventArgs]::Empty))
+            Wait-UiCondition $serveChecks 'check spanning a network change'
+            if ($requests.Count -ne 4) { throw 'Missing requests during network change.' }
+            Assert-StaleCheck
+
+            # An event that arrived before the click may still be queued on the
+            # dispatcher. A fresh, complete report clears the warning even at 0/4.
+            $requests.Clear()
+            $null = $changed.Invoke($desktop, @($null, [EventArgs]::Empty))
+            Invoke-UiButton 'Check'
+            Wait-UiCondition $serveChecks 'fresh manual check'
+            foreach ($tab in 'HelpTab', 'OverviewTab') { Invoke-UiButton $tab }
+            if ($requests.Count -ne 4 -or (Get-UiElement 'Notice').IsVisible -or
+                (Get-UiElement 'Message').Text -or -not (Get-UiElement 'AdviceBox').IsVisible -or
+                (Get-UiElement 'YoutubeHealth').Text -ne '0/2 HTTPS' -or
+                (Get-UiElement 'Results').Children[0].Child.ToolTip -notmatch 'CONNECT 403') {
+                throw 'A completed check did not refresh diagnostics and dismiss the warning.'
             }
             Invoke-LocalPower
-            $window.Close()
+            $null = $type.GetMethod('ExitFromTray', $flags).Invoke($desktop, $null)
             Wait-UiCondition { -not $window.IsVisible } 'the diagnostic window to close'
             Assert-CleanExit $core
-            Write-Host 'Auto-check, upstream 403 and network-change warning passed.'
+            Write-Host 'Auto-check, upstream 403, cancellation, stale data and manual refresh passed.'
         } catch {
             $window.remove_Closing($onClose)
             throw
@@ -427,7 +486,7 @@ try {
 } finally {
     try {
         if ($null -ne $window -and $window.IsVisible) {
-            $window.Close()
+            $null = $type.GetMethod('ExitFromTray', $flags).Invoke($desktop, $null)
             Wait-UiCondition { -not $window.IsVisible } 'cleanup'
         }
     } finally {
@@ -454,6 +513,7 @@ try {
     Start-Sleep -Milliseconds 700
     if ($core.HasExited) { throw 'Volna.Core.exe exited before the window closed.' }
     if (-not $gui.CloseMainWindow()) { throw 'The main window refused WM_CLOSE.' }
+    Confirm-TrayExit $gui
     Assert-CleanExit $gui
     Assert-CleanExit $core
     Write-Host 'Desktop and backend exited successfully.'

@@ -20,7 +20,9 @@ namespace Volna
         // Preserve expanded rows, keyboard focus and scroll position across polls.
         private void Reports()
         {
-            var set = state.measurements ?? Array.Empty<Report>();
+            // Stale measurements remain exportable with their network flag.
+            // Keep them out of the live counters, rows and recommendations.
+            var set = networkChanged ? Array.Empty<Report>() : state.measurements ?? Array.Empty<Report>();
             var selected = Selected();
             var key = json.Serialize(new { set, selected, state.reference, state.best, state.busy, state.plan, networkChanged, outdatedReference });
             Enable("Recommend", !Busy && !networkChanged);
@@ -43,7 +45,7 @@ namespace Volna
             if (!compare)
             {
                 var m = set.FirstOrDefault();
-                Coverage(networkChanged ? null : m);
+                Coverage(m);
                 Text("Passed", (m == null ? "—" : m.passed.ToString()) + " из " + hosts.Length);
                 Text("Median", m?.passed > 0 ? m.medianMs + " мс" : "— мс");
                 if (m == null)
@@ -67,11 +69,7 @@ namespace Volna
                 expander.SetResourceReference(Control.ForegroundProperty, "Ink");
                 rows.Children.Add(expander);
             }
-            if (networkChanged)
-            {
-                Text("Caption", "Сравнение выполнено до смены сети. Повторите замеры для новой рекомендации.");
-                return;
-            }
+            if (networkChanged) return;
             if (Smart(state.best) && state.plan != null)
             {
                 var summary = new List<string> { Describe(state.plan) };
@@ -139,6 +137,7 @@ namespace Volna
 
         private void ApplyRecommended()
         {
+            if (SyncNetwork()) Render();
             if (Busy || networkChanged || state.tested == null || !state.Native.Concat(state.System).Any(c => c.id == state.best)) return;
             SelectServices(state.tested);
             Choose(IsBrowser(state.best), state.best);

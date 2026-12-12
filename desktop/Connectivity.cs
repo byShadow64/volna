@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.NetworkInformation;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -10,8 +11,9 @@ namespace Volna
     internal sealed partial class Desktop
     {
         private string observation, checkedAt;
-        private int networkVersion, observationVersion;
-        private bool networkChanged, outdatedReference, watchingNetwork;
+        private int addressVersion, networkVersion, observationVersion;
+        private bool networkChanged, outdatedReference, watchingNetwork, observationCancelled;
+        private string completedCheckMessage;
         private Report lastCheck;
 
         private void WatchNetwork()
@@ -33,24 +35,46 @@ namespace Volna
 
         private void OnAddressChanged(object sender, EventArgs args)
         {
+            // Record arrival on the callback thread. A queued UI update may
+            // otherwise invalidate a check started after the network changed.
+            Interlocked.Increment(ref addressVersion);
             Window.Dispatcher.InvokeAsync(() =>
             {
                 if (closing || disconnected || state == null) return;
-                networkVersion++;
-                if (state.reference != null) outdatedReference = true;
-                if (state.active != null || state.measurements?.Length > 0 || state.dns != null)
-                    networkChanged = true;
-                Render();
+                if (!SyncNetwork()) return;
+                if (CancelStaleComparison) _ = Exchange("cancel");
+                else Render();
             });
+        }
+
+        private bool CancelStaleComparison => !pending && !observationCancelled &&
+            observationVersion != networkVersion && state.busy == observation &&
+            (observation == "compare" || observation == "tune");
+
+        private bool SyncNetwork()
+        {
+            int current = Volatile.Read(ref addressVersion);
+            if (current == networkVersion) return false;
+            networkVersion = current;
+            lastCheck = null;
+            if (state.reference != null) outdatedReference = true;
+            if (state.active != null || state.measurements?.Length > 0 || state.dns != null ||
+                observation == "check" || observation == "compare" || observation == "tune")
+                networkChanged = true;
+            return true;
         }
 
         private void BeginObservation(string action)
         {
+            SyncNetwork();
             if (action == "cancel")
             {
+                observationCancelled = true;
                 if (observation == "dns-ping") pingCancelled = true;
                 return;
             }
+            observationCancelled = false;
+            completedCheckMessage = null;
             if (action == "dns-ping") pingCancelled = false;
             observation = action;
             observationVersion = networkVersion;
@@ -63,15 +87,20 @@ namespace Volna
         // several polls later. Only an explicit manual start can auto-check.
         private bool CompleteObservation()
         {
+            SyncNetwork();
             string action = observation;
             observation = null;
-            if (action == null || !String.IsNullOrEmpty(error) || !String.IsNullOrEmpty(state.error)) return false;
+            if (action == null || observationCancelled || !String.IsNullOrEmpty(error) ||
+                !String.IsNullOrEmpty(state.error)) return false;
             if (observationVersion != networkVersion)
             {
-                networkChanged = true;
+                if (state.active != null || state.measurements?.Length > 0 || state.dns != null)
+                    networkChanged = true;
                 if (action == "reference") outdatedReference = true;
                 return false;
             }
+            if ((action == "stop" || action == "dns-off") && state.active == null &&
+                state.dns == null && !(state.measurements?.Length > 0)) networkChanged = false;
             if (action == "dns-ping") FinishPings();
             if (action == "start" && state.active != null)
                 return Get<CheckBox>("AutoCheck").IsChecked == true;
@@ -79,7 +108,16 @@ namespace Volna
             if (action != "check" && action != "tune" && action != "compare") return false;
             var reports = state.measurements;
             if (reports == null || reports.Length == 0) return false;
-            if (action == "check" || !String.IsNullOrEmpty(state.best)) networkChanged = false;
+            // The core clears measurements at the start of each probe. A
+            // completed probe can legitimately have zero reachable hosts.
+            if (action == "check")
+            {
+                if (reports.Length != 1 || reports[0].profile != (state.active?.profile ?? "direct") ||
+                    !(reports[0].results?.Length > 0)) return false;
+                completedCheckMessage = state.message;
+            }
+            else if (reports.Length < 2 || (action == "compare" && String.IsNullOrEmpty(state.best))) return false;
+            networkChanged = false;
             if (action == "check" || (action == "tune" && Smart(state.best)))
             {
                 lastCheck = reports.Last();
@@ -117,11 +155,8 @@ namespace Volna
             }
             Text("Advice", String.Join(Environment.NewLine, advice));
             Show("AdviceBox", advice.Count > 0);
-            if (state.measurements?.Length == 1 && !Busy)
-            {
-                if (networkChanged) Text("Caption", "Замер выполнен до смены сети.");
-                else if (report != null) Text("Caption", "HTTPS в " + checkedAt + "   ·   " + NameOf(profile));
-            }
+            if (state.measurements?.Length == 1 && !Busy && report != null)
+                Text("Caption", "HTTPS в " + checkedAt + "   ·   " + NameOf(profile));
         }
 
         private static string ShortProblem(Result result)
@@ -140,6 +175,8 @@ namespace Volna
         {
             switch (code)
             {
+                case "proxyAuth": return "Уберите учётные данные из адреса HTTPS_PROXY. Прокси с авторизацией не поддерживается.";
+                case "proxyConfig": return "Проверьте адрес прокси в HTTPS_PROXY.";
                 case "proxy_403": return "Прокси отклонил запрос. Уточните политику доступа у администратора сети.";
                 case "proxy_407": return "Прокси требует входа. Волна не отправляет логины и пароли прокси.";
                 case "proxy_502": return "Прокси не смог подключиться к сайту. Проверьте DNS и повторите замер.";

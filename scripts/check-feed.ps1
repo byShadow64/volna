@@ -84,6 +84,18 @@ function Test-ReleaseFeed([Reflection.Assembly]$Assembly) {
     $meta.assets[0].digest = 'sha256:' + ('0' * 64)
     Assert-FeedRejected 'replaced release' { $check.Invoke($null, @($release,(Read-Fixture $meta),'0.0.0',$version)) }
     $meta.assets[0].digest = 'sha256:' + (Get-BytesHash $archive)
+    # A second click must still refer to the first offer, even when the
+    # publisher reuses a tag and identical bytes in a different upload.
+    $meta.assets[1].id = 10
+    $meta.assets[1].url = "$api/assets/10"
+    Assert-FeedRejected 'replaced checksums asset' { $check.Invoke($null, @($release,(Read-Fixture $meta),'0.0.0',$version)) }
+    $meta.assets[1].id = 9
+    $meta.assets[1].url = "$api/assets/9"
+    $meta.id = 11
+    $meta.url = "$api/11"
+    Assert-FeedRejected 'recreated release' { $check.Invoke($null, @($release,(Read-Fixture $meta),'0.0.0',$version)) }
+    $meta.id = 7
+    $meta.url = "$api/7"
     Assert-FeedRejected 'different version' { $check.Invoke($null, @($release,$release,'0.0.0','0.0.0')) }
 
     $archive[0] = $archive[0] -bxor 1
@@ -98,5 +110,28 @@ function Test-ReleaseFeed([Reflection.Assembly]$Assembly) {
         $altered = Read-Fixture $meta
         Assert-FeedRejected 'manifest hash' { $verify.Invoke($null, @($altered,$badSums,$archive,$token)) }
     }
-    Write-Host "Release feed verified offline against $name"
+    # A request already in flight can fail after Closing has started.
+    # Such an exit must never authorize installing the pending package.
+    $confirmed = $Assembly.GetType('Volna.CoreClient', $true).GetMethod('ConfirmedQuit', $flags)
+    $reply = [Activator]::CreateInstance($Assembly.GetType('Volna.Reply', $true), $true)
+    $reply.quit = $true
+    if (!$confirmed.Invoke($null, @($null,$reply,$null)) -or
+        $confirmed.Invoke($null, @('lost connection',$null,$null))) {
+        throw 'Incorrect shutdown confirmation'
+    }
+    function Assert-QuitRejected($Problem) {
+        try { $null = $confirmed.Invoke($null, @($null,$reply,$Problem)) }
+        catch {
+            if ($_.Exception.GetBaseException() -is [InvalidOperationException]) { return }
+            throw
+        }
+        throw 'Unconfirmed exit allowed an update'
+    }
+    Assert-QuitRejected 'exit code 1'
+    $reply.error = 'cleanup failed'
+    Assert-QuitRejected $null
+    $reply.error = $null
+    $reply.quit = $false
+    Assert-QuitRejected $null
+    Write-Host "Release feed and shutdown confirmation verified offline against $name"
 }

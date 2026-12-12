@@ -145,7 +145,8 @@ namespace Volna
             string problem = String.IsNullOrEmpty(error) ? state.error : error;
             string message = !String.IsNullOrEmpty(problem) ? problem : !String.IsNullOrEmpty(state.progress) ? state.progress :
                 page == "Overview" && !valid ? "Выберите хотя бы один сервис." :
-                page == "Overview" && changed && available ? "Нажмите «Применить», чтобы сменить настройки." : state.message;
+                page == "Overview" && changed && available ? "Нажмите «Применить», чтобы сменить настройки." :
+                state.message == completedCheckMessage ? "" : state.message;
             if (networkChanged && page == "Overview" && !Busy && String.IsNullOrEmpty(problem))
                 message = "Изменилось сетевое подключение. Нажмите «Проверить сейчас», чтобы обновить результаты.";
             Notice(message, !String.IsNullOrEmpty(problem), Busy);
@@ -158,7 +159,7 @@ namespace Volna
         private void Notice(string message, bool problem, bool busy)
         {
             Show("Notice", !String.IsNullOrWhiteSpace(message) || busy);
-            Text("Message", String.IsNullOrWhiteSpace(message) ? "Подготовка…" : message);
+            Text("Message", busy && String.IsNullOrWhiteSpace(message) ? "Подготовка…" : message);
             Get<TextBlock>("Message").SetResourceReference(TextBlock.ForegroundProperty, problem ? "Bad" : "Ink");
             Show("Progress", busy);
             Get<ProgressBar>("Progress").IsIndeterminate = busy && motion;
