@@ -52,11 +52,22 @@ func Providers() []string {
 	return []string{"google", "cloudflare", "quad9", "adguard", "mullvad", "controld", "digiges", "libredns", "uncensored"}
 }
 
-func bare(name dns.Name) string { return strings.ToLower(strings.TrimSuffix(name.String(), ".")) }
+// Validate the original labels first. Unicode case folding can otherwise turn
+// a distinct non-ASCII label into an allowed ASCII service name.
+func canonical(name string) string {
+	host := strings.TrimSuffix(name, ".")
+	if !netguard.ValidName(host) {
+		return ""
+	}
+	return strings.ToLower(host)
+}
+
+func bare(name dns.Name) string { return canonical(name.String()) }
+
 func parse(query []byte) (dns.Message, error) {
 	var q dns.Message
 	if len(query) > maxQuery || q.Unpack(query) != nil || q.Response || q.Truncated || q.OpCode != 0 || q.RCode != 0 ||
-		len(q.Questions) != 1 || q.Questions[0].Class != dns.ClassINET || !netguard.ValidName(bare(q.Questions[0].Name)) ||
+		len(q.Questions) != 1 || q.Questions[0].Class != dns.ClassINET || bare(q.Questions[0].Name) == "" ||
 		len(q.Answers)+len(q.Authorities) != 0 || len(q.Additionals) > 1 {
 		return q, errQuery
 	}
@@ -127,15 +138,17 @@ func postDNS(ctx context.Context, c *http.Client, provider string, q dns.Message
 	reply.Additionals = nil
 	// RFC 8484 §5.1. Account for time already spent in the HTTP cache
 	// before publishing records to either the OS or the browser resolver.
-	if age := resp.Header.Get("Age"); age != "" {
-		seconds, err := strconv.ParseUint(strings.TrimSpace(age), 10, 32)
-		for i := range reply.Answers {
-			h := &reply.Answers[i].Header
-			if err != nil || seconds >= uint64(h.TTL) {
-				h.TTL = 0 // Unknown or exhausted freshness. Do not cache.
-			} else {
-				h.TTL -= uint32(seconds)
-			}
+	var age uint64
+	if value := resp.Header.Get("Age"); value != "" {
+		age, err = strconv.ParseUint(strings.TrimSpace(value), 10, 32)
+	}
+	for i := range reply.Answers {
+		h := &reply.Answers[i].Header
+		// RFC 2181 §8. Ignore TTLs with the high bit set before subtracting Age.
+		if err != nil || h.TTL >= 1<<31 || age >= uint64(h.TTL) {
+			h.TTL = 0
+		} else {
+			h.TTL -= uint32(age)
 		}
 	}
 	return reply, nil
@@ -164,7 +177,7 @@ func validAnswers(q dns.Question, answers []dns.Resource) bool {
 					return false
 				}
 				alias = bare(v.CNAME)
-				if !netguard.ValidName(alias) {
+				if alias == "" {
 					return false
 				}
 				continue
@@ -205,8 +218,8 @@ func (r Route) lookup(ctx context.Context, c *http.Client, host string) ([]netip
 	if !r.valid() {
 		return nil, 0, errProvider
 	}
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
-	if !netguard.ValidName(host) {
+	host = canonical(host)
+	if host == "" {
 		return nil, 0, errQuery
 	}
 	name, err := dns.NewName(host + ".")

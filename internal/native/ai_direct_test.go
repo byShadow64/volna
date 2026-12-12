@@ -142,3 +142,23 @@ func TestAIFamilyRoutes(t *testing.T) {
 		t.Fatal("new AI session inherited old routes", h.RoutedHosts(), err)
 	}
 }
+
+// A recheck can close a newly started hub before Serve registers the socket.
+// The next attempt must be able to bind the same PAC port immediately.
+func TestCloseReturnsListener(t *testing.T) {
+	for range 10 {
+		socket, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := serve(socket, nil)
+		if err := h.Close(); err != nil {
+			t.Fatal(err)
+		}
+		next, err := net.Listen("tcp4", h.addr)
+		if err != nil {
+			t.Fatalf("listener still bound after Close: %v", err)
+		}
+		next.Close()
+	}
+}

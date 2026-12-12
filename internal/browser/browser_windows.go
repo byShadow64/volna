@@ -39,11 +39,14 @@ func openServices(args []string) error {
 				continue
 			}
 			exe := filepath.Join(root, b.path)
-			if info, err := os.Stat(exe); err != nil || !info.Mode().IsRegular() {
+			if !plainDirectory(filepath.Dir(exe), false) {
+				continue
+			}
+			if info, err := os.Lstat(exe); err != nil || !info.Mode().IsRegular() {
 				continue
 			}
 			profile := filepath.Join(local, "Volna", "Browser", b.folder)
-			if os.MkdirAll(profile, 0700) != nil {
+			if !plainDirectory(profile, true) {
 				return errors.New("Не удалось создать отдельный профиль браузера")
 			}
 			if launch(exe, append([]string{"--user-data-dir=" + profile}, args...)...) {

@@ -1,10 +1,38 @@
 package browser
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 )
+
+func TestPlainBrowserDirectories(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "Volna", "Browser", "Edge")
+	if plainDirectory(path, false) || !plainDirectory(path, true) || !plainDirectory(path, false) {
+		t.Fatal("expected to create and reuse only the dedicated profile")
+	}
+	if plainDirectory("relative", true) || plainDirectory(path+string(filepath.Separator)+"..", true) {
+		t.Fatal("accepted a noncanonical browser folder")
+	}
+	other := t.TempDir()
+	link := filepath.Join(root, "alias")
+	if err := os.Symlink(other, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlink creation unavailable", err)
+		}
+		t.Fatal(err)
+	}
+	if plainDirectory(link, false) || plainDirectory(link, true) || plainDirectory(filepath.Join(link, "Chrome"), true) {
+		t.Fatal("followed a directory link")
+	}
+	if entries, err := os.ReadDir(other); err != nil || len(entries) != 0 {
+		t.Fatal("modified an unrelated profile", entries, err)
+	}
+}
 
 const pac = "http://127.0.0.1:51312/volna.pac"
 

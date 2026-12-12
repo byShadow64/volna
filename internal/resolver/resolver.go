@@ -295,7 +295,7 @@ func (r *Resolver) fill(ctx context.Context, host string, p *pending) {
 	}
 	delete(r.flights, host)
 	defer close(p.done)
-	if err != nil || len(ips) == 0 {
+	if err != nil || ctx.Err() != nil || len(ips) == 0 {
 		p.err = errDNS
 		return
 	}

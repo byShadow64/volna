@@ -36,6 +36,7 @@ type Hub struct {
 	current      *Session
 	addr         string
 	server       *http.Server
+	served       chan struct{}
 	slots        chan struct{}
 	newDialer    func(bool) dialer
 	newDNSDialer func(dnsroute.Route) dialer
@@ -67,6 +68,7 @@ func Listen() (*Hub, error) {
 func serve(l net.Listener, familyDialer func(bool) dialer) *Hub {
 	h := &Hub{
 		addr: l.Addr().String(), slots: make(chan struct{}, 128),
+		served:       make(chan struct{}),
 		familyDialer: familyDialer,
 		newDialer:    func(secure bool) dialer { return resolver.New(secure) },
 		newDNSDialer: providerDialer,
@@ -74,6 +76,7 @@ func serve(l net.Listener, familyDialer func(bool) dialer) *Hub {
 	}
 	h.server = &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 8192, ErrorLog: log.New(io.Discard, "", 0)}
 	go func() {
+		defer close(h.served)
 		if err := h.server.Serve(l); err != nil {
 			h.shutdown()
 		}
@@ -99,6 +102,9 @@ func (h *Hub) shutdown() {
 func (h *Hub) Close() error {
 	h.shutdown()
 	err := h.server.Close()
+	// Close can run before Serve registers the listener with http.Server.
+	// In that case Serve itself releases the port when it sees shutdown.
+	<-h.served
 	// http.Server.Close does not wait for hijacked CONNECT sockets. No new
 	// tunnel can be registered after shutdown has cleared both routing modes.
 	h.tunnels.Wait()
@@ -216,7 +222,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		pac := h.routes.pac
 		h.mu.RUnlock()
 		if len(pac) == 0 {
-			http.Error(w, "inactive", 503)
+			http.Error(w, "inactive", http.StatusServiceUnavailable)
 			return
 		}
 		w.Header().Set("Content-Type", "application/x-ns-proxy-autoconfig")
@@ -241,7 +247,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if status := resolver.ProxyStatus(err); status != 0 {
 			w.Header().Set("X-Volna-Proxy-Status", strconv.Itoa(status))
 		}
-		http.Error(w, "unavailable", 502)
+		http.Error(w, "unavailable", http.StatusBadGateway)
 		return
 	}
 	defer upstream.Close()
