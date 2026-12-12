@@ -60,10 +60,6 @@ func aiInterruption(origin *url.URL, resp *http.Response, kind string) issue {
 		return aiRedirect(origin, resp.Header.Get("Location"))
 	case http.StatusUnauthorized:
 		return login
-	case http.StatusOK:
-		if kind == "text/html" {
-			return issue{} // The normal page check reads this body once.
-		}
 	case 400, 403, 429, 451, 503:
 	default:
 		return issue{}
@@ -72,6 +68,10 @@ func aiInterruption(origin *url.URL, resp *http.Response, kind string) issue {
 	if err != nil {
 		return issue{}
 	}
+	return interruptionBody(prefix, kind)
+}
+
+func interruptionBody(prefix []byte, kind string) issue {
 	var denied issue
 	switch kind {
 	case "application/json", "application/problem+json":

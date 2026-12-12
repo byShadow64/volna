@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/byShadow64/volna/internal/profiles"
+	"github.com/byShadow64/volna/internal/strictjson"
 )
 
 func expectSelection(t *testing.T, path string, admin bool, profile string, services ...string) {
@@ -36,7 +37,7 @@ func TestDefaultsAndInvalidConfig(t *testing.T) {
 		"unknown field":     `{"profile":"secure","services":["discord"],"other":true}`,
 		"second object":     `{"profile":"secure","services":["discord"]}{}`,
 		"trailing garbage":  `{"profile":"secure","services":["discord"]}x`,
-		"too large":         `{"profile":"secure","services":["discord"]}` + strings.Repeat(" ", 1024),
+		"too large":         `{"profile":"secure","services":["discord"]}` + strings.Repeat(" ", strictjson.MaxBytes),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := os.WriteFile(path, []byte(data), 0600); err != nil {

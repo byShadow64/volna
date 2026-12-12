@@ -13,11 +13,26 @@ import (
 	"github.com/byShadow64/volna/internal/tune"
 )
 
-// An active DNS selection is a constraint. Only fill unconfigured categories
-// in the same scope. Never move a browser-only choice into a Windows policy.
+// An explicit DNS selection is a constraint. Only categories previously
+// assigned by this session's auto-tune can be reconsidered. Never move a
+// browser-only choice into a Windows policy.
 func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *profiles.Selection, trial *tuneTrial) (string, error) {
 	before := c.Snapshot()
 	choices := remainingDNS(r, before.DNS)
+	if r.Repair || r.Full || r.NetworkKey != "" {
+		for _, id := range before.AutoDNS {
+			if r.DNS[id] == "auto" {
+				choices[id] = "auto"
+			}
+		}
+	}
+	if len(trial.repair) > 0 {
+		for id := range choices {
+			if !slices.ContainsFunc(trial.repair, func(service string) bool { return profiles.CategoryID(service) == id }) {
+				delete(choices, id)
+			}
+		}
+	}
 	runProfiles := func(note string, retryDNS bool) (string, error) {
 		trial.retryDNS = retryDNS
 		c.update(func(s *State) { s.Tested = r.Services })
@@ -42,7 +57,11 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 		return runProfiles("DNS определяет внешний прокси.", false)
 	}
 	c.progress("DNS · сравниваем ответы системы и провайдеров по категориям…")
-	candidates, err := c.sys.OptimizeDNS(ctx, choices)
+	dnsContext := ctx
+	if trial.memory != nil {
+		dnsContext = catalog.WithPreviousDNS(ctx, trial.memory.DNS)
+	}
+	candidates, err := c.sys.OptimizeDNS(dnsContext, choices)
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
@@ -51,14 +70,23 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 	}
 	next := make(catalog.Plan)
 	maps.Copy(next, before.DNS)
+	changed := map[string]bool{}
+	managed := slices.Clone(before.AutoDNS)
 	for id, candidate := range candidates {
 		provider, requested := choices[id]
 		if requested && (provider == "auto" || provider == candidate.Provider) &&
 			candidate.Total > 0 && candidate.Total == catalog.OptimizeTotal(id) && candidate.Passed == candidate.Total {
+			if old := next[id]; old.Provider == candidate.Provider && old.Backup == candidate.Backup {
+				continue
+			}
 			next[id] = candidate
+			changed[id] = true
+			if provider == "auto" && !slices.Contains(managed, id) {
+				managed = append(managed, id)
+			}
 		}
 	}
-	added := len(next) - len(before.DNS)
+	added := len(changed)
 	if added == 0 {
 		return runProfiles("DNS без изменений. Устойчивого преимущества нет.", false)
 	}
@@ -69,14 +97,7 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 	// A category outside the selected services cannot change their routes.
 	// Use a single pair of concurrent HTTPS checks even for all three.
 	check := slices.ContainsFunc(r.Services, func(service string) bool {
-		category := service
-		switch service {
-		case "youtube":
-			category = "video"
-		case "discord":
-			category = "chat"
-		}
-		return next[category].Provider != "" && before.DNS[category].Provider == ""
+		return changed[profiles.CategoryID(service)]
 	})
 	if check {
 		c.progress("DNS · проверяем HTTPS с исходными настройками…")
@@ -170,6 +191,10 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 			c.state.Busy = "committing"
 			msg = "Профиль без изменений."
 		}
+	}
+	if err == nil {
+		slices.Sort(managed)
+		c.state.AutoDNS = managed
 	}
 	c.mu.Unlock()
 	if err != nil {

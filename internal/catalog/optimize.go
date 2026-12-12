@@ -80,6 +80,9 @@ func optimizeWith(ctx context.Context, choices map[string]string, doh measuremen
 		}
 		plan[id] = best
 	}
+	if prior := priorDNS(ctx); !plan.retains(prior, choices) {
+		return optimizeWith(context.WithValue(ctx, priorPlanKey{}, Plan(nil)), choices, doh, resolve)
+	}
 	return plan, nil
 }
 

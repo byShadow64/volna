@@ -20,6 +20,8 @@ const recheckWindow = 10 * time.Minute
 type recentTune struct {
 	at        time.Time
 	network   int
+	key       string
+	symptoms  map[string]string
 	browser   bool
 	services  []string
 	remaining map[string]string
@@ -38,6 +40,7 @@ func remainingDNS(r Request, active catalog.Plan) map[string]string {
 
 func (last *recentTune) matches(r Request, active catalog.Plan, now time.Time) bool {
 	if last == nil || r.Full || r.Network == nil || *r.Network != last.network ||
+		last.key != r.NetworkKey || !maps.Equal(last.symptoms, r.Symptoms) ||
 		now.Before(last.at) || now.Sub(last.at) >= recheckWindow ||
 		profiles.Native(r.Profile) != last.browser ||
 		!maps.Equal(last.remaining, remainingDNS(r, active)) {
@@ -57,6 +60,8 @@ type tuneTrial struct {
 	initial, current *probe.Report
 	direct, proven   *probe.Report
 	retryDNS         bool
+	memory           *networkRecord
+	repair           []string
 }
 
 func (t *tuneTrial) preservesConnection(joint probe.Report, services []string) bool {
@@ -73,7 +78,11 @@ func (c *Controller) autoTune(ctx context.Context, r Request, original *profiles
 
 	trial := new(tuneTrial)
 	recheck := last.matches(r, dns, started)
-	if recheck && c.sys.RetryDNSCleanup == nil {
+	if !recheck && !c.sys.Proxy && !c.savePending && c.sys.RetryDNSCleanup == nil {
+		trial.memory = c.sys.Memory.lookup(r, started)
+	}
+	recalled := trial.memory.sameRoutes(r, original) && sameProviders(trial.memory.DNS, dns)
+	if (recheck || recalled || r.Repair) && c.sys.RetryDNSCleanup == nil {
 		// Probe the running connection before stopping a single process or
 		// replacing any rule. A cancelled check leaves existing streams alone.
 		c.progress("Проверяем текущее подключение · 3 попытки")
@@ -82,9 +91,7 @@ func (c *Controller) autoTune(ctx context.Context, r Request, original *profiles
 		profile := Direct
 		if original == nil {
 			sample, err = c.directBaseline(ctx, r.Services)
-			if r.DNS == nil {
-				trial.direct = &sample
-			}
+			trial.direct = &sample
 		} else {
 			profile = original.Profile
 			sample, err = c.probe(ctx, r.Services, 3)
@@ -93,8 +100,15 @@ func (c *Controller) autoTune(ctx context.Context, r Request, original *profiles
 			return "", err
 		}
 		trial.initial, trial.current = &sample, &sample
-		if tune.HealthyRecheck(sample, last.report, r.Services) {
+		if recheck && tune.HealthyRecheck(sample, last.report, r.Services) {
 			return c.keepConnection(ctx, last, profile, sample)
+		}
+		if recalled && trial.memory.healthy(sample, r.Services) {
+			c.update(func(s *State) { s.MemoryHit = true })
+			return c.keepConnection(ctx, makeRecent(started, r, dns, sample), profile, sample)
+		}
+		if r.Repair {
+			trial.repair = failedServices(sample, r.Services)
 		}
 	}
 
@@ -105,20 +119,46 @@ func (c *Controller) autoTune(ctx context.Context, r Request, original *profiles
 	} else {
 		msg, err = c.optimize(ctx, r.Selection, original, trial)
 	}
-	if err != nil || trial.proven == nil || r.Network == nil || trial.retryDNS ||
-		!reliableSample(*trial.proven) {
+	if err != nil || trial.proven == nil || trial.retryDNS || !reliableSample(*trial.proven) {
 		return msg, err
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	// Do not retain a result for a different set restored after a trial.
-	active := c.state.Active
-	if ctx.Err() == nil && !c.stopPending && !c.savePending && c.sys.RetryDNSCleanup == nil &&
-		(active == nil || profiles.Native(active.Profile) == profiles.Native(r.Profile) && sameServices(active.Services, r.Services)) {
-		c.recent = &recentTune{at: started, network: *r.Network, browser: profiles.Native(r.Profile),
-			services: slices.Clone(r.Services), remaining: remainingDNS(r, c.state.DNS), report: *trial.proven}
+	state := c.state
+	active := state.Active
+	valid := ctx.Err() == nil && !c.stopPending && !c.savePending && c.sys.RetryDNSCleanup == nil &&
+		(active == nil || profiles.Native(active.Profile) == profiles.Native(r.Profile) && sameServices(active.Services, r.Services))
+	if valid {
+		c.recent = makeRecent(started, r, state.DNS, *trial.proven)
+	}
+	c.mu.Unlock()
+	if valid && !c.sys.Proxy && !state.MemoryHit {
+		if err := c.sys.Memory.save(r, state, *trial.proven, started); err != nil {
+			msg += "\n" + "Не удалось сохранить историю сети"
+		}
 	}
 	return msg, err
+}
+
+func makeRecent(at time.Time, r Request, dns catalog.Plan, report probe.Report) *recentTune {
+	if r.Network == nil {
+		return nil
+	}
+	return &recentTune{at: at, network: *r.Network, key: r.NetworkKey, browser: profiles.Native(r.Profile),
+		services: slices.Clone(r.Services), remaining: remainingDNS(r, dns), symptoms: maps.Clone(r.Symptoms), report: report}
+}
+
+func failedServices(report probe.Report, services []string) []string {
+	var failed []string
+	for _, id := range services {
+		if slices.ContainsFunc(report.Results, func(row probe.Result) bool { return row.Service == id && (!row.OK || row.Attempts != row.Successes) }) {
+			failed = append(failed, id)
+		}
+	}
+	return failed
+}
+
+func sameProviders(a, b catalog.Plan) bool {
+	return maps.EqualFunc(a, b, func(x, y catalog.Result) bool { return x.Provider == y.Provider && x.Backup == y.Backup })
 }
 
 func reliableSample(report probe.Report) bool {

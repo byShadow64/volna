@@ -131,7 +131,11 @@ func collectTrials(ctx context.Context, choices map[string]string, doh, system m
 			if system != nil {
 				add("")
 			}
+			previous := priorDNS(ctx)[c.ID]
 			for _, id := range providers {
+				if system != nil && previous.Backup != "" && previous.Provider != id && previous.Backup != id {
+					continue
+				}
 				add(id)
 			}
 		default:

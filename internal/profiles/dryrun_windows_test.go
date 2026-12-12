@@ -50,6 +50,7 @@ func TestWindowsEngine(t *testing.T) {
 		}
 	}
 	selections(t, SmartSystem, check)
+	t.Run("expanded", func(t *testing.T) { check(t, expandedSelection()) })
 	// Include the longest generated command as well as a direct default
 	// with only a single provider routed.
 	t.Run("mixed-ai", func(t *testing.T) {

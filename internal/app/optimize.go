@@ -30,7 +30,7 @@ func (c *Controller) directBaseline(ctx context.Context, services []string) (pro
 
 // Each pass tests every requested service concurrently, with one active
 // engine at a time. Return without leaving a candidate enabled on success.
-func (c *Controller) screen(ctx context.Context, services []string, options []profiles.Option, direct *probe.Report) (probe.Report, []probe.Report, error) {
+func (c *Controller) screen(ctx context.Context, services []string, options []profiles.Option, direct *probe.Report, affected []string, original *profiles.Selection) (probe.Report, []probe.Report, error) {
 	total := len(options) + 1
 	c.progress(fmt.Sprintf("1 из %d · Без профиля", total))
 	if direct == nil {
@@ -44,17 +44,21 @@ func (c *Controller) screen(ctx context.Context, services []string, options []pr
 	if err != nil {
 		return baseline, nil, err
 	}
+	targets := services
+	if len(affected) > 0 {
+		targets = affected
+	}
 	reports := make([]probe.Report, len(options))
 	for i, opt := range options {
 		if ctx.Err() != nil {
 			return baseline, nil, ctx.Err()
 		}
 		c.progress(fmt.Sprintf("%d из %d · %s", i+2, total, opt.Name))
-		sel := profiles.Selection{Profile: opt.ID, Services: services}
+		sel := trialSelection(opt.ID, services, affected, original)
 		if err := c.start(ctx, sel); err != nil {
 			return baseline, nil, fmt.Errorf("%s: %w", opt.Name, err)
 		}
-		reports[i], err = c.measure(ctx, opt.ID, services, 3)
+		reports[i], err = c.measure(ctx, opt.ID, targets, 3)
 		if err != nil {
 			return baseline, nil, err
 		}
@@ -90,8 +94,14 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 			}
 		}
 	}()
-	opts := c.candidates(wanted.Profile)
-	baseline, reports, err := c.screen(ctx, services, opts, trial.direct)
+	if original == nil && trial.memory != nil {
+		committed, msg, err = c.resume(ctx, wanted, trial)
+		if committed || err != nil {
+			return msg, err
+		}
+	}
+	opts := trial.memory.prefer(c.candidates(wanted.Profile))
+	baseline, reports, err := c.screen(ctx, services, opts, trial.direct, trial.repair, original)
 	if err != nil {
 		return "", err
 	}
@@ -105,9 +115,12 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 		reports[i] = byRoute(report)
 	}
 	useful := false
+	affected := profiles.RouteIDs(trial.repair)
 	for _, id := range routes {
 		route := Direct
-		if win := tune.Choose(baseRoutes, reports, id); win >= 0 {
+		if len(affected) > 0 && !slices.Contains(affected, id) && original != nil {
+			route = original.Route(id)
+		} else if win := tune.Choose(baseRoutes, reports, id); win >= 0 {
 			route = opts[win].ID
 			useful = true
 		}
@@ -115,7 +128,11 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 			plan.Routes[id] = route
 		}
 	}
-	if !useful {
+	// A broken automatic route can recover by going direct. The direct
+	// path still needs to beat two independent samples of the old profile.
+	revert := !useful && len(affected) > 0 && original != nil && trial.current != nil &&
+		tune.ConfirmChanged(baseRoutes, byRoute(*trial.current), affected, changedRoutes(plan, original))
+	if !useful && !revert {
 		if original == nil {
 			trial.proven = &baseline
 		} else {
@@ -126,8 +143,11 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 		}
 		return "Профили не дали устойчивого выигрыша. Оставили прежние настройки.", nil
 	}
-	if err = plan.Validate(); err != nil {
-		return "", err
+	allDirect := revert && len(changedRoutes(plan, nil)) == 0
+	if !allDirect {
+		if err = plan.Validate(); err != nil {
+			return "", err
+		}
 	}
 	// Recheck direct access and any active profile covering a requested
 	// service. Adding a service must not remove protection for existing ones.
@@ -162,10 +182,14 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 		}
 	}
 	c.progress("Проверяем общую стратегию · 5 попыток")
-	if err = c.start(ctx, plan); err != nil {
-		return "", err
+	profile := Direct
+	if !allDirect {
+		if err = c.start(ctx, plan); err != nil {
+			return "", err
+		}
+		profile = plan.Profile
 	}
-	joint, err := c.measure(ctx, plan.Profile, services, 5)
+	joint, err := c.measure(ctx, profile, services, 5)
 	if err != nil {
 		return "", err
 	}
@@ -173,12 +197,37 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 	// count as a win over the initial, healthier connection.
 	changed := changedRoutes(plan, nil)
 	jointRoutes := byRoute(joint)
+	vsDirect := func(control probe.Report) bool {
+		if revert {
+			return tune.NoRegression(jointRoutes, control, routes)
+		}
+		return tune.ConfirmChanged(jointRoutes, control, routes, changed)
+	}
 	if !trial.preservesConnection(joint, services) ||
-		!tune.ConfirmChanged(jointRoutes, baseRoutes, routes, changed) ||
-		!tune.ConfirmChanged(jointRoutes, byRoute(fresh), routes, changed) ||
+		!vsDirect(baseRoutes) || !vsDirect(byRoute(fresh)) ||
+		(revert && (old == nil || !tune.ConfirmChanged(jointRoutes, byRoute(*trial.current), routes, changedRoutes(plan, original)))) ||
 		(old != nil && !tune.ConfirmChanged(jointRoutes, byRoute(*old), routes, changedRoutes(plan, original))) {
 		return "Повторный тест не подтвердил улучшение. Вернули прежние настройки.", nil
 	}
+	if allDirect {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if err = ctx.Err(); err != nil {
+			return "", err
+		}
+		c.state.Busy = "committing"
+		c.state.Best = Direct
+		c.canRecover = false
+		trial.proven = &joint
+		committed = true
+		return "Восстановлено прямое подключение. Профиль отключён.", nil
+	}
+	msg, err = c.commitPlan(ctx, plan, joint, trial, false)
+	committed = err == nil
+	return msg, err
+}
+
+func (c *Controller) commitPlan(ctx context.Context, plan profiles.Selection, joint probe.Report, trial *tuneTrial, remembered bool) (string, error) {
 	c.mu.Lock()
 	if ctx.Err() != nil {
 		c.mu.Unlock()
@@ -194,7 +243,7 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 	c.state.Plan = &plan
 	c.state.Best = plan.Profile
 	c.canRecover = true
-	committed = true
+	c.state.MemoryHit = remembered
 	c.mu.Unlock()
 	if !c.remember(plan) {
 		return "Стратегия включена, но записать настройки на диск не удалось.", nil

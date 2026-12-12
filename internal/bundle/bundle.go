@@ -71,7 +71,8 @@ func verify(dir string, manifest []artifact) error {
 	return nil
 }
 
-// Fetch downloads the upstream ZIP for missing or corrupt components.
+// Fetch installs missing or corrupt components. Packaged cores use only
+// their embedded subset. A corrupt payload must never trigger a download.
 // A nil progress callback is allowed.
 func Fetch(ctx context.Context, dir string, progress func(string)) error {
 	if err := ctx.Err(); err != nil {
@@ -79,6 +80,15 @@ func Fetch(ctx context.Context, dir string, progress func(string)) error {
 	}
 	if err := Verify(dir); !repairable(err) {
 		return err
+	}
+	if Embedded {
+		if progress != nil {
+			progress("Проверка файлов zapret2 и установка")
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return installFiles(embedded, dir, files, true)
 	}
 	if progress != nil {
 		progress("Загрузка zapret2 " + Version + " с GitHub (9,5 МиБ)")
@@ -219,19 +229,29 @@ func openDir(dir string, manifest []artifact) (*os.Root, error) {
 }
 
 func install(data []byte, dir string, manifest []artifact) error {
+	return installFiles(data, dir, manifest, false)
+}
+
+func installFiles(data []byte, dir string, manifest []artifact, subset bool) error {
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return err
+	}
+	if subset && len(z.File) != len(manifest) {
+		return errIntegrity
 	}
 	// Only read exact paths from the manifest. Validate everything before
 	// touching disk, even when some files are already installed.
 	payload := make([][]byte, len(manifest))
 	for i, a := range manifest {
 		src := a.name
-		if !strings.HasPrefix(src, "lua/") {
-			src = "binaries/windows-x86_64/" + src
+		if !subset {
+			if !strings.HasPrefix(src, "lua/") {
+				src = "binaries/windows-x86_64/" + src
+			}
+			src = "zapret2-" + Version + "/" + src
 		}
-		f, err := z.Open("zapret2-" + Version + "/" + src)
+		f, err := z.Open(src)
 		if err != nil {
 			return err
 		}

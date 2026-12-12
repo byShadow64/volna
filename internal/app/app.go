@@ -22,6 +22,7 @@ type Process interface {
 }
 
 type System struct {
+	Memory          *NetworkMemory
 	StartupError    string
 	RetryDNSCleanup func() error
 
@@ -42,11 +43,14 @@ type System struct {
 }
 
 type Request struct {
-	Network *int              `json:"network,omitempty"` // Local generation only, never an address or SSID.
-	Full    bool              `json:"full,omitempty"`
-	DNS     map[string]string `json:"dns,omitempty"`
-	Scope   string            `json:"scope,omitempty"`
-	Action  string            `json:"action"`
+	NetworkKey string            `json:"networkKey,omitempty"`
+	Repair     bool              `json:"repair,omitempty"`
+	Symptoms   map[string]string `json:"symptoms,omitempty"`
+	Network    *int              `json:"network,omitempty"` // Local generation only, never an address or SSID.
+	Full       bool              `json:"full,omitempty"`
+	DNS        map[string]string `json:"dns,omitempty"`
+	Scope      string            `json:"scope,omitempty"`
+	Action     string            `json:"action"`
 	profiles.Selection
 }
 
@@ -60,6 +64,11 @@ const Direct = "direct"
 const stoppedMessage = "Профиль и DNS Волны отключены"
 
 type State struct {
+	AutoManaged  bool                `json:"autoManaged,omitempty"`
+	AutoServices []string            `json:"autoServices,omitempty"`
+	AutoScope    string              `json:"autoScope,omitempty"`
+	AutoDNS      []string            `json:"autoDns,omitempty"`
+	MemoryHit    bool                `json:"memoryHit,omitempty"`
 	QuickCheck   bool                `json:"quickCheck,omitempty"`
 	Pings        []catalog.Result    `json:"pings"`
 	Preview      catalog.Plan        `json:"preview"`
@@ -96,6 +105,7 @@ type Controller struct {
 	savePending bool
 	stopPending bool
 	recent      *recentTune
+	managed     Request
 }
 
 func New(sys System) *Controller {
@@ -114,6 +124,7 @@ func (c *Controller) update(f func(*State)) {
 // historical experiments and remain exportable across profile switches.
 func (s *State) clearResults() {
 	s.QuickCheck = false
+	s.MemoryHit = false
 	s.Measurements, s.Tested, s.Plan, s.Best = nil, nil, nil, ""
 }
 
@@ -155,6 +166,8 @@ func (c *Controller) reapLocked() {
 			ctx, cancel := context.WithCancel(context.Background())
 			c.cancel, c.done = cancel, make(chan struct{})
 			go c.run(ctx, Request{Action: "recover", Selection: *last}, nil)
+		} else {
+			c.endAutoLocked()
 		}
 	default:
 	}
@@ -197,8 +210,11 @@ func (c *Controller) Start(req Request) error {
 	if c.state.Busy != "" {
 		return errors.New("Дождитесь окончания операции")
 	}
+	if err := c.prepareLocked(&req); err != nil {
+		return err
+	}
 	switch req.Action {
-	case "stop", "dns-off":
+	case "stop", "dns-off", "forget-networks":
 	case "dns-port":
 		if !c.sys.Supported || c.sys.CheckDNSPort == nil {
 			return errors.New("Для системного DNS запустите Волну от имени администратора")
@@ -246,13 +262,23 @@ func (c *Controller) Start(req Request) error {
 		if c.sys.Proxy && req.Action == "start" && req.HasRoute("secure") {
 			return errors.New("Защищённый DNS несовместим с прокси из переменной HTTPS_PROXY. Выберите стандартный профиль")
 		}
-		if req.Action != "check" && !profiles.Native(req.Profile) && (!c.state.Supported || !c.state.Ready) {
+		autoInstall := req.Action == "tune" && c.state.Supported && c.sys.Install != nil && c.proc == nil && !req.Repair
+		if req.Action != "check" && !profiles.Native(req.Profile) && (!c.state.Supported || !c.state.Ready && !autoInstall) {
 			return errors.New("Сначала установите движок")
 		}
 	default:
 		return errors.New("Неизвестная команда")
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if req.Action == "tune" {
+		ctx, cancel = context.WithTimeout(context.Background(), tuneTimeout)
+	} else {
+		ctx, cancel = context.WithCancel(context.Background())
+	}
+	if len(req.Symptoms) > 0 {
+		ctx = probe.WithSymptoms(ctx, req.Symptoms)
+	}
 	if req.Action == "dns-test" || req.Action == "dns" || req.Action == "dns-off" || req.Action == "stop" {
 		c.state.Preview = nil
 	}
@@ -268,8 +294,13 @@ func (c *Controller) Start(req Request) error {
 	c.done = make(chan struct{})
 	c.state.Busy, c.state.Error, c.state.Message = req.Action, "", ""
 	c.state.Progress = "Подготовка…"
-	if req.Action == "check" && c.state.Active != nil {
-		req.Services = c.state.Active.Services
+
+	if req.Action == "check" {
+		if c.state.Active != nil {
+			req.Services = c.state.Active.Services
+		} else if c.state.AutoManaged {
+			req.Services = c.state.AutoServices
+		}
 	}
 	if req.Action == "compare" || req.Action == "check" || req.Action == "tune" {
 		c.state.clearResults()
@@ -289,6 +320,11 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 	var preview catalog.Plan
 	var reference probe.Report
 	switch r.Action {
+	case "forget-networks":
+		if c.sys.Memory.forget() != nil {
+			err = errors.New("Не удалось очистить историю сетей")
+		}
+		msg = "История сетей очищена"
 	case "dns-port":
 		switch {
 		case c.state.Scope == "windows":
@@ -356,7 +392,7 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 			c.progress("Запуск профиля…")
 			msg, err = c.manualStart(ctx, r.Selection, original)
 		case "tune":
-			msg, err = c.autoTune(ctx, r, original)
+			msg, err = c.runTune(ctx, r, original)
 		case "compare":
 			best, err = c.compare(ctx, r.Services, original, c.candidates(r.Profile))
 			msg = "Сравнение завершено. Исходный режим восстановлен."
@@ -419,6 +455,28 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 	// to preserve across recovery. Report the more specific exit below.
 	if r.Action == "check" && c.proc != nil && processExit(c.proc) != nil {
 		err = nil
+	}
+	switch r.Action {
+	case "stop":
+		c.endAutoLocked()
+		if len(c.state.DNS) == 0 {
+			c.manualDNSLocked()
+		}
+	case "start":
+		if err == nil || c.state.Active == nil {
+			c.endAutoLocked()
+		}
+	case "recover":
+		if c.state.Active == nil {
+			c.endAutoLocked()
+		}
+		if len(c.state.DNS) == 0 {
+			c.state.AutoDNS = nil
+		}
+	case "dns", "dns-off":
+		if err == nil {
+			c.manualDNSLocked()
+		}
 	}
 	if r.Action == "recover" && c.state.Error != "" {
 		err = errors.Join(errors.New(c.state.Error), err)
@@ -553,7 +611,7 @@ func (c *Controller) compare(ctx context.Context, services []string, original *p
 			err = errors.Join(err, problem)
 		}
 	}()
-	baseline, reports, err := c.screen(ctx, services, options, nil)
+	baseline, reports, err := c.screen(ctx, services, options, nil, nil, nil)
 	if err != nil {
 		return "", err
 	}

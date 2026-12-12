@@ -1,0 +1,144 @@
+NAME="cygwin"
+LICENSE="GPL-3.0-or-later"
+HOMEPAGE="https://cygwin.com/"
+VERSION="3.4.10"
+RELEASE="1"
+
+case "${VERSION}" in
+3.4.*)
+  REQUIRES="_windows ( >= 6.1 )"
+  ;;
+*)
+  REQUIRES="_windows ( >= 6.3 )"
+  ;;
+esac
+
+GIT_URI="https://cygwin.com/git/newlib-cygwin.git"
+GIT_REV="cygwin-3.4.10-0-g89a1e4a573d4"
+inherit git
+
+TOOLCHAIN_TARGET="native"
+inherit toolchain
+
+BUILD_REQUIRES=" \
+  autoconf \
+  automake \
+  cocom \
+  dblatex \
+  dejagnu \
+  docbook-xml45 \
+  docbook-xsl \
+  docbook2X \
+  gcc-g++ \
+  gettext-devel \
+  libiconv \
+  libiconv-devel \
+  make \
+  mingw64-${ARCH}-gcc-g++ \
+  mingw64-${ARCH}-zlib \
+  patch \
+  perl \
+  python39-lxml \
+  python39-ply \
+  texlive-collection-fontsrecommended \
+  texlive-collection-latexrecommended \
+  texlive-collection-pictures \
+  xmlto \
+  zlib-devel \
+  libzstd-devel \
+"
+
+PKG_NAMES="cygwin cygwin-devel cygwin-doc"
+
+# cygwin base package
+
+cygwin_CATEGORY="Base"
+cygwin_SUMMARY="The UNIX emulation engine"
+cygwin_DESCRIPTION="The UNIX emulation engine"
+cygwin_CONTENTS="etc/defaults/
+		 usr/bin/
+		 usr/sbin/
+		 usr/share/cygwin/
+		 usr/share/doc/Cygwin/"
+cygwin_OBSOLETES="catgets"
+
+# cygwin-devel package
+
+cygwin_devel_CATEGORY="Devel"
+cygwin_devel_SUMMARY="Core development files"
+cygwin_devel_DESCRIPTION="Core development files required to build Cygwin packages"
+cygwin_devel_CONTENTS="usr/include/ usr/lib/"
+cygwin_devel_OBSOLETES="libcatgets-devel"
+
+# cygwin doc package
+
+cygwin_doc_CATEGORY="Doc"
+cygwin_doc_SUMMARY="Cygwin-specific documentation, including man pages"
+cygwin_doc_DESCRIPTION="Documentation for Cygwin and newlib, including man
+pages and texinfo files."
+cygwin_doc_CONTENTS="usr/share/man/ usr/share/info/ usr/share/doc/cygwin-doc/ usr/share/doc/newlib/ etc/postinstall/ etc/preremove/"
+
+DIFF_EXCLUDES="libc.info libm.info parser.out parsetab.py
+	       Makefile.in configure aclocal.m4 test-driver"
+
+# This is needed since we otherwise end up with two dirs in usr/share/doc
+# which only differ by case, "cygwin" and "Cygwin".  That's not feasible for
+# the distro.  Therefore we suppress generation of the default docs and create
+# our own cygwin-${PV} dir for the docs in src_install.
+RESTRICT="postinst-doc"
+CYGCONF_ARGS="--docdir=/usr/share/doc/cygwin-doc
+	      --htmldir=\${docdir}/html"
+
+src_compile() {
+  # Starting with Cygwin version 3.2.1, we removed all generated autotools
+  # files from the winsup dir; regenerate them first.
+  cd ${S}/winsup && ./autogen.sh
+  # Continue with normal configure/make
+  cd ${B}
+  # Cygport compiles with _FORTIFY_SOURCE=2 -fstack-protector by default.
+  # This doesn't work for the lib itself
+  CFLAGS+=" -Wp,-U_FORTIFY_SOURCE -fno-stack-protector"
+  CXXFLAGS+=" -Wp,-U_FORTIFY_SOURCE -fno-stack-protector"
+  CXXFLAGS+=" -DCYGPORT_RELEASE_INFO='${VERSION}-${RELEASE}'"
+  cygconf
+  cygmake
+
+  # Make newlib info and manpage documentation
+  cd ${B}/${CHOST}/newlib
+  cygmake info man
+}
+
+src_install() {
+  cd ${B}
+  # Tooldir and gcc_tooldir must be set to install correctly even when
+  # building on a non-Cygwin build machine.
+  cyginstall -j1 tooldir=/usr gcc_tooldir=/usr
+
+  # Install newlib info and manpage documentation
+  cd ${B}/${CHOST}/newlib
+  cygmake DESTDIR=${D} install-info install-man
+
+  # newlib now unconditionally makes the iconv documentation (even when iconv is disabled)
+  # don't package the manpages (since those in libiconv-devel are actually relevant)
+  rm ${D}/usr/share/man/man3/iconv*.3
+  rm ${D}/usr/share/man/man3/_iconv*.3
+
+  # cygwin-doc postinstall
+  cd ${I}
+  cd ${B}/${CHOST}/winsup/doc
+  cygmake DESTDIR=${D} install-etc
+
+  cd ${S}
+  docinto /cygwin-doc
+  dodoc winsup/COPYING winsup/CYGWIN_LICENSE README
+
+  docinto /newlib
+  dodoc COPYING.NEWLIB newlib/HOWTO newlib/NEWS newlib/README
+
+  cd ${D}
+  rm -rf usr/include/iconv.h usr/include/unctrl.h usr/include/rpc \
+	 usr/lib/libiberty.a usr/share/locale \
+	 usr/share/info/standards.info usr/share/info/configure.info
+}
+
+SCALLYWAG="notest"

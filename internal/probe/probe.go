@@ -1,9 +1,11 @@
-// Package probe checks a fixed set of public pages and static assets.
+// Package probe checks public service pages, assets and validated custom sites.
 // Success is evidence of HTTPS access only, not video or voice quality.
 package probe
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"mime"
@@ -14,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/byShadow64/volna/internal/profiles"
 )
 
 type Report struct {
@@ -28,6 +32,7 @@ type Result struct {
 	IPv4      *FamilyCheck `json:"ipv4,omitempty"`
 	IPv6      *FamilyCheck `json:"ipv6,omitempty"`
 	Service   string       `json:"service"`
+	Kind      string       `json:"kind,omitempty"`
 	Host      string       `json:"host"`
 	OK        bool         `json:"ok"`
 	Ms        int          `json:"ms"`
@@ -61,7 +66,7 @@ var targets = []endpoint{
 	{"ai", "www.perplexity.ai", "/", "text/html"},
 }
 
-// Hosts returns a copy in report order for the environment proxy check.
+// Hosts returns a copy of the original three groups in report order.
 func Hosts() []string {
 	hosts := make([]string, len(targets))
 	for i, target := range targets {
@@ -84,8 +89,8 @@ func Via(ctx context.Context, services []string, rounds int, addr string) Report
 	return ViaExcept(ctx, services, rounds, addr, nil)
 }
 
-// ViaExcept tests a mixed profile. Names in directHosts and their subdomains
-// follow the same route as Run, including any environment proxy settings.
+// ViaExcept tests a mixed profile. Built-in names in directHosts also
+// cover their subdomains. Custom names are always exact matches.
 func ViaExcept(ctx context.Context, services []string, rounds int, addr string, directHosts []string) Report {
 	ap, err := netip.ParseAddrPort(addr)
 	if err != nil || ap.Addr() != netip.MustParseAddr("127.0.0.1") || ap.Port() == 0 {
@@ -93,6 +98,7 @@ func ViaExcept(ctx context.Context, services []string, rounds int, addr string, 
 	}
 	transport := newTransport()
 	route(transport, ap, directHosts)
+	ctx = context.WithValue(ctx, tunnelKey{}, ap)
 	defer transport.CloseIdleConnections()
 	return run(ctx, services, rounds, transport)
 }
@@ -105,7 +111,7 @@ func route(t *http.Transport, addr netip.AddrPort, directHosts []string) {
 		host := strings.ToLower(strings.TrimSuffix(req.URL.Hostname(), "."))
 		for _, suffix := range directHosts {
 			domain := strings.ToLower(strings.TrimSuffix(suffix, "."))
-			if domain != "" && (host == domain || strings.HasSuffix(host, "."+domain)) {
+			if domain != "" && (host == domain || strings.HasSuffix(host, "."+domain) && profiles.CustomHost("site:"+domain) == "") {
 				return normal(req)
 			}
 		}
@@ -149,20 +155,32 @@ func probeClient(transport http.RoundTripper) *http.Client {
 }
 
 func run(ctx context.Context, services []string, rounds int, transport http.RoundTripper) Report {
+	selected := selectedTargets(ctx, services)
 	client := probeClient(transport)
-	var selected []endpoint
-	for _, target := range targets {
-		if slices.Contains(services, target.service) {
-			selected = append(selected, target)
-		}
+	var custom *http.Client
+	if tr, ok := transport.(*http.Transport); ok && slices.ContainsFunc(selected, func(t endpoint) bool { return t.mediaType == siteProbe }) {
+		guarded := customTransport(ctx, tr)
+		defer guarded.CloseIdleConnections()
+		custom = probeClient(guarded)
 	}
 	rows := make([]Result, len(selected))
 	var wg sync.WaitGroup
+	slots := make(chan struct{}, 10)
 	for i, target := range selected {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			rows[i], _ = measure(ctx, client, target, min(5, max(1, rounds)))
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			case <-ctx.Done():
+				return
+			}
+			c := client
+			if target.mediaType == siteProbe && custom != nil {
+				c = custom
+			}
+			rows[i], _ = measure(ctx, c, target, min(5, max(1, rounds)))
 		}()
 	}
 	wg.Wait()
@@ -205,12 +223,20 @@ func measure(ctx context.Context, client *http.Client, target endpoint, rounds i
 		ms = median(failed)
 		code = last.code
 	}
+	if len(failed) == 0 {
+		switch target.mediaType {
+		case gatewayProbe:
+			last.text = "Discord Gateway HELLO"
+		case tlsProbe:
+			last.text = "TLS"
+		}
+	}
 	detail := resultDetail(len(times), rounds, last)
 	tail := 0
 	if len(times) > 0 {
 		tail = slices.Max(times)
 	}
-	return Result{Service: target.service, Host: target.host, OK: ok, Ms: ms, Detail: detail, Problem: code,
+	return Result{Service: target.service, Kind: kind(target), Host: target.host, OK: ok, Ms: ms, Detail: detail, Problem: code,
 		Attempts: len(times) + len(failed), Successes: len(times), TailMs: tail}, problems
 }
 
@@ -226,7 +252,14 @@ func resultDetail(successes, rounds int, problem issue) string {
 }
 
 func check(ctx context.Context, client *http.Client, target endpoint) issue {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+target.host+target.path, nil)
+	if target.mediaType == gatewayProbe {
+		return checkGateway(ctx, client, target)
+	}
+	method := http.MethodGet
+	if target.mediaType == tlsProbe {
+		method = http.MethodHead
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "https://"+target.host+target.path, nil)
 	if err != nil {
 		return issue{"invalid", "Ошибка адреса"}
 	}
@@ -235,8 +268,16 @@ func check(ctx context.Context, client *http.Client, target endpoint) issue {
 		return describe(err)
 	}
 	defer resp.Body.Close()
-	kind, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if target.service == "ai" {
+	kind, _, parseErr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if target.mediaType == tlsProbe {
+		if resp.TLS == nil || len(resp.TLS.VerifiedChains) == 0 {
+			return issue{"tls", "Ошибка сертификата TLS"}
+		}
+		return issue{}
+	}
+	symptoms, _ := ctx.Value(symptomsKey{}).(map[string]string)
+	inspect := target.service != "youtube" && target.service != "discord" || symptoms[target.service] == "region"
+	if inspect {
 		if denied := aiInterruption(req.URL, resp, kind); denied.code != "" {
 			return denied
 		}
@@ -244,19 +285,40 @@ func check(ctx context.Context, client *http.Client, target endpoint) issue {
 	if resp.StatusCode != http.StatusOK {
 		return issue{fmt.Sprintf("http_%d", resp.StatusCode), fmt.Sprintf("HTTP %d", resp.StatusCode)}
 	}
-	if err != nil || kind != target.mediaType {
-		return issue{"content", "Неожиданный тип ответа"}
-	}
 	// A headers-only response can succeed even on a broken connection.
 	prefix, err := io.ReadAll(io.LimitReader(resp.Body, prefixLimit))
 	if err != nil {
 		return describe(err)
 	}
+	if inspect && kind != "text/html" {
+		if denied := interruptionBody(prefix, kind); denied.code != "" {
+			return denied
+		}
+	}
+	if (parseErr != nil || kind != target.mediaType) && target.mediaType != siteProbe {
+		return issue{"content", "Неожиданный тип ответа"}
+	}
 	if len(prefix) == 0 {
 		return issue{"empty", "Пустой ответ"}
 	}
 	if kind == "text/html" {
-		return checkPage(prefix, target.service == "ai")
+		return checkPage(prefix, inspect)
+	}
+	if target.mediaType == siteProbe {
+		return issue{}
+	}
+	switch target.mediaType {
+	case "text/plain":
+		if string(bytes.TrimSpace(prefix)) != "OK" {
+			return issue{"content", "Неожиданный тип ответа"}
+		}
+		return issue{}
+	case "application/json":
+		var ping map[string]json.RawMessage
+		if json.Unmarshal(prefix, &ping) != nil || ping == nil || ping["error"] != nil {
+			return issue{"content", "Неожиданный тип ответа"}
+		}
+		return issue{}
 	}
 	if http.DetectContentType(prefix) != kind {
 		return issue{"content", "Неожиданный формат изображения"}

@@ -1,4 +1,4 @@
-// Package profiles describes Volna's fixed, service-scoped zapret2 presets.
+// Package profiles describes Volna's service-scoped zapret2 presets.
 package profiles
 
 import (
@@ -56,6 +56,10 @@ func (s Selection) Generated() bool {
 // selections have just the "ai" key, which remains the default for all five.
 func (s Selection) Route(id string) string {
 	service := routeService(id)
+	if !slices.Contains(s.Services, service) {
+		id = aiAliases[id]
+		service = routeService(id)
+	}
 	if service == "" || !slices.Contains(s.Services, service) {
 		return "direct"
 	}
@@ -74,8 +78,8 @@ func (s Selection) Route(id string) string {
 
 // HasRoute checks effective routes of selected services only.
 func (s Selection) HasRoute(id string) bool {
-	for _, scope := range scopes {
-		if slices.Contains(s.Services, scope.service) && s.Route(scope.id) == id {
+	for _, scope := range s.selectedScopes() {
+		if s.Route(scope.id) == id {
 			return true
 		}
 	}
@@ -84,23 +88,38 @@ func (s Selection) HasRoute(id string) bool {
 
 // Routed reports whether any part of the service uses an active preset.
 func (s Selection) Routed(service string) bool {
-	for _, scope := range scopes {
-		if (scope.service == service || scope.id == service) && s.Route(scope.id) != "direct" {
+	if service != "ai" {
+		return s.Route(service) != "direct"
+	}
+	for _, item := range s.selectedScopes() {
+		if CategoryID(item.service) == "ai" && s.Route(item.id) != "direct" {
 			return true
 		}
 	}
 	return false
 }
 
-// ValidateServices checks the same fixed set for profiles and browser tabs.
+// ValidateServices applies the same service and custom-site constraints to
+// profiles, measurements and browser tabs.
 func ValidateServices(services []string) error {
-	const invalid = "Выберите от одного до трёх разных сервисов"
-	if len(services) == 0 || len(services) > 3 {
+	const invalid = "Выберите разные сервисы из списка"
+	custom := 0
+	bundledAI := slices.Contains(services, "ai")
+	if len(services) == 0 || len(services) > len(scopes)+MaxCustomSites {
 		return errors.New(invalid)
 	}
 	for i, service := range services {
 		if slices.Contains(services[:i], service) {
 			return errors.New(invalid)
+		}
+		if bundledAI && service != "ai" && CategoryID(service) == "ai" {
+			return errors.New(invalid)
+		}
+		if strings.HasPrefix(service, "site:") {
+			custom++
+			if custom > MaxCustomSites || CustomHost(service) == "" {
+				return errors.New("Укажите до четырёх разных общедоступных сайтов вне каталога")
+			}
 		}
 		if service == "" || routeService(service) != service {
 			return errors.New("Неизвестный сервис")
@@ -161,17 +180,10 @@ const studio = "aistudio.google.com,generativelanguage.googleapis.com"
 const perplexity = "perplexity.ai"
 const ai = openai + "," + claude + "," + gemini + "," + studio + "," + perplexity
 
-var scopes = [...]struct{ service, id, probe, domains string }{
-	{"youtube", "youtube", "", youtube},
-	{"discord", "discord", "", discord},
-	{"ai", "ai", "chatgpt.com", openai},
-	{"ai", "ai-claude", "claude.ai", claude},
-	{"ai", "ai-gemini", "gemini.google.com", gemini},
-	{"ai", "ai-studio", "aistudio.google.com", studio},
-	{"ai", "ai-perplexity", "www.perplexity.ai", perplexity},
-}
-
 func routeService(id string) string {
+	if CustomHost(id) != "" {
+		return id
+	}
 	for _, scope := range scopes {
 		if scope.id == id {
 			return scope.service
@@ -185,6 +197,10 @@ func routeService(id string) string {
 func RouteIDs(services []string) []string {
 	var ids []string
 	for _, service := range services {
+		if CustomHost(service) != "" {
+			ids = append(ids, service)
+			continue
+		}
 		for _, scope := range scopes {
 			if scope.service == service {
 				ids = append(ids, scope.id)
@@ -214,10 +230,7 @@ type DomainGroup struct {
 // adjacent groups to preserve the original host lists of saved profiles.
 func (s Selection) DomainGroups() []DomainGroup {
 	var groups []DomainGroup
-	for _, scope := range scopes {
-		if !slices.Contains(s.Services, scope.service) {
-			continue
-		}
+	for _, scope := range s.selectedScopes() {
 		route := s.Route(scope.id)
 		n := len(groups)
 		if n == 0 || groups[n-1].Service != scope.service || groups[n-1].Route != route {
@@ -246,7 +259,23 @@ func (s Selection) Args() ([]string, error) {
 	if Native(s.Profile) {
 		return nil, errors.New("Встроенный профиль работает без winws2")
 	}
-	domains := strings.Join(s.Domains(), ",")
+	groups := s.DomainGroups()
+	var all, others []string
+	for i, g := range groups {
+		if g.Route == "direct" {
+			continue
+		}
+		// The engine's ^ marker disables automatic suffix matching for
+		// user-supplied sites. The marker is never supplied by the UI.
+		if strings.HasPrefix(g.Service, "site:") {
+			groups[i].Domains[0] = "^" + g.Domains[0]
+		}
+		all = append(all, g.Domains...)
+		if g.Service != "discord" && g.Service != "youtube" {
+			others = append(others, g.Domains...)
+		}
+	}
+	domains := strings.Join(all, ",")
 	tcp, udp := "443", "443"
 	voice := s.Route("discord") != "direct"
 	if voice {
@@ -261,7 +290,7 @@ func (s Selection) Args() ([]string, error) {
 	// Emit disjoint TLS host lists in a stable order for generated profiles.
 	if s.Generated() {
 		first := true
-		for _, group := range s.DomainGroups() {
+		for _, group := range groups {
 			if group.Route == "direct" {
 				continue
 			}
@@ -275,15 +304,15 @@ func (s Selection) Args() ([]string, error) {
 			}
 			args = appendTLS(args, group.Route, ports, strings.Join(group.Domains, ","))
 		}
-	} else if voice && s.Route("ai") != "direct" {
+	} else if voice && len(others) > 0 {
 		// Preserve the existing Discord rules without extending its extra
-		// TCP ports to the AI domains.
+		// TCP ports to any newly selected service.
 		original := discord
 		if s.Route("youtube") != "direct" {
 			original = youtube + "," + discord
 		}
 		args = appendTLS(args, s.Profile, tcp, original)
-		args = appendTLS(append(args, "--new"), s.Profile, "443", ai)
+		args = appendTLS(append(args, "--new"), s.Profile, "443", strings.Join(others, ","))
 	} else {
 		args = appendTLS(args, s.Profile, tcp, domains)
 	}

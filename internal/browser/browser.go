@@ -67,16 +67,11 @@ func browserArgs(pacURL string, services []string) ([]string, error) {
 		"--disable-background-mode", "--new-window",
 	}
 	for _, s := range services {
-		switch s {
-		case "youtube":
-			args = append(args, "https://www.youtube.com/")
-		case "discord":
-			args = append(args, "https://discord.com/app")
-		case "ai":
-			args = append(args, "https://chatgpt.com/")
-		default:
+		home := profiles.Home(s)
+		if home == "" {
 			return nil, errors.New("Неизвестный сервис")
 		}
+		args = append(args, home)
 	}
 	return args, nil
 }

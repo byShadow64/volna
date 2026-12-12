@@ -79,12 +79,13 @@ func run() error {
 	}
 	sys := app.System{
 		Supported: admin, Recover: true,
+		Memory:       &app.NetworkMemory{Path: filepath.Join(base, "networks.json"), Version: version + "/" + bundle.Version},
 		SelectDNS:    catalog.Select,
 		OptimizeDNS:  catalog.Optimize,
 		PingDNS:      catalog.Ping,
 		CheckDNSPort: dnsroute.CheckPort,
 		EnableDNS:    func(p catalog.Plan, scope string) (func() error, error) { return enableDNS(nativeHub, admin, p, scope) },
-		Proxy:        slices.ContainsFunc(probe.Hosts(), resolver.UsesProxy),
+		Proxy:        slices.ContainsFunc(probe.AllHosts(), resolver.UsesProxy),
 		Preflight: func() error {
 			if runtime.GOOS == "windows" {
 				return checkConflict()
@@ -109,6 +110,11 @@ func run() error {
 		Install: func(ctx context.Context, progress func(string)) error {
 			if !admin {
 				return errors.New("Требуются права администратора")
+			}
+			// A stray ZIP next to an installed build must never override the
+			// verified release payload or trigger network access.
+			if bundle.Embedded {
+				return bundle.Fetch(ctx, engine, progress)
 			}
 			exe, err := os.Executable()
 			if err != nil {

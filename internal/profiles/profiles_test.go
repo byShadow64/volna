@@ -192,14 +192,19 @@ func TestProfiles(t *testing.T) {
 				}
 			}
 		}
-		// Optional official engine syntax check on Linux. Only WinDivert's two
-		// platform-specific selectors are replaced. No packet interception.
-		if root := os.Getenv("ZAPRET2_TEST_DIR"); root != "" {
-			cmd := exec.Command(filepath.Join(root, "binaries/linux-x86_64/nfqws2"), append([]string{"--dry-run", "--qnum=1"}, args[2:]...)...)
-			cmd.Dir = root
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("%v\n%s", err, out)
-			}
-		}
+		engineDryRun(t, args)
 	})
+}
+
+func engineDryRun(t *testing.T, args []string) {
+	t.Helper()
+	// Optional official engine syntax check on Linux. Only WinDivert's two
+	// platform-specific selectors are replaced. No packet interception.
+	if root := os.Getenv("ZAPRET2_TEST_DIR"); root != "" {
+		cmd := exec.Command(filepath.Join(root, "binaries/linux-x86_64/nfqws2"), append([]string{"--dry-run", "--qnum=1"}, args[2:]...)...)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+	}
 }

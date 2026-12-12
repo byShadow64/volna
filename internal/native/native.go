@@ -54,6 +54,7 @@ type Session struct {
 	cancel  context.CancelFunc
 	domains []string
 	direct  []string
+	exact   map[string]bool
 	dialers map[string]dialer
 }
 
@@ -136,12 +137,15 @@ func (h *Hub) start(groups []profiles.DomainGroup) (*Session, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Session{
 		hub: h, ctx: ctx, cancel: cancel,
-		direct: []string{}, dialers: make(map[string]dialer),
+		direct: []string{}, exact: make(map[string]bool), dialers: make(map[string]dialer),
 	}
 	// Snapshot the validated routes. Keep one resolver (and its DNS cache)
 	// per active mode, scoped to this session. Direct routes need neither.
 	modes := make(map[string]dialer)
 	for _, group := range groups {
+		if site := profiles.CustomHost(group.Service); site != "" {
+			s.exact[site] = true
+		}
 		if group.Route == "direct" {
 			s.direct = append(s.direct, group.Domains...)
 			continue
@@ -189,30 +193,35 @@ func (s *Session) Err() error {
 
 func (s *Session) dialerFor(host string) dialer {
 	for _, domain := range s.domains {
-		if domain == host || strings.HasSuffix(host, "."+domain) {
+		if domain == host || !s.exact[domain] && strings.HasSuffix(host, "."+domain) {
 			return s.dialers[domain]
 		}
 	}
 	return nil
 }
 
-func buildPAC(address string, routed, bypass []string) []byte {
+func buildPAC(address string, routed, bypass []string, exact map[string]bool) []byte {
+	if exact == nil {
+		exact = map[string]bool{}
+	}
+	names, _ := json.Marshal(exact)
 	domains, _ := json.Marshal(routed)
 	direct, _ := json.Marshal(bypass)
 	return fmt.Appendf(nil, `function FindProxyForURL(url,host) {
     var domains=%s, direct=%s;
+    var exact=%s;
     host=host.toLowerCase();
     if (url.substring(0,6)!="https:" && url.substring(0,4)!="wss:") return "DIRECT";
     var port=url.split("/")[2].split(":")[1];
     if (port && port!="443") return "DIRECT";
     function matches(list) {
         for (var i=0;i<list.length;i++)
-            if (host==list[i] || dnsDomainIs(host,"."+list[i])) return true;
+            if (host==list[i] || (!exact[list[i]] && dnsDomainIs(host,"."+list[i]))) return true;
         return false;
     }
     if (matches(direct)) return "DIRECT";
     return matches(domains) ? "PROXY %s" : "DIRECT";
-}`, domains, direct, address)
+}`, domains, direct, names, address)
 }
 
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {

@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
 	"github.com/byShadow64/volna/internal/profiles"
@@ -18,27 +17,6 @@ import (
 
 var errProxy = errors.New("не удалось открыть HTTPS-соединение через настроенный прокси")
 var errSecureProxy = errors.New("защищённый DNS несовместим с настроенным прокси. Выберите стандартный профиль")
-
-// Index the fixed service suffixes once. Checking a CONNECT request scales
-// with its own label count, independent of how many services are available.
-var proxyDomains = func() map[string]bool {
-	domains := (profiles.Selection{Services: []string{"youtube", "discord", "ai"}}).Domains()
-	index := make(map[string]bool, len(domains))
-	for _, name := range domains {
-		index[name] = true
-	}
-	return index
-}()
-
-func proxyAllowed(host string) bool {
-	for host != "" {
-		if proxyDomains[host] {
-			return true
-		}
-		_, host, _ = strings.Cut(host, ".")
-	}
-	return false
-}
 
 // Keep only the numeric status. A proxy can put arbitrary data, including
 // credentials or local network details, in its reason phrase and headers.
@@ -66,7 +44,7 @@ func (r *Resolver) tunnel(ctx context.Context, p *url.URL, req *http.Request) (n
 	if p.User != nil || p.Hostname() == "" || (p.Scheme != "http" && p.Scheme != "https") {
 		return nil, errProxy
 	}
-	if !proxyAllowed(req.URL.Hostname()) {
+	if profiles.Owner(req.URL.Hostname()) == "" {
 		return nil, errProxy
 	}
 	port := p.Port()

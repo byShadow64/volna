@@ -1,0 +1,259 @@
+package app
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/byShadow64/volna/internal/catalog"
+	"github.com/byShadow64/volna/internal/probe"
+	"github.com/byShadow64/volna/internal/profiles"
+	"github.com/byShadow64/volna/internal/strictjson"
+	"github.com/byShadow64/volna/internal/tune"
+)
+
+const (
+	maxNetworks    = 20
+	maxMemoryBytes = 512 << 10
+	memoryLifetime = 30 * 24 * time.Hour
+)
+
+// NetworkMemory is owned by a single controller. Its path comes from the
+// trusted settings directory, never from a desktop request. Different engine
+// or catalog versions must establish their own reference measurements.
+type NetworkMemory struct {
+	Path    string
+	Version string
+}
+
+type networkHistory struct {
+	Entries []networkRecord `json:"entries"`
+}
+
+// Only the hashes of network, selection and endpoint identities are kept.
+// Neither DNS names supplied by a user nor raw reports go into the history.
+type networkRecord struct {
+	Key       string            `json:"key"`
+	Selection string            `json:"selection"`
+	Version   string            `json:"version"`
+	At        time.Time         `json:"at"`
+	Routes    []string          `json:"routes,omitempty"`
+	Fallback  []string          `json:"fallback,omitempty"`
+	DNS       catalog.Plan      `json:"dns,omitempty"`
+	Timings   map[string]timing `json:"timings"`
+}
+
+type timing struct {
+	Ms   int `json:"ms"`
+	Tail int `json:"tail"`
+}
+
+func validDigest(key string) bool {
+	if len(key) != sha256.Size*2 || strings.ToLower(key) != key {
+		return false
+	}
+	_, err := hex.DecodeString(key)
+	return err == nil
+}
+
+func signature(parts ...any) string {
+	// Only strings, string maps, booleans and slices of strings are supplied.
+	b, _ := json.Marshal(parts)
+	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
+
+func (r Request) signature() string {
+	services := slices.Clone(r.Services)
+	slices.Sort(services)
+	return signature(r.NetworkKey, services, profiles.Native(r.Profile), r.Scope, r.DNS, r.Symptoms)
+}
+
+func (m *NetworkMemory) read(now time.Time) networkHistory {
+	var h networkHistory
+	if m == nil {
+		return h
+	}
+	fi, err := os.Lstat(m.Path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxMemoryBytes {
+		return h
+	}
+	f, err := os.Open(m.Path)
+	if err != nil {
+		return h
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(fi, opened) || opened.Size() > maxMemoryBytes {
+		return h
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxMemoryBytes+1))
+	if err != nil || !strictjson.DecodeLimit(b, &h, maxMemoryBytes) || len(h.Entries) > maxNetworks {
+		return networkHistory{}
+	}
+	h.Entries = slices.DeleteFunc(h.Entries, func(rec networkRecord) bool {
+		return rec.Version != m.Version || !validDigest(rec.Key) || !validDigest(rec.Selection) ||
+			rec.At.After(now) || now.Sub(rec.At) >= memoryLifetime || rec.DNS.Validate() != nil ||
+			len(rec.Timings) == 0 || len(rec.Timings) > 128
+	})
+	return h
+}
+
+func (m *NetworkMemory) store(h networkHistory) error {
+	data, err := json.Marshal(h)
+	if err != nil {
+		return err
+	}
+	if len(data) > maxMemoryBytes {
+		return errors.New("network history too large")
+	}
+	dir := filepath.Dir(m.Path)
+	if err = os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil || fi.Mode().Type() != os.ModeDir {
+		return errors.New("invalid history folder")
+	}
+	if fi, err = os.Lstat(m.Path); !os.IsNotExist(err) && (err != nil || !fi.Mode().IsRegular()) {
+		return errors.New("invalid history file")
+	}
+	f, err := os.CreateTemp(dir, ".networks-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), m.Path)
+}
+
+func (m *NetworkMemory) forget() error {
+	if m == nil {
+		return nil
+	}
+	fi, err := os.Lstat(m.Path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil || !fi.Mode().IsRegular() {
+		return errors.New("invalid history file")
+	}
+	return os.Remove(m.Path)
+}
+
+func (m *NetworkMemory) lookup(r Request, now time.Time) *networkRecord {
+	if m == nil || r.Full || !validDigest(r.NetworkKey) {
+		return nil
+	}
+	h := m.read(now)
+	for i := range h.Entries {
+		rec := &h.Entries[i]
+		if rec.Key == r.NetworkKey && rec.Selection == r.signature() {
+			return rec
+		}
+	}
+	return nil
+}
+
+// The sorted route list is reconstructed exclusively from this request.
+// A file cannot add hosts, change selection or inject launch arguments.
+func routeKeys(services []string) []string {
+	ids := slices.Clone(profiles.RouteIDs(services))
+	slices.Sort(ids)
+	return ids
+}
+
+func (rec *networkRecord) plan(r Request) *profiles.Selection {
+	if rec == nil || len(rec.Routes) == 0 {
+		return nil
+	}
+	ids := routeKeys(r.Services)
+	if len(ids) != len(rec.Routes) {
+		return nil
+	}
+	p := profiles.Selection{Profile: profiles.SmartSystem, Services: r.Services, Routes: map[string]string{}}
+	if profiles.Native(r.Profile) {
+		p.Profile = profiles.SmartBrowser
+	}
+	for i, id := range ids {
+		p.Routes[id] = rec.Routes[i]
+	}
+	if p.Validate() != nil {
+		return nil
+	}
+	return &p
+}
+
+func (rec *networkRecord) sameRoutes(r Request, active *profiles.Selection) bool {
+	if rec == nil {
+		return false
+	}
+	if active == nil {
+		return len(rec.Routes) == 0
+	}
+	p := rec.plan(r)
+	return p != nil && sameServices(p.Services, active.Services) && len(changedRoutes(*p, active)) == 0
+}
+
+func (rec *networkRecord) healthy(report probe.Report, services []string) bool {
+	if rec == nil || len(report.Results) != len(rec.Timings) || !reliableSample(report) {
+		return false
+	}
+	old := report
+	old.Results = slices.Clone(report.Results)
+	for i, row := range old.Results {
+		observed := rec.Timings[signature(rec.Key, row.Service, row.Host)]
+		if observed.Ms < 1 || observed.Tail < observed.Ms || observed.Tail > 60000 {
+			return false
+		}
+		old.Results[i].Ms, old.Results[i].TailMs = observed.Ms, observed.Tail
+	}
+	return tune.NoRegression(report, old, services)
+}
+
+func (m *NetworkMemory) save(r Request, s State, report probe.Report, now time.Time) error {
+	if m == nil || !validDigest(r.NetworkKey) || !reliableSample(report) {
+		return nil
+	}
+	rec := networkRecord{Key: r.NetworkKey, Selection: r.signature(), Version: m.Version, At: now.UTC(),
+		DNS: maps.Clone(s.DNS), Timings: map[string]timing{}}
+	if s.Active != nil {
+		if !s.Active.Generated() || !sameServices(s.Active.Services, r.Services) {
+			return nil
+		}
+		for _, id := range routeKeys(r.Services) {
+			rec.Routes = append(rec.Routes, s.Active.Route(id))
+		}
+	}
+	// Remember only measured working alternatives. They can influence the
+	// order of future trials but must pass the same checks as fresh options.
+	for _, o := range profiles.For(r.Profile) {
+		for _, v := range s.Measurements {
+			if v.Profile == o.ID && tune.Complete(v.Report, r.Services, 3) && reliableSample(v.Report) {
+				rec.Fallback = append(rec.Fallback, o.ID)
+				break
+			}
+		}
+	}
+	for _, row := range report.Results {
+		rec.Timings[signature(rec.Key, row.Service, row.Host)] = timing{row.Ms, row.TailMs}
+	}
+	h := m.read(now)
+	h.Entries = slices.DeleteFunc(h.Entries, func(entry networkRecord) bool { return entry.Key == r.NetworkKey })
+	h.Entries = append([]networkRecord{rec}, h.Entries...)
+	if len(h.Entries) > maxNetworks {
+		h.Entries = h.Entries[:maxNetworks]
+	}
+	return m.store(h)
+}

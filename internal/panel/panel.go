@@ -135,6 +135,11 @@ func (p *Panel) action(req app.Request) error {
 			p.english = req.Action == "state-en"
 		}
 		return nil
+	case "validate-site":
+		if len(req.Services) != 1 || profiles.CustomHost(req.Services[0]) == "" {
+			return errors.New("Укажите отдельный общедоступный сайт вне встроенного каталога")
+		}
+		return nil
 	case "open":
 		// Browser destinations come only from the active, validated profile.
 		v := p.view()

@@ -228,3 +228,24 @@ func TestPipeErrorAlwaysCloses(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateSiteIsReadOnly(t *testing.T) {
+	p := testPanel(nil)
+	for _, tc := range []struct {
+		services []string
+		ok       bool
+	}{
+		{[]string{"site:example.org"}, true},
+		{[]string{"site:localhost"}, false},
+		{[]string{"site:youtube.com"}, false},
+		{[]string{"site:github.io"}, false},
+		{[]string{"site:example.org", "site:example.com"}, false},
+		{nil, false},
+	} {
+		err := p.action(app.Request{Action: "validate-site", Selection: profiles.Selection{Services: tc.services}})
+		s := p.Controller.Snapshot()
+		if (err == nil) != tc.ok || s.Active != nil || s.Busy != "" || s.Error != "" {
+			t.Errorf("%v: %v, %+v", tc.services, err, s)
+		}
+	}
+}

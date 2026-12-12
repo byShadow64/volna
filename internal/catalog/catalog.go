@@ -28,34 +28,27 @@ var Categories = []Category{
 	{
 		ID: "ai", Name: "Искусственный интеллект",
 		Examples: "ChatGPT, OpenAI, Claude, Gemini, AI Studio, Perplexity",
-		Domains:  (profiles.Selection{Services: []string{"ai"}}).Domains(),
+		Domains:  profiles.CategoryDomains("ai"),
 		samples:  []string{"chatgpt.com", "claude.ai", "gemini.google.com", "aistudio.google.com", "www.perplexity.ai"},
 	},
 	{
 		ID: "video", Name: "Видео", Examples: "YouTube, YouTube Music",
-		Domains: (profiles.Selection{Services: []string{"youtube"}}).Domains(),
+		Domains: profiles.CategoryDomains("video"),
 		samples: []string{"www.youtube.com", "i.ytimg.com"},
 	},
 	{
 		ID: "chat", Name: "Общение", Examples: "Discord, Telegram",
-		Domains: append((profiles.Selection{Services: []string{"discord"}}).Domains(),
-			"telegram.org", "telegram.me", "t.me", "telegram-cdn.org"),
+		Domains: profiles.CategoryDomains("chat"),
 		samples: []string{"discord.com", "web.telegram.org"},
 	},
 	{
-		ID: "dev", Name: "Разработка", Examples: "GitHub, GitLab, npm, PyPI",
-		Domains: []string{
-			"github.com", "githubassets.com", "githubusercontent.com", "gitlab.com",
-			"npmjs.com", "npmjs.org", "pypi.org", "files.pythonhosted.org",
-		},
+		ID: "dev", Name: "Разработка", Examples: "GitHub, GitLab, npm, PyPI, Cursor, Copilot",
+		Domains: profiles.CategoryDomains("dev"),
 		samples: []string{"github.com", "gitlab.com"},
 	},
 	{
 		ID: "games", Name: "Игры", Examples: "Steam, Epic Games, GOG",
-		Domains: []string{
-			"steampowered.com", "steamcommunity.com", "steamstatic.com", "steamcontent.com",
-			"epicgames.com", "gog.com",
-		},
+		Domains: profiles.CategoryDomains("games"),
 		samples: []string{"store.steampowered.com", "store.epicgames.com"},
 	},
 }

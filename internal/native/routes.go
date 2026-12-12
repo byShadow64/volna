@@ -114,6 +114,7 @@ type routingTable struct {
 }
 
 type destination struct {
+	exact    bool
 	provider string
 	split    bool
 	dial     dialer
@@ -122,11 +123,15 @@ type destination struct {
 func (h *Hub) rebuildLocked() {
 	table := routingTable{routed: h.routedLocked(), direct: h.directLocked()}
 	if len(table.routed) > 0 {
-		table.pac = buildPAC(h.addr, table.routed, table.direct)
+		var exact map[string]bool
+		if h.current != nil {
+			exact = h.current.exact
+		}
+		table.pac = buildPAC(h.addr, table.routed, table.direct, exact)
 		table.destinations = make(map[string]destination, len(table.routed))
 		for _, domain := range table.routed {
 			route := h.dns.Route(domain)
-			d := destination{provider: route.Primary}
+			d := destination{provider: route.Primary, exact: exact[domain]}
 			if h.current != nil {
 				d.dial = h.current.dialerFor(domain)
 				d.split = d.dial != nil && h.familyDialer == nil
@@ -151,7 +156,7 @@ func (h *Hub) rebuildLocked() {
 // Look up whole DNS labels only. "notyoutube.com" must not match "youtube.com".
 func (t *routingTable) lookup(host string) (policy, dialer) {
 	for name := host; name != ""; {
-		if d, ok := t.destinations[name]; ok {
+		if d, ok := t.destinations[name]; ok && (!d.exact || host == name) {
 			return policy{host: host, provider: d.provider, split: d.split}, d.dial
 		}
 		_, name, _ = strings.Cut(name, ".")

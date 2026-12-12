@@ -10,11 +10,16 @@ import (
 	"unicode/utf8"
 )
 
-const MaxBytes = 1024
+const MaxBytes = 16 << 10
 
 // Decode accepts one object. Callers discard dst on any failure.
 func Decode(data []byte, dst any) bool {
-	if len(data) > MaxBytes || !utf8.Valid(data) {
+	return DecodeLimit(data, dst, MaxBytes)
+}
+
+// DecodeLimit applies the same checks to larger, explicitly bounded local files.
+func DecodeLimit(data []byte, dst any, limit int) bool {
+	if len(data) > limit || !utf8.Valid(data) {
 		return false
 	}
 	data = bytes.Trim(data, " \t\n\r")

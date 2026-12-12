@@ -109,7 +109,8 @@ var englishFormats = []struct {
 }
 
 var profileResults = map[string]string{
-	"Профиль без изменений.": "Profile unchanged.",
+	"Восстановлено прямое подключение. Профиль отключён.":                        "Direct access restored. The profile is off.",
+	"Профиль без изменений.":                                                     "Profile unchanged.",
 	"Не удалось подтвердить доступ к сайтам. Настройки сохранены без изменений.": "Site access could not be confirmed. Settings are unchanged.",
 	"Профили не дали устойчивого выигрыша. Оставили прежние настройки.":          "No profile showed a consistent improvement. Previous settings are unchanged.",
 	"Повторный тест не подтвердил улучшение. Вернули прежние настройки.":         "The follow-up test did not confirm an improvement. Previous settings restored.",
@@ -118,6 +119,17 @@ var profileResults = map[string]string{
 }
 
 var englishText = map[string]string{
+	"Неверный идентификатор сети":                                   "Invalid network identifier.",
+	"Автоматическое восстановление для этого профиля отключено":     "Automatic recovery is off for this profile.",
+	"Проверьте выбранные симптомы":                                  "Check your selected symptoms.",
+	"Подготавливаем системный движок…":                              "Preparing the system engine…",
+	"Не удалось очистить историю сетей":                             "Could not clear network history.",
+	"История сетей очищена":                                         "Network history cleared.",
+	"Укажите отдельный общедоступный сайт вне встроенного каталога": "Enter a public site that is not already in the catalog.",
+	"Проверяем сохранённые настройки сети…":                         "Checking saved network settings…",
+	"Сеть не удалось проверить за три минуты. Повторите попытку.":   "Could not verify the connection within three minutes. Try again.",
+	"Не удалось сохранить историю сети":                             "Could not save network history.",
+
 	// Profile and category labels, descriptions and validation.
 	"Лёгкий":          "Light",
 	"Обратный":        "Reverse",
@@ -135,18 +147,21 @@ var englishText = map[string]string{
 	"Общение":    "Messaging",
 	"Разработка": "Development",
 	"Игры":       "Gaming",
-	"Выберите от одного до трёх разных сервисов":                "Select one to three different services.",
-	"Неизвестный сервис":                                        "Unknown service",
-	"Неизвестный профиль":                                       "Unknown profile",
-	"Обычный профиль не принимает отдельные маршруты":           "Individual routes are unavailable for a regular profile.",
-	"Укажите по одному маршруту для каждого выбранного сервиса": "Specify one route for each selected service.",
-	"Маршрут не соответствует выбранному режиму":                "The route does not match the selected mode.",
-	"Для прямого подключения ко всем сервисам отключите Волну":  "Turn off Volna to connect directly to all services.",
-	"Встроенный профиль работает без winws2":                    "Built-in profiles run without winws2.",
-	"Выберите хотя бы одну категорию для DNS":                   "Select at least one DNS category.",
-	"Неизвестная категория DNS":                                 "Unknown DNS category",
-	"Выберите автоматический подбор или DNS из списка":          "Choose automatic selection or a DNS server from the list.",
-	"Проверьте категорию и выбор серверов DNS":                  "Check the category and selected DNS servers.",
+	"Выберите разные сервисы из списка":                           "Select distinct services from the list.",
+	"Укажите до четырёх разных общедоступных сайтов вне каталога": "Enter up to four distinct public websites not listed in the catalog.",
+	"Нет приветствия Discord Gateway":                             "No Discord Gateway greeting",
+	"Выберите от одного до трёх разных сервисов":                  "Select one to three different services.",
+	"Неизвестный сервис":                                          "Unknown service",
+	"Неизвестный профиль":                                         "Unknown profile",
+	"Обычный профиль не принимает отдельные маршруты":             "Individual routes are unavailable for a regular profile.",
+	"Укажите по одному маршруту для каждого выбранного сервиса":   "Specify one route for each selected service.",
+	"Маршрут не соответствует выбранному режиму":                  "The route does not match the selected mode.",
+	"Для прямого подключения ко всем сервисам отключите Волну":    "Turn off Volna to connect directly to all services.",
+	"Встроенный профиль работает без winws2":                      "Built-in profiles run without winws2.",
+	"Выберите хотя бы одну категорию для DNS":                     "Select at least one DNS category.",
+	"Неизвестная категория DNS":                                   "Unknown DNS category",
+	"Выберите автоматический подбор или DNS из списка":            "Choose automatic selection or a DNS server from the list.",
+	"Проверьте категорию и выбор серверов DNS":                    "Check the category and selected DNS servers.",
 	"Проверяем только ответы DNS. Смена DNS не меняет ваш IP-адрес и не снимает региональные ограничения по IP.": "Only DNS responses are checked. Changing DNS does not change your IP address or remove regional IP restrictions.",
 
 	// Desktop commands and profile lifecycle.
