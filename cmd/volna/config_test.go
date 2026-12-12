@@ -30,6 +30,8 @@ func TestDefaultsAndInvalidConfig(t *testing.T) {
 		"wrong type":        `{"profile":"secure","services":"youtube"}`,
 		"invalid profile":   `{"profile":"missing","services":["youtube"]}`,
 		"unknown service":   `{"profile":"secure","services":["example.invalid"]}`,
+		"duplicate profile": `{"profile":"missing","profile":"secure","services":["discord"]}`,
+		"merged fields":     `{"services":["discord"],"Profile":"local","pro\u0066ile":"secure"}`,
 		"duplicate service": `{"profile":"secure","services":["discord","discord"]}`,
 		"unknown field":     `{"profile":"secure","services":["discord"],"other":true}`,
 		"second object":     `{"profile":"secure","services":["discord"]}{}`,

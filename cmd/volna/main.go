@@ -22,6 +22,7 @@ import (
 	"github.com/byShadow64/volna/internal/profiles"
 	"github.com/byShadow64/volna/internal/resolver"
 	"github.com/byShadow64/volna/internal/runner"
+	"github.com/byShadow64/volna/internal/strictjson"
 )
 
 var version = "dev"
@@ -180,7 +181,7 @@ func load(path string, admin bool) profiles.Selection {
 		initial.Profile = "split"
 	}
 	entry, err := os.Lstat(path)
-	if err != nil || !entry.Mode().IsRegular() || entry.Size() > 1024 {
+	if err != nil || !entry.Mode().IsRegular() || entry.Size() > strictjson.MaxBytes {
 		return initial
 	}
 	f, err := os.Open(path)
@@ -189,13 +190,12 @@ func load(path string, admin bool) profiles.Selection {
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 1024 || !os.SameFile(entry, info) {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > strictjson.MaxBytes || !os.SameFile(entry, info) {
 		return initial
 	}
 	var s profiles.Selection
-	dec := json.NewDecoder(io.LimitReader(f, 1025))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&s) == nil && dec.Decode(new(any)) == io.EOF && s.Validate() == nil && (admin || profiles.Native(s.Profile)) {
+	raw, err := io.ReadAll(io.LimitReader(f, strictjson.MaxBytes+1))
+	if err == nil && strictjson.Decode(raw, &s) && s.Validate() == nil && (admin || profiles.Native(s.Profile)) {
 		return s
 	}
 	return initial

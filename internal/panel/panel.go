@@ -9,14 +9,13 @@ import (
 	"errors"
 	"io"
 	"runtime"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/byShadow64/volna/internal/app"
 	"github.com/byShadow64/volna/internal/browser"
 	"github.com/byShadow64/volna/internal/bundle"
 	"github.com/byShadow64/volna/internal/catalog"
 	"github.com/byShadow64/volna/internal/profiles"
+	"github.com/byShadow64/volna/internal/strictjson"
 )
 
 type Panel struct {
@@ -77,7 +76,7 @@ func (p *Panel) Serve(in io.Reader, out io.Writer, closeProxy func() error) erro
 	return errors.Join(err, enc.Encode(ack))
 }
 
-const maxCommand = 1024
+const maxCommand = strictjson.MaxBytes
 
 func (p *Panel) read(in io.Reader, enc *json.Encoder) (bool, error) {
 	// Allow a UTF-8 byte order mark on the first line and Windows CRLF.
@@ -123,46 +122,10 @@ func (p *Panel) read(in io.Reader, enc *json.Encoder) (bool, error) {
 
 func decode(line []byte) (app.Request, error) {
 	var req app.Request
-	dec := json.NewDecoder(bytes.NewReader(line))
-	dec.DisallowUnknownFields()
-	if len(line) > maxCommand || !utf8.Valid(line) || dec.Decode(&req) != nil || req.Action == "" ||
-		dec.Decode(new(any)) != io.EOF || !uniqueKeys(json.NewDecoder(bytes.NewReader(line))) {
+	if !strictjson.Decode(line, &req) || req.Action == "" {
 		return app.Request{}, errors.New("Неверный формат команды")
 	}
 	return req, nil
-}
-
-// A struct decoder silently overwrites duplicate fields and merges repeated
-// maps. Check the already validated record before dispatching any command,
-// including quit. Compare decoded keys using the decoder's case folding.
-func uniqueKeys(dec *json.Decoder) bool {
-	token, err := dec.Token()
-	if err != nil {
-		return false
-	}
-	switch token {
-	case json.Delim('{'):
-		seen := make(map[string]bool)
-		for dec.More() {
-			key, err := dec.Token()
-			name, ok := key.(string)
-			name = strings.ToUpper(name)
-			if err != nil || !ok || seen[name] || !uniqueKeys(dec) {
-				return false
-			}
-			seen[name] = true
-		}
-	case json.Delim('['):
-		for dec.More() {
-			if !uniqueKeys(dec) {
-				return false
-			}
-		}
-	default:
-		return true
-	}
-	_, err = dec.Token()
-	return err == nil
 }
 
 func (p *Panel) action(req app.Request) error {
