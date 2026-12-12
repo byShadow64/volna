@@ -26,6 +26,80 @@ function Test-NetworkKey([type]$Owner) {
     }
 }
 
+# Exercise the exact one-shot DPAPI record used across an installer restart.
+# Validate both a generated system choice and its rejection by the live core
+# when one of the selected routes belongs to browser mode.
+function Test-RestartChoice([object]$Desktop) {
+    $type = $Desktop.GetType()
+    $flags = [Reflection.BindingFlags]'NonPublic, Instance'
+    $static = [Reflection.BindingFlags]'NonPublic, Static'
+    $save = $type.GetMethod('SaveRestartChoice', $flags)
+    $read = $type.GetMethod('ReadRestartChoice', $flags)
+    $version = $type.GetField('state',$flags).GetValue($Desktop).version
+    $name = $type.GetMethod('RestartKey',$static).Invoke($null, @($version))
+    $path = $type.GetField('UpdateSettings',$static).GetRawConstantValue() + '\Updates'
+    $plan = $type.GetField('plan', $flags)
+    $original = $plan.GetValue($Desktop)
+    $selected = $type.GetMethod('Selected', $flags).Invoke($Desktop, $null)
+    $browser = $type.GetField('browser',$flags).GetValue($Desktop)
+    $profile = (Get-UiElement 'Profile').SelectedItem.id
+    $choose = $type.GetMethod('Choose', $flags)
+    $select = $type.GetMethod('SelectServices', $flags)
+    $timer = $type.GetField('timer', $flags).GetValue($Desktop)
+    $generation = $type.GetField('generation', $flags)
+    $json = [System.Web.Script.Serialization.JavaScriptSerializer]::new()
+    $record = '{"profile":"smart-system","services":["youtube","discord","site:example.org"],"routes":{"youtube":"split","discord":"direct","site:example.org":"reverse"}}'
+    $choice = $json.Deserialize($record, $plan.FieldType)
+    $settings = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($path, $true)
+    $created = $null -eq $settings
+    if ($created) { $settings = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($path) }
+    $previous = $settings.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    if ($null -ne $previous) { $kind = $settings.GetValueKind($name) }
+    try {
+        $timer.Stop()
+        $generation.SetValue($Desktop, [int]($generation.GetValue($Desktop) + 1))
+        $plan.SetValue($Desktop, $choice)
+        $select.Invoke($Desktop, (,$choice.services))
+        $choose.Invoke($Desktop, @($false, $choice.profile))
+        foreach ($valid in $true, $false) {
+            if (!$valid) { $choice.routes['site:example.org'] = 'local' }
+            $save.Invoke($Desktop, @($version))
+            $data = $settings.GetValue($name)
+            if ($data -isnot [byte[]] -or [Text.Encoding]::UTF8.GetString($data).Contains('example.org')) {
+                throw 'Missing or unprotected restart choice.'
+            }
+            $task = $read.Invoke($Desktop, $null)
+            Wait-UiCondition { $task.IsCompleted } 'restart choice validation'
+            $result = $task.GetAwaiter().GetResult()
+            if ($null -ne $settings.GetValue($name) -or ($null -ne $result) -ne $valid) {
+                throw 'Restart choice was retained or validation returned the wrong outcome.'
+            }
+            if ($valid -and ($result.profile -ne $choice.profile -or (Compare-Object $result.services $choice.services) -or
+                $result.routes.Count -ne 3 -or $result.routes['site:example.org'] -ne 'reverse' -or
+                $result.routes['youtube'] -ne 'split' -or $result.routes['discord'] -ne 'direct')) {
+                throw 'Updated app lost a saved system choice, custom domain or per-service routes.'
+            }
+        }
+        $query = $type.GetMethod('Send',$flags).Invoke($Desktop, @('state', $false))
+        Wait-UiCondition { $query.IsCompleted } 'idle state after restart validation'
+        $idle = $query.GetAwaiter().GetResult().state
+        if (!$idle -or $idle.active -or $idle.busy -or $idle.dns -or $idle.pac -or $idle.autoManaged) {
+            throw 'Restoring a choice changed the running profile or DNS.'
+        }
+    } finally {
+        if ($null -eq $previous) { $settings.DeleteValue($name, $false) }
+        else { $settings.SetValue($name, $previous, $kind) }
+        $remove = $created -and !$settings.ValueCount -and !$settings.SubKeyCount
+        $settings.Dispose()
+        if ($remove) { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($path, $false) }
+        $plan.SetValue($Desktop, $original)
+        $select.Invoke($Desktop, (,$selected))
+        $choose.Invoke($Desktop, @($browser, $profile))
+        $type.GetMethod('Schedule',$flags).Invoke($Desktop,$null)
+    }
+    Write-Host 'One-shot system restart choice, custom domain and live core validation passed with no profile enabled.'
+}
+
 # Run on an idle Overview. The only live profile is a loopback browser PAC
 # with automatic checks off. No website, DNS service or Windows route is used.
 function Test-Health([object]$Desktop) {
@@ -55,6 +129,7 @@ function Test-Health([object]$Desktop) {
         $attempts.Count -or $health.IsEnabled) { throw 'Health test requires an idle desktop.' }
 
     Test-NetworkKey $type
+    Test-RestartChoice $Desktop
     $started = $false
     try {
         $watch.IsChecked = $true

@@ -35,6 +35,95 @@ function Assert-Unchanged {
     }
 }
 
+# The latest published version can predate the startup acknowledgement.
+# Exercise that protocol offline with the staged build on both sides, before
+# the live GitHub test. A separate standard-user process owns both the WPF
+# assembly mapping and the event used by the installer.
+function Test-StartupHandshake {
+    $ErrorActionPreference = 'Stop'
+    $result = Join-Path $PSScriptRoot 'probe.result'
+    $phase = 'permissions'
+    try {
+        $user = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+        if ($user.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Elevated.' }
+        Add-Type -AssemblyName WindowsBase, PresentationCore, PresentationFramework
+        $phase = 'local images'
+        $guiPath = Join-Path $PSScriptRoot 'Volna.exe'
+        $corePath = Join-Path $PSScriptRoot 'app\Volna.Core.exe'
+        $setupPath = Join-Path $PSScriptRoot 'app\Volna.Setup.exe'
+        $source = [Reflection.Assembly]::LoadFile($guiPath)
+        $hidden = [Reflection.BindingFlags]'Static,NonPublic'
+        $version = $source.GetName().Version
+        $model = $source.GetType('Volna.UpdatePayload', $true)
+        $payload = [Activator]::CreateInstance($model, $true)
+        $payload.Version = $version.ToString(3)
+        $payload.Desktop = [IO.File]::ReadAllBytes($guiPath)
+        $payload.Core = [IO.File]::ReadAllBytes($corePath)
+        $coreHash = (Get-FileHash -LiteralPath $corePath).Hash
+        $phase = 'installer extraction'
+        $files = $source.GetType('Volna.UpdateFiles', $true)
+        $embedded = $source.GetType('Volna.Desktop', $true).GetMethod('EmbeddedSetup', $hidden).Invoke($null, $null)
+        $files.GetMethod('EnsureSetup', $hidden).Invoke($null, @($PSScriptRoot, $embedded, $null))
+        $worker = [Reflection.Assembly]::LoadFile($setupPath)
+        $launch = $worker.GetType('Volna.Desktop', $true).GetMethod('RestartAndConfirm', $hidden)
+        $confirm = [Func[string,bool]]{
+            param([string]$nonce)
+            return $launch.Invoke($null, @($version.ToString(3), $true, $nonce, $true))
+        }
+        $phase = 'WPF startup, core handshake and new installer'
+        $files.GetMethod('InstallAndConfirm', $hidden).Invoke($null, @($PSScriptRoot, $payload,
+            $version.ToString(), $coreHash, $confirm, $true))
+        $phase = 'installer verification'
+        $files.GetMethod('EnsureSetup', $hidden).Invoke($null, @($PSScriptRoot, $embedded, $null))
+        [IO.File]::WriteAllText($result, 'healthy')
+    } catch {
+        $cause = $_.Exception.GetBaseException()
+        [IO.File]::WriteAllText($result, "Failure during $phase ($($cause.GetType().Name)).")
+    }
+}
+
+function Invoke-StartupHandshake {
+    $folder = Join-Path $root 'probe'
+    $pilot = Join-Path $folder 'probe.ps1'
+    $result = Join-Path $folder 'probe.result'
+    $uiPath = Join-Path $folder 'Volna.exe'
+    $backendPath = Join-Path $folder 'app\Volna.Core.exe'
+    $null = [IO.Directory]::CreateDirectory((Join-Path $folder 'app'))
+    [IO.File]::Copy($exe, $uiPath)
+    [IO.File]::Copy($core, $backendPath)
+    [IO.File]::WriteAllText($pilot, ${function:Test-StartupHandshake}.ToString())
+    $info = [Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\runas.exe'))
+    $info.Arguments = '/trustlevel:0x20000 "\"{0}\powershell.exe\" -NoLogo -NoProfile -NonInteractive -STA -File \"{1}\""' -f $PSHOME, $pilot
+    $info.WorkingDirectory = $folder
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    try {
+        $launcher = [Diagnostics.Process]::Start($info)
+        if (!$launcher.WaitForExit(10000) -or $launcher.ExitCode -ne 0) { throw 'Basic User probe failed.' }
+        for ($i = 0; $i -lt 200 -and ![IO.File]::Exists($result); $i++) { Start-Sleep -Milliseconds 200 }
+        if (![IO.File]::Exists($result)) { throw 'The offline startup probe timed out.' }
+        $message = [IO.File]::ReadAllText($result)
+        if ($message -ne 'healthy') { throw $message }
+        # The new desktop retries scoped cleanup once live mappings close.
+        $marker = Join-Path $folder '.volna-update.receipt'
+        for ($i = 0; $i -lt 90 -and [IO.File]::Exists($marker); $i++) { Start-Sleep -Milliseconds 250 }
+        $active = @(Get-Process Volna, Volna.Core -ErrorAction SilentlyContinue | Where-Object { $_.Path -in $uiPath, $backendPath })
+        if ($active.Count -ne 2 -or [IO.File]::Exists($marker) -or
+            [IO.Directory]::GetFiles((Join-Path $folder 'app'), 'Volna.Setup.exe*').Count -ne 1 -or
+            [IO.Directory]::GetFiles($folder, '*.bak').Count -ne 0) {
+            throw 'The offline upgrade left an unhealthy app or obsolete installation files.'
+        }
+        Write-Host 'Offline WPF, core and installer startup acknowledgement and cleanup passed.'
+    } finally {
+        foreach ($process in Get-Process Volna, Volna.Core -ErrorAction SilentlyContinue) {
+            if ($process.Path -in $uiPath, $backendPath -and !$process.HasExited) {
+                $process.Kill()
+                $null = $process.WaitForExit(5000)
+            }
+        }
+    }
+}
+
 # Keep the WPF assembly mapped only in the child. The parent can still recover
 # the preferences and test directory if a modal error blocks the dispatcher.
 if ($UiRun) {
@@ -208,6 +297,7 @@ try {
         $value = if ($name -eq 'AutoUpdate') { 0 } else { 1 }
         $key.SetValue($name, $value, [Microsoft.Win32.RegistryValueKind]::DWord)
     }
+    Invoke-StartupHandshake
     $info = [Diagnostics.ProcessStartInfo]::new("$PSHOME\powershell.exe")
     $info.Arguments = '-NoLogo -NoProfile -NonInteractive -STA -File "{0}" -UiRun {1}' -f $PSCommandPath, $id
     $info.WorkingDirectory = $root

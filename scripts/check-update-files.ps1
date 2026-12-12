@@ -227,9 +227,9 @@ function Test-UpdateFiles([Reflection.Assembly]$Assembly) {
             param([string]$nonce)
             $scenario.Entered = $true
             if ($scenario.Step -eq 'before') { return $false }
-            $finishSetup.Invoke($null, @($root.PSObject.BaseObject, $nonce, $nextSetup))
+            $null = $finishSetup.Invoke($null, @($root.PSObject.BaseObject, $nonce, $nextSetup))
             if ($scenario.Step -eq 'locked') { $scenario.Lock = [IO.File]::OpenRead($setup) }
-            return $scenario.Step -eq 'healthy'
+            return ($scenario.Step -eq 'healthy')
         }
         foreach ($step in 'before','after','locked','healthy') {
             $scenario.Step = $step

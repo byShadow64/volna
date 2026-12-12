@@ -165,7 +165,9 @@ namespace Volna
                 throw new InvalidDataException(English.T("Проверьте версию файлов приложения и распакуйте архив целиком."));
             Show("Rights", state.supported);
             MakeDns();
-            var initial = state.active ?? state.Initial;
+            var restored = updated ? await ReadRestartChoice() : null;
+            if (closing) return;
+            var initial = state.active ?? restored ?? state.Initial;
             plan = initial.routes != null ? initial : state.plan;
             LoadSurvey(initial.services);
             SelectServices(initial.services);
@@ -297,6 +299,7 @@ namespace Volna
             args.Cancel = true;
             if (closing) return;
             if (!preparingElevation && state != null && !disconnected && !ConfirmClose()) return;
+            if (restartAfterUpdate || deferredOffer) SaveRestartChoice(manualOffer);
             closing = true;
             StopAiWindow();
             DisposeTray();

@@ -249,3 +249,22 @@ func TestValidateSiteIsReadOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestRestartChoiceDoesNotActivate(t *testing.T) {
+	p := testPanel(nil)
+	defer p.Controller.Close()
+	r := app.Request{Action: "validate-selection", Selection: profiles.Selection{
+		Profile: "smart-system", Services: []string{"youtube", "discord"},
+		Routes: map[string]string{"youtube": "split", "discord": "direct"},
+	}}
+	if err := p.action(r); err != nil {
+		t.Fatal(err)
+	}
+	r.Routes["youtube"] = "unknown"
+	if err := p.action(r); err == nil {
+		t.Fatal("accepted obsolete route")
+	}
+	if v := p.view(); v.Active != nil || v.Busy != "" || v.PAC != "" || v.DNS != nil {
+		t.Fatal("selection validation changed the connection")
+	}
+}

@@ -135,6 +135,8 @@ func (p *Panel) action(req app.Request) error {
 			p.english = req.Action == "state-en"
 		}
 		return nil
+	case "validate-selection":
+		return req.Selection.Validate()
 	case "validate-site":
 		if len(req.Services) != 1 || profiles.CustomHost(req.Services[0]) == "" {
 			return errors.New("Укажите отдельный общедоступный сайт вне встроенного каталога")
