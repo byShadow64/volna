@@ -1,6 +1,6 @@
 # Exercise the old WPF entry point and its real in-place update on a disposable
 # GitHub Windows runner. Run with Windows PowerShell 5.1, without a GitHub token.
-param([ValidateSet('0.2.4', '0.2.5')][string]$FromVersion = '0.2.4', [switch]$Worker)
+param([ValidateSet('0.2.4', '0.2.5', '0.2.6')][string]$FromVersion = '0.2.4', [switch]$Worker)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -13,11 +13,16 @@ if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-host
 $pins = @{
     '0.2.4' = '18e6a1ee1fe1cdc495e734e160ef9b3fb5ae11d21eb9884e62e05b9ce1e8e05b'
     '0.2.5' = 'a1b43a8c83adda0ae2e2d5dff989868a0073b7995c7da9887438a06c82110b51'
+    '0.2.6' = '86f9a305fb838607feec9900521c4a023ee751be99f5f627f02afbec0a30fead'
 }
+# 0.2.6 shipped --prepare. Only earlier releases need a local test build
+# when explicitly exercising the worker instead of their --update entry point.
+$publishedWorker = $FromVersion -eq '0.2.6'
+$useWorker = $publishedWorker -or $Worker
 $account = $null
 $password = $null
 $created = $false
-$root = if ($Worker) {
+$root = if ($useWorker) {
     Join-Path $env:LOCALAPPDATA ('volna-upgrade-' + [Guid]::NewGuid().ToString('N'))
 } else {
     Join-Path "$env:SystemDrive\" ('Volna-temporary-' + [Guid]::NewGuid().ToString('N'))
@@ -81,7 +86,7 @@ function Show-UpgradeState($process) {
 
 try {
     $stage = 'create the isolated test directory'
-    if ($Worker) {
+    if ($useWorker) {
         $null = New-Item -ItemType Directory -Path $root
     } else {
         # The old core checks token elevation separately from group membership.
@@ -155,13 +160,19 @@ try {
 
     $installed = $FromVersion
     $nonce = 'legacy'
-    if ($Worker) {
+    $build = $assembly
+    if ($useWorker -and !$publishedWorker) {
         $stage = 'stage a test copy of the current updater'
         $installed = '0.0.1'
         Copy-Item -LiteralPath 'dist/Volna.exe' -Destination $exe -Force
         Copy-Item -LiteralPath 'dist/app/Volna.Core.exe' -Destination $core -Force
         $build = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($exe))
         if ($build.GetName().Version.ToString(3) -ne $installed) { throw 'Unexpected test build.' }
+    }
+    if ($useWorker) {
+        $stage = 'record the original executable pair before preparation'
+        $originalExe = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+        $originalCore = (Get-FileHash -LiteralPath $core -Algorithm SHA256).Hash
         $nonce = [Guid]::NewGuid().ToString('N')
     }
 
@@ -213,7 +224,7 @@ try {
     if ($Nonce -eq 'legacy') { Start-Sleep -Seconds 180 }
 } catch { [IO.File]::WriteAllText($ack, 'refused') }
 '@)
-    if ($Worker) {
+    if ($useWorker) {
         $info = [Diagnostics.ProcessStartInfo]::new()
         $info.FileName = Join-Path $env:SystemRoot 'System32\runas.exe'
         $info.Arguments = '/trustlevel:0x20000 "\"{0}\powershell.exe\" -NoLogo -NoProfile -NonInteractive -File \"{1}\" {2} {3}"' -f $PSHOME, $launcher, $key, $nonce
@@ -242,7 +253,7 @@ try {
     if ($old.MainModule.FileName -ne $exe) { throw 'Unexpected source process.' }
     Write-Host "Started the v$installed WPF updater without administrator rights."
 
-    if ($Worker) {
+    if ($useWorker) {
         $stage = 'connect to the unprivileged update worker'
         $type = $build.GetType('Volna.UpdateLink', $true)
         $link = $type.GetMethod('Connect').Invoke($null, @($nonce))
@@ -251,8 +262,8 @@ try {
             $status = $link.Receive(100000)
             Write-Host "Preparation status $status."
             if ($status -ne 1 -or $old.MainWindowHandle -ne [IntPtr]::Zero -or
-                (Get-FileHash $exe).Hash -ne (Get-FileHash 'dist/Volna.exe').Hash -or
-                (Get-FileHash $core).Hash -ne (Get-FileHash 'dist/app/Volna.Core.exe').Hash) {
+                (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $originalExe -or
+                (Get-FileHash -LiteralPath $core -Algorithm SHA256).Hash -ne $originalCore) {
                 throw 'Preflight changed the installed copy.'
             }
             $stage = 'approve verified package and check worker result'

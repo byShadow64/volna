@@ -1,6 +1,9 @@
 package probe
 
 import (
+	"crypto/tls"
+	"errors"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -9,7 +12,8 @@ import (
 )
 
 func TestAIAndDiscordTargets(t *testing.T) {
-	want := []string{"www.youtube.com", "i.ytimg.com", "discord.com", "cdn.discordapp.com", "chatgpt.com", "claude.ai"}
+	want := []string{"www.youtube.com", "i.ytimg.com", "discord.com", "cdn.discordapp.com",
+		"chatgpt.com", "claude.ai", "gemini.google.com", "aistudio.google.com", "www.perplexity.ai"}
 	hosts := Hosts()
 	if !slices.Equal(hosts, want) {
 		t.Fatal(hosts)
@@ -29,7 +33,7 @@ func TestAIAndDiscordTargets(t *testing.T) {
 		switch req.URL.Host {
 		case "cdn.discordapp.com":
 			return response(200, "image/png", "\x89PNG\r\n\x1a\n"), nil
-		case "discord.com", "chatgpt.com", "claude.ai":
+		case "discord.com", "chatgpt.com", "claude.ai", "gemini.google.com", "aistudio.google.com", "www.perplexity.ai":
 			if req.URL.Path != "/" {
 				t.Error(req.URL.Path)
 			}
@@ -42,11 +46,15 @@ func TestAIAndDiscordTargets(t *testing.T) {
 		}
 	})
 	report := run(t.Context(), []string{"ai", "discord", "ai"}, 2, transport)
-	if report.Total != 4 || report.Passed != 4 || calls.Load() != 8 {
+	if report.Total != 7 || report.Passed != 7 || calls.Load() != 14 {
 		t.Fatal(report)
 	}
 	for i, row := range report.Results {
-		if row.Host != want[i+2] || row.Service != targets[i+2].service || row.Successes != 2 {
+		service := "ai"
+		if i < 2 {
+			service = "discord"
+		}
+		if row.Host != want[i+2] || row.Service != service || row.Successes != 2 {
 			t.Fatal(row)
 		}
 	}
@@ -75,7 +83,7 @@ func TestAIInterruptionDiagnostics(t *testing.T) {
 		{"challenge", 200, "<title>Just a moment...</title>", "", "challenge"},
 		{"challengeText", 200, "<p>Verify you are <b>human</b></p>", "", "challenge"},
 		{"challengeHeader", 403, "private", "", "challenge"},
-		{"regional", 200, "<p>Claude is not available in your country</p>", "", "blocked"},
+		{"regional", 200, "<p>Claude is not available in your country</p>", "", "region"},
 		{"portal", 200, "<title>Sign in to the network</title>", "", "portal"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -97,7 +105,7 @@ func TestAIInterruptionDiagnostics(t *testing.T) {
 				return resp, nil
 			})
 			report := run(t.Context(), []string{"ai"}, 1, transport)
-			if calls.Load() != 2 || report.Total != 2 || report.Results[0].Problem != "login" ||
+			if calls.Load() != 5 || report.Total != 5 || report.Results[0].Problem != "login" ||
 				report.Results[1].Problem != tc.code || report.Results[1].OK != (tc.code == "") {
 				t.Fatal(report)
 			}
@@ -107,5 +115,127 @@ func TestAIInterruptionDiagnostics(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAISeparatesOriginAndConnectionFailures(t *testing.T) {
+	var calls atomic.Int32
+	transport := roundTrip(func(req *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		switch req.URL.Host {
+		case "chatgpt.com":
+			return response(403, "application/json", `{"error":{"code":"unsupported_country_region_territory","message":"private"}}`), nil
+		case "claude.ai":
+			return nil, &tls.CertificateVerificationError{Err: errors.New("private")}
+		case "gemini.google.com":
+			resp := response(302, "", "")
+			resp.Header.Set("Location", "https://accounts.google.com/ServiceLogin?continue=private")
+			return resp, nil
+		case "aistudio.google.com":
+			return response(403, "text/html", "<title>403 Forbidden</title>private"), nil
+		case "www.perplexity.ai":
+			return response(403, "text/html", "<title>Just a moment...</title>private"), nil
+		default:
+			t.Errorf("unexpected follow-up request to %s", req.URL.Host)
+			return response(200, "text/html", "<title>Home</title>"), nil
+		}
+	})
+	got := run(t.Context(), []string{"ai"}, 3, transport)
+	if got.Passed != 0 || got.Total != 5 || got.MedianMs != 0 || calls.Load() != 15 {
+		t.Fatal(got)
+	}
+	for i, code := range []string{"region", "tls", "login", "http_403", "challenge"} {
+		r := got.Results[i]
+		if r.Problem != code || r.Service != "ai" || r.Host != Hosts()[4+i] || r.OK ||
+			r.Successes != 0 || r.Attempts != 3 || strings.Contains(r.Detail, "private") {
+			t.Fatalf("want %s, got %+v", code, r)
+		}
+	}
+}
+
+func TestAIRedirectAllowlist(t *testing.T) {
+	for _, tc := range []struct {
+		location, google, other string
+	}{
+		{"https://accounts.google.com/ServiceLogin?continue=private", "login", "http_302"},
+		{"https://accounts.google.com:443/v3/signin/identifier?flow=private", "login", "http_302"},
+		{"//ACCOUNTS.GOOGLE.COM/signin/v2/identifier", "login", "http_302"},
+		{"https://www.google.com/sorry/index?continue=private", "challenge", "http_302"},
+		{"https://accounts.google.com:8443/ServiceLogin", "http_302", "http_302"},
+		{"https://accounts.google.com.other.invalid/ServiceLogin", "http_302", "http_302"},
+		{"https://private@accounts.google.com/ServiceLogin", "http_302", "http_302"},
+		{"http://accounts.google.com/ServiceLogin", "http_302", "http_302"},
+		{"https://accounts.google.com/other?next=/ServiceLogin", "http_302", "http_302"},
+		{"/sign-in?next=private", "login", "login"},
+		{"/auth/error?error=unsupported_country&state=private", "region", "region"},
+		{"https://other.invalid/auth/error?error=unsupported_country", "http_302", "http_302"},
+	} {
+		var calls atomic.Int32
+		got := run(t.Context(), []string{"ai"}, 1, roundTrip(func(*http.Request) (*http.Response, error) {
+			calls.Add(1)
+			resp := response(302, "text/html", "")
+			resp.Header.Set("Location", tc.location)
+			return resp, nil
+		}))
+		if calls.Load() != 5 || got.Total != 5 || got.Passed != 0 {
+			t.Fatalf("redirect followed or accepted: %+v", got)
+		}
+		for _, row := range got.Results {
+			want := tc.other
+			if row.Host == "gemini.google.com" || row.Host == "aistudio.google.com" {
+				want = tc.google
+			}
+			if row.Problem != want || strings.Contains(row.Detail, "private") {
+				t.Errorf("%s: want %s, got %+v", tc.location, want, row)
+			}
+		}
+	}
+}
+
+func TestAIRegionalAndAccountNotices(t *testing.T) {
+	for _, tc := range []struct {
+		status           int
+		kind, body, code string
+	}{
+		{200, "text/html", "<title>Gemini</title>Gemini isn’t currently available in your country.", "region"},
+		{403, "text/html", "<title>Access denied</title><p>AI Studio is not supported in your region.</p>", "region"},
+		{403, "text/html", "<title>Unsupported country</title>private", "region"},
+		{403, "text/plain", "unsupported_country_region_territory", "region"},
+		{403, "text/plain", "Unsupported country code for phone number", "http_403"},
+		{451, "text/plain", "Сервис недоступен в вашем регионе.", "region"},
+		{403, "application/json; charset=utf-8", `{"error":{"code":"unsupported_country_region_territory"}}`, "region"},
+		{400, "application/json", `{"error":{"code":400,"message":"User location is not supported for the API use."}}`, "region"},
+		{200, "application/json", `{"error":"unsupported_region"}`, "region"},
+		{403, "application/json", `{"error":{"message":"Access denied"},"debug":"unsupported_country"}`, "http_403"},
+		{403, "application/json", `{"error":{"code":"unsupported_country"`, "http_403"},
+		{403, "text/html", "<script>const text='not available in your country'</script>", "http_403"},
+		{451, "text/plain", "Unavailable for legal reasons", "http_451"},
+		{200, "text/html", "<p>Perplexity</p><button>Sign in</button>", ""},
+		{200, "text/html", "<title>Sign in to Perplexity</title>", "login"},
+		{200, "text/html", "<title>Sign in - Google Accounts</title>", "login"},
+		{200, "text/html", "<title>Gemini</title><script>location='unsupported_country'</script>", ""},
+		{503, "text/html", "<title>Just a moment...</title>", "challenge"},
+		{403, "text/html", "<p>Complete the CAPTCHA to continue.</p>", "challenge"},
+	} {
+		client := &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+			return response(tc.status, tc.kind, tc.body), nil
+		})}
+		got := check(t.Context(), client, targets[6])
+		if got.code != tc.code || (tc.code == "region" && got.text != "Сервис недоступен в вашем регионе") {
+			t.Errorf("status %d and %q: want %s, got %v", tc.status, tc.body, tc.code, got)
+		}
+	}
+}
+
+func TestAIDenialReadIsBounded(t *testing.T) {
+	body := strings.NewReader(strings.Repeat("x", 2048) + " not available in your region")
+	size := body.Len()
+	client := &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+		resp := response(403, "text/html", "")
+		resp.Body = io.NopCloser(body)
+		return resp, nil
+	})}
+	if got := check(t.Context(), client, targets[6]); got.code != "http_403" || size-body.Len() != 512 {
+		t.Fatalf("read %d bytes, issue %v", size-body.Len(), got)
 	}
 }

@@ -29,7 +29,7 @@ func networkRequest(scope string, categories ...string) Request {
 func networkPlan(_ context.Context, choices map[string]string) (catalog.Plan, error) {
 	p := make(catalog.Plan)
 	for id := range choices {
-		p[id] = catalog.Result{Provider: "cloudflare", Backup: "quad9", Passed: 4, Total: 4, Ms: 14}
+		p[id] = catalog.Result{Provider: "cloudflare", Backup: "quad9", Passed: catalog.OptimizeTotal(id), Total: catalog.OptimizeTotal(id), Ms: 14}
 	}
 	return p, nil
 }

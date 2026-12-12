@@ -19,7 +19,7 @@ type Category struct {
 	Name     string   `json:"name"`
 	Examples string   `json:"examples"`
 	Domains  []string `json:"domains"`
-	samples  [2]string
+	samples  []string
 }
 
 // A category owns each listed hostname and its subdomains. Keep shared parent
@@ -27,20 +27,20 @@ type Category struct {
 var Categories = []Category{
 	{
 		ID: "ai", Name: "Искусственный интеллект",
-		Examples: "ChatGPT, OpenAI, Claude, Gemini, Perplexity",
+		Examples: "ChatGPT, OpenAI, Claude, Gemini, AI Studio, Perplexity",
 		Domains:  (profiles.Selection{Services: []string{"ai"}}).Domains(),
-		samples:  [2]string{"chatgpt.com", "claude.ai"},
+		samples:  []string{"chatgpt.com", "claude.ai", "gemini.google.com", "aistudio.google.com", "www.perplexity.ai"},
 	},
 	{
 		ID: "video", Name: "Видео", Examples: "YouTube, YouTube Music",
 		Domains: (profiles.Selection{Services: []string{"youtube"}}).Domains(),
-		samples: [2]string{"www.youtube.com", "i.ytimg.com"},
+		samples: []string{"www.youtube.com", "i.ytimg.com"},
 	},
 	{
 		ID: "chat", Name: "Общение", Examples: "Discord, Telegram",
 		Domains: append((profiles.Selection{Services: []string{"discord"}}).Domains(),
 			"telegram.org", "telegram.me", "t.me", "telegram-cdn.org"),
-		samples: [2]string{"discord.com", "web.telegram.org"},
+		samples: []string{"discord.com", "web.telegram.org"},
 	},
 	{
 		ID: "dev", Name: "Разработка", Examples: "GitHub, GitLab, npm, PyPI",
@@ -48,7 +48,7 @@ var Categories = []Category{
 			"github.com", "githubassets.com", "githubusercontent.com", "gitlab.com",
 			"npmjs.com", "npmjs.org", "pypi.org", "files.pythonhosted.org",
 		},
-		samples: [2]string{"github.com", "gitlab.com"},
+		samples: []string{"github.com", "gitlab.com"},
 	},
 	{
 		ID: "games", Name: "Игры", Examples: "Steam, Epic Games, GOG",
@@ -56,7 +56,7 @@ var Categories = []Category{
 			"steampowered.com", "steamcommunity.com", "steamstatic.com", "steamcontent.com",
 			"epicgames.com", "gog.com",
 		},
-		samples: [2]string{"store.steampowered.com", "store.epicgames.com"},
+		samples: []string{"store.steampowered.com", "store.epicgames.com"},
 	},
 }
 

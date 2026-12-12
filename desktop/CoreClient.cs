@@ -21,14 +21,18 @@ namespace Volna
         private readonly SemaphoreSlim serial = new SemaphoreSlim(1, 1);
         private readonly object closeLock = new object();
         private readonly Process child;
+        private readonly bool aiOnly;
         private readonly Stream input;
         private readonly StreamReader output;
         private readonly Task<string> diagnostic;
         private volatile Task<bool> closing;
         private string failure;
 
-        public CoreClient()
+        public CoreClient() : this(false) { }
+
+        internal CoreClient(bool aiWindow)
         {
+            aiOnly = aiWindow;
             string root = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
             string dir = Path.Combine(root, "app");
             string exe = Path.Combine(dir, "Volna.Core.exe");
@@ -50,6 +54,7 @@ namespace Volna
                     child = Process.Start(new ProcessStartInfo
                     {
                         FileName = exe,
+                        Arguments = aiWindow ? "--ai-window" : "",
                         WorkingDirectory = dir,
                         UseShellExecute = false,
                         CreateNoWindow = true,
@@ -162,6 +167,12 @@ namespace Volna
 
             failure = await FinishAsync().ConfigureAwait(false) ?? reason;
             throw new InvalidOperationException(failure);
+        }
+
+        internal void CancelAi()
+        {
+            if (!aiOnly) return;
+            try { input.Close(); } catch (IOException) { }
         }
 
         public Task<bool> CloseAsync()

@@ -110,11 +110,11 @@ var englishFormats = []struct {
 
 var profileResults = map[string]string{
 	"Профиль без изменений.": "Profile unchanged.",
-	"Нет стабильного результата. Проверьте сеть и DNS. Настройки сохранены без изменений.": "Results were inconsistent. Check your connection and DNS. Settings are unchanged.",
-	"Профили не дали устойчивого выигрыша. Оставили прежние настройки.":                    "No profile showed a consistent improvement. Previous settings are unchanged.",
-	"Повторный тест не подтвердил улучшение. Вернули прежние настройки.":                   "The follow-up test did not confirm an improvement. Previous settings restored.",
-	"Стратегия включена, но записать настройки на диск не удалось.":                        "The strategy is active, but the settings could not be saved.",
-	"Автонастройка завершена. Проверенная стратегия включена и сохранена.":                 "Auto-tune complete. The verified strategy is active and saved.",
+	"Не удалось подтвердить доступ к сайтам. Настройки сохранены без изменений.": "Site access could not be confirmed. Settings are unchanged.",
+	"Профили не дали устойчивого выигрыша. Оставили прежние настройки.":          "No profile showed a consistent improvement. Previous settings are unchanged.",
+	"Повторный тест не подтвердил улучшение. Вернули прежние настройки.":         "The follow-up test did not confirm an improvement. Previous settings restored.",
+	"Стратегия включена, но записать настройки на диск не удалось.":              "The strategy is active, but the settings could not be saved.",
+	"Автонастройка завершена. Проверенная стратегия включена и сохранена.":       "Auto-tune complete. The verified strategy is active and saved.",
 }
 
 var englishText = map[string]string{
@@ -262,16 +262,21 @@ var englishText = map[string]string{
 	"Прокси не установил соединение (CONNECT 502)": "Proxy could not connect (CONNECT 502)",
 	"Проверка отменена":                            "Check canceled",
 	"Время ожидания истекло":                       "Request timed out",
-	"Ошибка DNS":                         "DNS error",
-	"Ошибка сертификата TLS":             "TLS certificate error",
-	"Ошибка соединения":                  "Connection error",
-	"Возможно, требуется вход в сеть":    "Network sign-in may be required",
-	"Возможно, доступ к сайту ограничен": "Access to the site may be restricted",
-	"Неожиданный формат страницы":        "Unexpected page format",
-	"Ошибка адреса":                      "Invalid address",
-	"Неожиданный тип ответа":             "Unexpected response type",
-	"Пустой ответ":                       "Empty response",
-	"Неожиданный формат изображения":     "Unexpected image format",
+	"Ошибка DNS":                      "DNS error",
+	"Ошибка сертификата TLS":          "TLS certificate error",
+	"Ошибка соединения":               "Connection error",
+	"Возможно, требуется вход в сеть": "Network sign-in may be required",
+	"Для прямого подключения к ИИ нужна отдельная локальная служба": "A dedicated local service is required for direct AI access.",
+	"Проверьте адрес сервиса ИИ и версию IP":                        "Check the AI site address and IP version.",
+	"Не выбраны сервисы ИИ":                                         "No AI sites selected.",
+	"Для сайта задан прокси. Прямая проверка пропущена.":            "A proxy is configured for this site. Skipped the direct check.",
+	"Сервис недоступен в вашем регионе":                             "This service is unavailable in your region.",
+	"Возможно, доступ к сайту ограничен":                            "Access to the site may be restricted",
+	"Неожиданный формат страницы":                                   "Unexpected page format",
+	"Ошибка адреса":                  "Invalid address",
+	"Неожиданный тип ответа":         "Unexpected response type",
+	"Пустой ответ":                   "Empty response",
+	"Неожиданный формат изображения": "Unexpected image format",
 
 	// Installation, system permissions and the engine lifecycle.
 	"Откройте Волну через Volna.exe":                              "Open Volna using Volna.exe.",

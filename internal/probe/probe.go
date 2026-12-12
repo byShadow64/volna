@@ -39,6 +39,11 @@ type endpoint struct {
 	service, host, path, mediaType string
 }
 
+const (
+	prefixLimit  = 512
+	probeTimeout = 4 * time.Second
+)
+
 var targets = []endpoint{
 	{"youtube", "www.youtube.com", "/", "text/html"},
 	{"youtube", "i.ytimg.com", "/vi/M7lc1UVf-VE/default.jpg", "image/jpeg"},
@@ -46,6 +51,9 @@ var targets = []endpoint{
 	{"discord", "cdn.discordapp.com", "/embed/avatars/0.png", "image/png"},
 	{"ai", "chatgpt.com", "/", "text/html"},
 	{"ai", "claude.ai", "/", "text/html"},
+	{"ai", "gemini.google.com", "/", "text/html"},
+	{"ai", "aistudio.google.com", "/", "text/html"},
+	{"ai", "www.perplexity.ai", "/", "text/html"},
 }
 
 // Hosts returns a copy in report order for the environment proxy check.
@@ -125,14 +133,18 @@ func transportFor(selectProxy func(*http.Request) (*url.URL, error)) *http.Trans
 	}
 }
 
-func run(ctx context.Context, services []string, rounds int, transport http.RoundTripper) Report {
-	client := &http.Client{
+func probeClient(transport http.RoundTripper) *http.Client {
+	return &http.Client{
 		Transport: transport,
-		Timeout:   4 * time.Second,
+		Timeout:   probeTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
+}
+
+func run(ctx context.Context, services []string, rounds int, transport http.RoundTripper) Report {
+	client := probeClient(transport)
 	var selected []endpoint
 	for _, target := range targets {
 		if slices.Contains(services, target.service) {
@@ -145,13 +157,17 @@ func run(ctx context.Context, services []string, rounds int, transport http.Roun
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			rows[i] = measure(ctx, client, target, min(5, max(1, rounds)))
+			rows[i], _ = measure(ctx, client, target, min(5, max(1, rounds)))
 		}()
 	}
 	wg.Wait()
 	if ctx.Err() != nil {
 		return Report{Results: []Result{}}
 	}
+	return summarize(rows)
+}
+
+func summarize(rows []Result) Report {
 	var good []int
 	for _, row := range rows {
 		if row.OK {
@@ -161,8 +177,9 @@ func run(ctx context.Context, services []string, rounds int, transport http.Roun
 	return Report{Passed: len(good), Total: len(rows), MedianMs: median(good), Results: rows}
 }
 
-func measure(ctx context.Context, client *http.Client, target endpoint, rounds int) Result {
+func measure(ctx context.Context, client *http.Client, target endpoint, rounds int) (Result, []issue) {
 	var times, failed []int
+	var problems []issue
 	var last issue
 	for i := 0; i < rounds && ctx.Err() == nil; i++ {
 		start := time.Now()
@@ -172,6 +189,7 @@ func measure(ctx context.Context, client *http.Client, target endpoint, rounds i
 			times = append(times, ms)
 		} else {
 			failed = append(failed, ms)
+			problems = append(problems, problem)
 			last = problem
 		}
 	}
@@ -194,7 +212,7 @@ func measure(ctx context.Context, client *http.Client, target endpoint, rounds i
 		tail = slices.Max(times)
 	}
 	return Result{Service: target.service, Host: target.host, OK: ok, Ms: ms, Detail: detail, Problem: code,
-		Attempts: len(times) + len(failed), Successes: len(times), TailMs: tail}
+		Attempts: len(times) + len(failed), Successes: len(times), TailMs: tail}, problems
 }
 
 func check(ctx context.Context, client *http.Client, target endpoint) issue {
@@ -207,23 +225,20 @@ func check(ctx context.Context, client *http.Client, target endpoint) issue {
 		return describe(err)
 	}
 	defer resp.Body.Close()
+	kind, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if target.service == "ai" {
-		if strings.EqualFold(resp.Header.Get("Cf-Mitigated"), "challenge") {
-			return challenge
-		}
-		if resp.StatusCode == http.StatusUnauthorized || loginRedirect(req.URL, resp) {
-			return login
+		if denied := aiInterruption(req.URL, resp, kind); denied.code != "" {
+			return denied
 		}
 	}
 	if resp.StatusCode != http.StatusOK {
 		return issue{fmt.Sprintf("http_%d", resp.StatusCode), fmt.Sprintf("HTTP %d", resp.StatusCode)}
 	}
-	kind, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if err != nil || kind != target.mediaType {
 		return issue{"content", "Неожиданный тип ответа"}
 	}
 	// A headers-only response can succeed even on a broken connection.
-	prefix, err := io.ReadAll(io.LimitReader(resp.Body, 512))
+	prefix, err := io.ReadAll(io.LimitReader(resp.Body, prefixLimit))
 	if err != nil {
 		return describe(err)
 	}

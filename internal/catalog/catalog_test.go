@@ -14,9 +14,18 @@ import (
 	"github.com/byShadow64/volna/internal/dnsroute"
 )
 
+var aiSamples = []string{"chatgpt.com", "claude.ai", "gemini.google.com", "aistudio.google.com", "www.perplexity.ai"}
+
+func sampleCount(id string) int {
+	if id == "ai" {
+		return len(aiSamples)
+	}
+	return 2
+}
+
 func TestCategoryScope(t *testing.T) {
 	plan := Plan{"ai": {Provider: "quad9"}, "chat": {Provider: "google"}, "video": {Provider: "auto"}}
-	for _, host := range []string{"chatgpt.com", "API.OPENAI.COM.", "claude.ai", "gemini.google.com", "www.perplexity.ai"} {
+	for _, host := range append(slices.Clone(aiSamples), "API.OPENAI.COM.") {
 		if plan.Provider(host) != "quad9" {
 			t.Errorf("missing AI service %q", host)
 		}
@@ -46,6 +55,9 @@ func TestCategoryScope(t *testing.T) {
 
 func TestCatalogDisjoint(t *testing.T) {
 	for _, c := range Categories {
+		if len(c.samples) != sampleCount(c.ID) || c.ID == "ai" && !slices.Equal(c.samples, aiSamples) {
+			t.Errorf("unexpected %s samples %v", c.ID, c.samples)
+		}
 		plan := Plan{c.ID: {Provider: "cloudflare"}}
 		for _, sample := range c.samples {
 			if plan.Provider(sample) == "" {
@@ -96,7 +108,7 @@ func TestCoverageThenLatency(t *testing.T) {
 	choices := map[string]string{"ai": "auto", "dev": "quad9"}
 	wantCalls := make(map[string]int)
 	for _, id := range dnsroute.Providers() {
-		wantCalls[id] = 2
+		wantCalls[id] = len(aiSamples)
 	}
 	wantCalls["quad9"] += 2 // Manual development category.
 	var mu sync.Mutex
@@ -109,23 +121,26 @@ func TestCoverageThenLatency(t *testing.T) {
 		mu.Lock()
 		calls[provider]++
 		mu.Unlock()
-		switch host {
-		case "github.com", "gitlab.com":
+		if host == "github.com" || host == "gitlab.com" {
 			if provider != "quad9" {
 				t.Errorf("manual selection sent %s to %s", host, provider)
 			}
 			return time.Millisecond, true
-		case "chatgpt.com", "claude.ai":
+		}
+		if slices.Contains(aiSamples, host) {
 			switch provider {
 			case "google":
-				return time.Millisecond, host == "claude.ai"
+				return time.Millisecond, host != "www.perplexity.ai"
 			case "cloudflare":
 				return 29 * time.Millisecond, true
 			case "quad9":
 				if host == "chatgpt.com" {
 					return 10 * time.Millisecond, true
 				}
-				return 40 * time.Millisecond, true
+				if host == "claude.ai" {
+					return 40 * time.Millisecond, true
+				}
+				return 25 * time.Millisecond, true
 			default:
 				return 35 * time.Millisecond, true
 			}
@@ -134,7 +149,7 @@ func TestCoverageThenLatency(t *testing.T) {
 		return 0, false
 	}
 	plan, err := selectWith(t.Context(), choices, lookup)
-	if err != nil || len(plan) != 2 || plan["ai"] != (Result{Provider: "quad9", Backup: "cloudflare", Passed: 2, Total: 2, Ms: 25}) ||
+	if err != nil || len(plan) != 2 || plan["ai"] != (Result{Provider: "quad9", Backup: "cloudflare", Passed: 5, Total: 5, Ms: 25}) ||
 		plan["dev"].Provider != "quad9" || plan["dev"].Backup != "" || !maps.Equal(calls, wantCalls) {
 		t.Fatal(plan, calls, err)
 	}
@@ -266,7 +281,7 @@ func canceled(ctx context.Context) context.Context {
 func TestBackupPerCategory(t *testing.T) {
 	plan, err := selectWith(t.Context(), map[string]string{"ai": "auto", "chat": "auto", "video": "mullvad"},
 		func(ctx context.Context, provider, host string) (time.Duration, bool) {
-			if host == "chatgpt.com" || host == "claude.ai" {
+			if slices.Contains(aiSamples, host) {
 				switch provider {
 				case "google":
 					return time.Millisecond, host == "claude.ai"

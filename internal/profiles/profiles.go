@@ -52,32 +52,57 @@ func (s Selection) Generated() bool {
 	return s.Profile == SmartBrowser || s.Profile == SmartSystem
 }
 
-// Route returns the regular preset for one service. Missing routes are
-// treated as direct here, but Validate rejects incomplete configurations.
-func (s Selection) Route(service string) string {
-	if !slices.Contains(s.Services, service) {
+// Route resolves a service or one of its fixed AI providers. Existing AI
+// selections have just the "ai" key, which remains the default for all five.
+func (s Selection) Route(id string) string {
+	service := routeService(id)
+	if service == "" || !slices.Contains(s.Services, service) {
 		return "direct"
 	}
 	if !s.Generated() {
 		return s.Profile
 	}
-	if route := s.Routes[service]; route != "" {
+	route, exists := s.Routes[id]
+	if !exists && id != service {
+		route = s.Routes[service]
+	}
+	if route != "" {
 		return route
 	}
 	return "direct"
 }
 
+// HasRoute checks effective routes of selected services only.
+func (s Selection) HasRoute(id string) bool {
+	for _, scope := range scopes {
+		if slices.Contains(s.Services, scope.service) && s.Route(scope.id) == id {
+			return true
+		}
+	}
+	return false
+}
+
+// Routed reports whether any part of the service uses an active preset.
+func (s Selection) Routed(service string) bool {
+	for _, scope := range scopes {
+		if (scope.service == service || scope.id == service) && s.Route(scope.id) != "direct" {
+			return true
+		}
+	}
+	return false
+}
+
 // ValidateServices checks the same fixed set for profiles and browser tabs.
 func ValidateServices(services []string) error {
 	const invalid = "Выберите от одного до трёх разных сервисов"
-	if len(services) == 0 || len(services) > len(serviceDomains) {
+	if len(services) == 0 || len(services) > 3 {
 		return errors.New(invalid)
 	}
 	for i, service := range services {
 		if slices.Contains(services[:i], service) {
 			return errors.New(invalid)
 		}
-		if !slices.ContainsFunc(serviceDomains[:], func(s serviceGroup) bool { return s.id == service }) {
+		if service == "" || routeService(service) != service {
 			return errors.New("Неизвестный сервис")
 		}
 	}
@@ -100,12 +125,17 @@ func (s Selection) Validate() error {
 		}
 		return nil
 	}
-	if len(s.Routes) != len(s.Services) {
-		return errors.New("Укажите по одному маршруту для каждого выбранного сервиса")
+	const missing = "Укажите по одному маршруту для каждого выбранного сервиса"
+	for _, service := range s.Services {
+		if _, ok := s.Routes[service]; !ok {
+			return errors.New(missing)
+		}
 	}
 	active := false
-	for _, service := range s.Services {
-		route := s.Routes[service]
+	for id, route := range s.Routes {
+		if !slices.Contains(s.Services, routeService(id)) {
+			return errors.New(missing)
+		}
 		if route == "direct" {
 			continue
 		}
@@ -124,17 +154,86 @@ func (s Selection) Validate() error {
 // domains like google.com or all of an entire CDN's IP addresses.
 const youtube = "youtube.com,youtube-nocookie.com,youtu.be,ytimg.com,googlevideo.com,youtubei.googleapis.com,youtube.googleapis.com,yt3.ggpht.com"
 const discord = "discord.com,discord.gg,discordapp.com,discordapp.net,discord.media,discordcdn.com,discordstatus.com,discord.gift,dis.gd"
-const ai = "chatgpt.com,openai.com,oaistatic.com,oaiusercontent.com,claude.ai,anthropic.com,gemini.google.com,aistudio.google.com,generativelanguage.googleapis.com,perplexity.ai"
+const openai = "chatgpt.com,openai.com,oaistatic.com,oaiusercontent.com"
+const claude = "claude.ai,anthropic.com"
+const gemini = "gemini.google.com"
+const studio = "aistudio.google.com,generativelanguage.googleapis.com"
+const perplexity = "perplexity.ai"
+const ai = openai + "," + claude + "," + gemini + "," + studio + "," + perplexity
 
-type serviceGroup struct{ id, domains string }
+var scopes = [...]struct{ service, id, probe, domains string }{
+	{"youtube", "youtube", "", youtube},
+	{"discord", "discord", "", discord},
+	{"ai", "ai", "chatgpt.com", openai},
+	{"ai", "ai-claude", "claude.ai", claude},
+	{"ai", "ai-gemini", "gemini.google.com", gemini},
+	{"ai", "ai-studio", "aistudio.google.com", studio},
+	{"ai", "ai-perplexity", "www.perplexity.ai", perplexity},
+}
 
-var serviceDomains = [...]serviceGroup{{"youtube", youtube}, {"discord", discord}, {"ai", ai}}
+func routeService(id string) string {
+	for _, scope := range scopes {
+		if scope.id == id {
+			return scope.service
+		}
+	}
+	return ""
+}
+
+// RouteIDs expands selected services into independently measured routes.
+// The default route always precedes any provider-specific overrides.
+func RouteIDs(services []string) []string {
+	var ids []string
+	for _, service := range services {
+		for _, scope := range scopes {
+			if scope.service == service {
+				ids = append(ids, scope.id)
+			}
+		}
+	}
+	return ids
+}
+
+// AIRoute maps only the exact, fixed AI probe hosts to route keys.
+func AIRoute(host string) string {
+	for _, scope := range scopes {
+		if scope.service == "ai" && scope.probe == host {
+			return scope.id
+		}
+	}
+	return ""
+}
+
+// DomainGroup lists the suffixes sharing one service and preset.
+type DomainGroup struct {
+	Service, Route string
+	Domains        []string
+}
+
+// DomainGroups includes explicit direct routes for PAC exclusions. Coalesce
+// adjacent groups to preserve the original host lists of saved profiles.
+func (s Selection) DomainGroups() []DomainGroup {
+	var groups []DomainGroup
+	for _, scope := range scopes {
+		if !slices.Contains(s.Services, scope.service) {
+			continue
+		}
+		route := s.Route(scope.id)
+		n := len(groups)
+		if n == 0 || groups[n-1].Service != scope.service || groups[n-1].Route != route {
+			groups = append(groups, DomainGroup{Service: scope.service, Route: route})
+		}
+		group := &groups[len(groups)-1]
+		group.Domains = append(group.Domains, strings.Split(scope.domains, ",")...)
+	}
+	return groups
+}
 
 func (s Selection) Domains() []string {
 	var domains []string
-	for _, service := range serviceDomains {
-		if s.Route(service.id) != "direct" {
-			domains = append(domains, strings.Split(service.domains, ",")...)
+	for _, group := range s.DomainGroups() {
+		if group.Route != "direct" {
+			domains = append(domains, group.Domains...)
 		}
 	}
 	return domains
@@ -162,9 +261,8 @@ func (s Selection) Args() ([]string, error) {
 	// Emit disjoint TLS host lists in a stable order for generated profiles.
 	if s.Generated() {
 		first := true
-		for _, service := range serviceDomains {
-			route := s.Route(service.id)
-			if route == "direct" {
+		for _, group := range s.DomainGroups() {
+			if group.Route == "direct" {
 				continue
 			}
 			if !first {
@@ -172,10 +270,10 @@ func (s Selection) Args() ([]string, error) {
 			}
 			first = false
 			ports := "443"
-			if service.id == "discord" {
+			if group.Service == "discord" {
 				ports = tcp
 			}
-			args = appendTLS(args, route, ports, service.domains)
+			args = appendTLS(args, group.Route, ports, strings.Join(group.Domains, ","))
 		}
 	} else if voice && s.Route("ai") != "direct" {
 		// Preserve the existing Discord rules without extending its extra

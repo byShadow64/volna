@@ -12,7 +12,7 @@ import (
 	"github.com/byShadow64/volna/internal/profiles"
 )
 
-// Both endpoints of each selected service participate in all passes.
+// All endpoints of each selected service participate in all passes.
 func threeServices(rounds, video, chat, ai int) probe.Report {
 	var report probe.Report
 	var times []int
@@ -23,6 +23,7 @@ func threeServices(rounds, video, chat, ai int) probe.Report {
 		{"youtube", "www.youtube.com", video}, {"youtube", "i.ytimg.com", video},
 		{"discord", "discord.com", chat}, {"discord", "cdn.discordapp.com", chat},
 		{"ai", "chatgpt.com", ai}, {"ai", "claude.ai", ai},
+		{"ai", "gemini.google.com", ai}, {"ai", "aistudio.google.com", ai}, {"ai", "www.perplexity.ai", ai},
 	} {
 		row := probe.Result{Service: site.id, Host: site.host, Attempts: rounds, OK: site.ms > 0}
 		if row.OK {
@@ -82,7 +83,7 @@ func TestTuneAndCheckThreeServices(t *testing.T) {
 			// A check follows the active selection even if the UI has a pending edit.
 			begin(t, c, request("check"))
 			s = finish(t, c)
-			if s.Error != "" || len(s.Measurements) != 1 || s.Measurements[0].Passed != 6 ||
+			if s.Error != "" || len(s.Measurements) != 1 || s.Measurements[0].Passed != 9 ||
 				!slices.Equal(s.Tested, req.Services) || passes[len(passes)-1] != 1 {
 				t.Fatalf("incomplete active profile check: %+v", s)
 			}
@@ -96,6 +97,7 @@ func TestAIHTTPSProxyGuard(t *testing.T) {
 		{Profile: "secure", Services: []string{"ai"}},
 		{Profile: profiles.SmartBrowser, Services: []string{"youtube", "discord", "ai"},
 			Routes: map[string]string{"youtube": "local", "discord": Direct, "ai": "secure"}},
+		{Profile: profiles.SmartBrowser, Services: []string{"ai"}, Routes: map[string]string{"ai": Direct, "ai-gemini": "secure"}},
 	} {
 		err := c.Start(Request{Action: "start", Selection: sel})
 		if err == nil || !strings.Contains(err.Error(), "HTTPS_PROXY") || len(e.launches) != 0 {
@@ -204,5 +206,78 @@ func TestNetworkTuneAIBaseline(t *testing.T) {
 				t.Fatalf("preflight=%d probes=%d state=%+v", checks, probes, s)
 			}
 		})
+	}
+}
+
+func TestIndependentAIRoutes(t *testing.T) {
+	for _, tc := range []struct{ name, profile, smart, claude, gemini string }{
+		{"browser", "local", profiles.SmartBrowser, "local", "secure"},
+		{"system", "split", profiles.SmartSystem, "split", "combined"},
+	} {
+		for _, scenario := range []string{"mixed", "unrelated improvement", "incomplete", "unchanged"} {
+			t.Run(tc.name+"/"+scenario, func(t *testing.T) {
+				req := Request{Action: "tune", Selection: profiles.Selection{Profile: tc.profile, Services: []string{"ai"}}}
+				var e *engine
+				c, e := setup(t, System{Supported: tc.smart == profiles.SmartSystem, Probe: func(_ context.Context, _ []string, n int) probe.Report {
+					report := threeServices(n, 0, 0, 0)
+					report.Results = report.Results[4:]
+					report.Total = len(report.Results)
+					mode := current(e)
+					for i := range report.Results {
+						r := &report.Results[i]
+						good := r.Host == "aistudio.google.com" || r.Host == "www.perplexity.ai" ||
+							(r.Host == "claude.ai" && (mode == tc.claude || mode == tc.smart)) ||
+							(r.Host == "gemini.google.com" && (mode == tc.gemini || mode == tc.smart))
+						if mode == tc.smart && scenario == "unrelated improvement" {
+							good = i == 0 || i > 2
+						}
+						if scenario == "unchanged" {
+							good = i == 1 && mode == tc.claude
+						}
+						if good {
+							report.Passed++
+							r.Ms, r.TailMs, r.Successes, r.OK = 90, 100, n, true
+						}
+					}
+					if mode == tc.smart && scenario == "incomplete" {
+						report.Results = report.Results[1:]
+						report.Total--
+					}
+					return report
+				}})
+				if scenario == "unchanged" {
+					begin(t, c, Request{Action: "start", Selection: profiles.Selection{Profile: tc.claude, Services: []string{"ai"}}})
+					finish(t, c)
+				}
+				begin(t, c, req)
+				s := finish(t, c)
+				switch scenario {
+				case "mixed":
+					want := map[string]string{"ai": Direct, "ai-claude": tc.claude, "ai-gemini": tc.gemini}
+					if s.Error != "" || s.Active == nil || s.Active.Profile != tc.smart || !maps.Equal(s.Active.Routes, want) {
+						t.Fatalf("expected %v, got %+v (%s)", want, s.Active, s.Error)
+					}
+					for _, m := range s.Measurements {
+						for _, row := range m.Results {
+							if row.Service != "ai" {
+								t.Fatalf("internal key leaked into report: %v", row)
+							}
+						}
+					}
+				case "unchanged":
+					if s.Error != "" || s.Active == nil || s.Active.Profile != tc.claude {
+						t.Fatalf("lost initial route: %+v %v", s.Active, s.Error)
+					}
+				case "incomplete":
+					if s.Error == "" || s.Active != nil {
+						t.Fatalf("accepted partial check: %+v", s)
+					}
+				default:
+					if s.Error != "" || s.Active != nil || s.Plan != nil {
+						t.Fatalf("accepted gain on unchanged site: %+v", s)
+					}
+				}
+			})
+		}
 	}
 }

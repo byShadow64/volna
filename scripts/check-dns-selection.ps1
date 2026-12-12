@@ -17,7 +17,7 @@ function Test-DnsSelection {
         $saved[$id] = $rows[$id].Server.SelectedValue
     }
     $json = [System.Web.Script.Serialization.JavaScriptSerializer]::new()
-    $sample = '{"scope":"browser","busy":"tune","dns":{"ai":{"provider":"quad9","backup":"google","passed":4,"total":4},"video":{"provider":"cloudflare","passed":4,"total":4}}}'
+    $sample = '{"scope":"browser","busy":"tune","dns":{"ai":{"provider":"quad9","backup":"google","passed":10,"total":10},"video":{"provider":"cloudflare","passed":4,"total":4}}}'
     $trial = $json.Deserialize($sample, $original.GetType())
     try {
         # An elevated instance can tune Browser while the DNS page still
@@ -43,7 +43,12 @@ function Test-DnsSelection {
         $type.GetField('previewChoices', $flags).SetValue($desktop, $draft)
         $type.GetField('previewNetwork', $flags).SetValue($desktop, $type.GetField('networkVersion', $flags).GetValue($desktop))
         $renderDns.Invoke($desktop, $null)
-        if (-not $rows['video'].Preview.IsVisible) { throw 'A matching DNS preview is missing.' }
+        foreach ($line in 'Applied','Preview') {
+            if (-not $rows['video'].$line.IsVisible -or $rows['video'].$line.Text -notmatch '4\D+4' -or
+                -not $rows['ai'].$line.IsVisible -or $rows['ai'].$line.Text -notmatch '10\D+10') {
+                throw "Incorrect automatic DNS counts in $line."
+            }
+        }
 
         # Pinning the automatic winner is an edit even without a backup.
         # A failed apply must leave the visible prompt in place.
@@ -89,9 +94,21 @@ function Test-DnsSelection {
             -not $type.GetField('windowsDns', $flags).GetValue($desktop)) {
             throw 'A refresh overwrote an intentional exclusion, manual provider or scope.'
         }
+        # A manual preview is one round. The running Auto result stays intact.
+        $manual = '{"preview":{"ai":{"provider":"quad9","passed":4,"total":5},"games":{"provider":"google","passed":2,"total":2}}}'
+        $trial.preview = $json.Deserialize($manual, $original.GetType()).preview
+        $type.GetField('previewWindows', $flags).SetValue($desktop, $true)
+        $type.GetField('previewChoices', $flags).SetValue($desktop, $draft)
+        $renderDns.Invoke($desktop, $null)
+        if (-not $rows['ai'].Preview.IsVisible -or $rows['ai'].Preview.Text -notmatch '4\D+5' -or
+            $rows['games'].Preview.Text -notmatch '2\D+2' -or $rows['ai'].Applied.Text -notmatch '10\D+10') {
+            throw 'The manual preview and running DNS counters were mixed.'
+        }
         $rows['ai'].Server.SelectedValue = 'auto'
         $renderDns.Invoke($desktop, $null)
-        if ($zones.Invoke($desktop, $null)['ai'] -ne 'auto') { throw 'Explicit Auto became a fixed provider.' }
+        if ($zones.Invoke($desktop, $null)['ai'] -ne 'auto' -or $rows['ai'].Preview.IsVisible) {
+            throw 'Explicit Auto retained the manual DNS provider or preview.'
+        }
     }
     finally {
         $stateField.SetValue($desktop, $original)

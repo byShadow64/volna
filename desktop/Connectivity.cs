@@ -151,6 +151,18 @@ namespace Volna
             return false;
         }
 
+        // A comparison can contain a regional refusal for one route and a
+        // successful response for another. Do not generalize that refusal.
+        private static IEnumerable<Result> RegionalFailures(IEnumerable<Report> reports) =>
+            reports.SelectMany(m => m.results).GroupBy(row => row.host)
+                .Where(site => !site.Any(row => row.ok || row.successes > 0))
+                .Select(site => site.FirstOrDefault(row => row.problem == "region"))
+                .Where(row => row != null);
+
+        private static string SiteLabel(Result row) => row.service == "ai"
+            ? AiSites.FirstOrDefault(site => site.Host == row.host).Name ?? row.host
+            : Label(row.service);
+
         private void RenderObservation()
         {
             var profile = state.active?.profile ?? "direct";
@@ -167,33 +179,43 @@ namespace Volna
                     active && !Busy ? English.T("Нет замера") : "";
                 field.ToolTip = showing ? English.T("Последняя проверка в ") + checkedAt + " · " + NameOf(profile) : null;
                 field.SetResourceReference(TextBlock.ForegroundProperty, !showing ? "Muted" :
-                    items.All(r => r.ok) ? "Good" : "Bad");
+                    items.All(r => r.ok) ? "Good" : items.All(r => r.ok || r.problem == "region") ? "Accent" : "Bad");
             }
             var advice = new List<string>();
-            if (report != null && !Busy)
+            bool region = false;
+            if (!Busy && (report != null || (state.measurements?.Length > 1 && ResultsVisible(Selected()))))
             {
-                foreach (var group in report.results.Where(r => !r.ok).GroupBy(r => NextStep(r.problem)))
+                var failures = report != null ? report.results.Where(r => !r.ok) : RegionalFailures(state.measurements);
+                foreach (var group in failures.OrderByDescending(r => r.problem == "region").GroupBy(r => NextStep(r.problem)))
                 {
-                    var names = group.Select(r => Label(r.service)).Distinct().ToList();
+                    if (group.First().problem == "region") region = true;
+                    var names = group.Select(SiteLabel).Distinct().ToList();
                     var label = names.Count <= 2 ? String.Join(English.T(" и "), names) :
                         String.Join(", ", names.Take(names.Count - 1)) + English.T(" и ") + names.Last();
                     advice.Add(label + " · " + group.Key);
                 }
             }
+            // Explain explicit policy refusals before suggesting another check.
+            var box = Get<Border>("AdviceBox");
+            Grid.SetRow(box, region ? 0 : 2);
+            box.Margin = region ? new Thickness(0,0,0,12) : new Thickness(0,12,0,0);
             Text("Advice", String.Join(Environment.NewLine, advice));
             Show("AdviceBox", advice.Count > 0);
             if (state.measurements?.Length == 1 && !Busy && report != null)
                 Text("Caption", English.T("HTTPS в ") + checkedAt + "   ·   " + NameOf(profile));
         }
 
-        private static string ShortProblem(Result result)
+        internal static string ShortProblem(Result result)
         {
             var code = result.problem ?? "";
             if (code.StartsWith("proxy_", StringComparison.Ordinal)) return English.T("Прокси ") + code.Substring(6);
+            if (code == "proxy") return "HTTPS_PROXY";
+            if (code == "dns") return "DNS";
             if (code == "proxyAuth" || code == "proxyConfig") return "HTTPS_PROXY";
             if (code == "empty" || code == "content") return English.T("Ошибка ответа");
             if (code == "login") return English.T("Требуется вход");
             if (code == "challenge") return English.T("Проверка в браузере");
+            if (code == "region") return English.T("Регион");
             if (code == "tls") return English.T("Ошибка TLS");
             if (code == "portal") return English.T("Вход в сеть");
             if (code == "blocked") return English.T("Ограничение");
@@ -202,12 +224,14 @@ namespace Volna
             return result.detail?.Split('·').Last().Trim() ?? English.T("Ошибка");
         }
 
-        private static string NextStep(string code)
+        internal static string NextStep(string code)
         {
             switch (code)
             {
                 case "login": return English.T("Откройте сайт в браузере и войдите в аккаунт.");
                 case "challenge": return English.T("Сайт запрашивает подтверждение в браузере.");
+                case "region": return English.T("Сервис сообщает о недоступности в регионе. DNS и обычный профиль подключения не меняют внешний IP-адрес.");
+                case "proxy": return English.T("Для сайта задан прокси. Прямая проверка пропущена.");
                 case "proxyAuth": return English.T("Уберите учётные данные из адреса HTTPS_PROXY. Прокси с авторизацией не поддерживается.");
                 case "proxyConfig": return English.T("Проверьте адрес прокси в HTTPS_PROXY.");
                 case "proxy_403": return English.T("Прокси отклонил запрос. Уточните политику доступа у администратора сети.");

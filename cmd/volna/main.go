@@ -43,6 +43,9 @@ func run() error {
 	if !redirected() {
 		return errors.New("Откройте Волну через Volna.exe")
 	}
+	if slices.Contains(os.Args[1:], "--ai-window") {
+		return runAI(os.Args[1:], os.Stdin, os.Stdout)
+	}
 	admin := runtime.GOOS == "windows" && runner.IsAdmin()
 	var base string
 	var err error

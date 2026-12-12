@@ -48,11 +48,12 @@ type pending struct {
 
 // Resolver has an independent bounded cache per browser session and DNS mode.
 type Resolver struct {
-	lookup func(context.Context, string) ([]netip.Addr, time.Duration, error)
-	dial   func(context.Context, string, string) (net.Conn, error)
-	slots  chan struct{}
-	secure bool
-	proxy  func(*http.Request) (*url.URL, error)
+	lookup  func(context.Context, string) ([]netip.Addr, time.Duration, error)
+	dial    func(context.Context, string, string) (net.Conn, error)
+	slots   chan struct{}
+	network string
+	secure  bool
+	proxy   func(*http.Request) (*url.URL, error)
 
 	mu      sync.Mutex
 	cache   map[string]entry
@@ -62,24 +63,38 @@ type Resolver struct {
 // New selects either strict Google DNS-over-HTTPS (true) or system DNS (false).
 // A failed encrypted lookup never falls back to system DNS.
 func New(secure bool) *Resolver {
-	r := &Resolver{
-		secure: secure, proxy: http.ProxyFromEnvironment,
+	r := systemResolver("tcp", "ip")
+	if secure {
+		r.secure = true
+		r.lookup = func(ctx context.Context, host string) ([]netip.Addr, time.Duration, error) {
+			return dnsroute.Lookup(ctx, "google", host)
+		}
+	}
+	return r
+}
+
+// WithFamily resolves and dials only the selected family using system DNS.
+// An explicit proxy would own DNS and could choose a different family.
+func WithFamily(ipv6 bool) *Resolver {
+	if ipv6 {
+		return systemResolver("tcp6", "ip6")
+	}
+	return systemResolver("tcp4", "ip4")
+}
+
+func systemResolver(network, family string) *Resolver {
+	return &Resolver{
+		network: network, proxy: http.ProxyFromEnvironment,
 		slots:   make(chan struct{}, 64),
 		cache:   make(map[string]entry),
 		flights: make(map[string]*pending),
 		dial:    (&net.Dialer{Timeout: 1500 * time.Millisecond}).DialContext,
 		lookup: func(ctx context.Context, host string) ([]netip.Addr, time.Duration, error) {
 			// Use an absolute name to avoid DNS search-suffix expansion.
-			ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host+".")
+			ips, err := net.DefaultResolver.LookupNetIP(ctx, family, host+".")
 			return ips, 15 * time.Second, err
 		},
 	}
-	if secure {
-		r.lookup = func(ctx context.Context, host string) ([]netip.Addr, time.Duration, error) {
-			return dnsroute.Lookup(ctx, "google", host)
-		}
-	}
-	return r
 }
 
 // Dial always targets TCP port 443. Direct dials receive validated address
@@ -93,7 +108,7 @@ func (r *Resolver) Dial(ctx context.Context, hostname string) (net.Conn, error) 
 	host := strings.ToLower(hostname)
 	req := connectRequest(host)
 	proxy, err := r.proxy(req)
-	if err != nil {
+	if err != nil || proxy != nil && r.network != "tcp" {
 		return nil, errProxy
 	}
 	if proxy != nil {
@@ -190,7 +205,7 @@ func (r *Resolver) connect(ctx context.Context, ip netip.Addr, order []netip.Add
 	case <-ctx.Done():
 		return
 	}
-	conn, err := r.dial(ctx, "tcp", net.JoinHostPort(ip.String(), "443"))
+	conn, err := r.dial(ctx, r.network, net.JoinHostPort(ip.String(), "443"))
 	<-r.slots
 	if err != nil {
 		conn = nil
@@ -269,6 +284,10 @@ func (r *Resolver) fill(ctx context.Context, host string, p *pending) {
 	defer p.cancel()
 	ips, ttl, err := r.lookup(ctx, host)
 	ips = publicOnly(ips)
+	if r.network != "tcp" {
+		// Check after Unmap, including IPv4-mapped AAAA responses.
+		ips = slices.DeleteFunc(ips, func(ip netip.Addr) bool { return ip.Is6() != (r.network == "tcp6") })
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.flights[host] != p {

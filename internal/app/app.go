@@ -234,7 +234,7 @@ func (c *Controller) Start(req Request) error {
 		if err := req.Selection.Validate(); err != nil {
 			return err
 		}
-		if c.sys.Proxy && req.Action == "start" && slices.ContainsFunc(req.Services, func(id string) bool { return req.Route(id) == "secure" }) {
+		if c.sys.Proxy && req.Action == "start" && req.HasRoute("secure") {
 			return errors.New("Защищённый DNS несовместим с прокси из переменной HTTPS_PROXY. Выберите стандартный профиль")
 		}
 		if req.Action != "check" && !profiles.Native(req.Profile) && (!c.state.Supported || !c.state.Ready) {
@@ -486,7 +486,7 @@ func (c *Controller) probe(ctx context.Context, services []string, rounds int) (
 	if ctx.Err() != nil {
 		return probe.Report{}, ctx.Err()
 	}
-	if !tune.Complete(report, services, rounds) {
+	if !tune.Complete(report, services, rounds) || (slices.Contains(services, "ai") && !completeAI(report)) {
 		return probe.Report{}, errors.New("Получены неполные данные проверки. Повторите замер")
 	}
 	return report, nil

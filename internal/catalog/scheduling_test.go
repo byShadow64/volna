@@ -18,7 +18,7 @@ func selectionBudget(calls int) time.Duration {
 
 func TestParallelSampleTimeouts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		wantCalls := len(dnsroute.Providers()) * 2
+		wantCalls := len(dnsroute.Providers()) * len(aiSamples)
 		var calls atomic.Int32
 		start := time.Now()
 		plan, err := selectWith(t.Context(), map[string]string{"ai": "auto"}, func(ctx context.Context, provider, host string) (time.Duration, bool) {
@@ -31,7 +31,7 @@ func TestParallelSampleTimeouts(t *testing.T) {
 			return 0, false
 		})
 		t.Logf("simulated DNS selection with only one responsive provider: %s", time.Since(start))
-		if err != nil || plan["ai"] != (Result{Provider: "cloudflare", Passed: 2, Total: 2, Ms: 45}) || int(calls.Load()) != wantCalls || time.Since(start) > selectionBudget(wantCalls) {
+		if err != nil || plan["ai"] != (Result{Provider: "cloudflare", Passed: 5, Total: 5, Ms: 45}) || int(calls.Load()) != wantCalls || time.Since(start) > selectionBudget(wantCalls) {
 			t.Fatalf("plan %v, error %v, calls %d", plan, err, calls.Load())
 		}
 	})
@@ -42,9 +42,10 @@ func TestParallelSampleTimeouts(t *testing.T) {
 func TestAllSelectionTimeouts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		choices := make(map[string]string)
+		wantCalls := 0
 		for _, c := range Categories {
 			choices[c.ID] = "auto"
-			wantCalls := len(choices) * len(dnsroute.Providers()) * 2
+			wantCalls += sampleCount(c.ID) * len(dnsroute.Providers())
 			var active, calls atomic.Int32
 			start := time.Now()
 			plan, err := selectWith(t.Context(), choices, func(ctx context.Context, provider, host string) (time.Duration, bool) {
@@ -91,8 +92,10 @@ func TestRepeatedParallelSelection(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ids := dnsroute.Providers()
 		choices := make(map[string]string)
+		wantCalls := 0
 		for _, category := range Categories {
 			choices[category.ID] = "auto"
+			wantCalls += sampleCount(category.ID) * len(ids)
 		}
 		for _, working := range ids {
 			var active, peak, calls atomic.Int32
@@ -116,11 +119,12 @@ func TestRepeatedParallelSelection(t *testing.T) {
 				}
 				return time.Millisecond, false
 			})
-			if err != nil || len(plan) != len(Categories) || int(calls.Load()) != len(Categories)*len(ids)*2 || active.Load() != 0 || peak.Load() > maxConcurrent {
+			if err != nil || len(plan) != len(Categories) || int(calls.Load()) != wantCalls || active.Load() != 0 || peak.Load() > maxConcurrent {
 				t.Fatal(plan, err, calls.Load(), peak.Load())
 			}
 			for _, category := range Categories {
-				if got := plan[category.ID]; got != (Result{Provider: working, Passed: 2, Total: 2, Ms: 40}) {
+				n := sampleCount(category.ID)
+				if got := plan[category.ID]; got != (Result{Provider: working, Passed: n, Total: n, Ms: 40}) {
 					t.Errorf("%s: selected %+v, want %s", category.ID, got, working)
 				}
 			}

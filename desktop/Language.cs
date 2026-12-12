@@ -22,6 +22,7 @@ namespace Volna
         {
             var map = new Dictionary<string,string>(StringComparer.Ordinal);
             AddNetwork(map);
+            AddAI(map);
             AddLayout(map);
             AddUpdates(map);
             AddDns(map);
@@ -53,9 +54,14 @@ namespace Volna
 
         // Embedded templates are trusted resources. The main window keeps
         // dynamic keys so a language change never tears down a connection.
-        public static object Read(Stream source, bool live)
+        public static object Read(Stream source, bool live, bool mainStyles = false)
         {
             var doc = XDocument.Load(source, LoadOptions.PreserveWhitespace);
+            if (mainStyles)
+            {
+                using (var styles = typeof(Desktop).Assembly.GetManifestResourceStream("MainWindow.xaml"))
+                    doc.Root.AddFirst(XDocument.Load(styles).Root.Element(doc.Root.Name.Namespace + "Window.Resources"));
+            }
             foreach (var a in doc.Root.DescendantsAndSelf().Attributes())
             {
                 string ru = a.Value;

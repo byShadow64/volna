@@ -37,6 +37,14 @@ function Test-ResponsiveUI {
             }
         }
     }
+    function Assert-CheckLabel([bool]$Compact) {
+        $check = Get-UiElement 'Check'
+        $full = Get-UiElement 'CheckLongLabel'
+        if ($full.IsVisible -eq $Compact -or (Get-UiElement 'CheckShortLabel').IsVisible -ne $Compact -or
+            [System.Windows.Automation.AutomationProperties]::GetName($check) -cne $full.Text) {
+            throw "Incorrect network check button or accessible name in $lang, compact=$Compact."
+        }
+    }
 
     $answers = @(
         @{service='youtube'; host='www.youtube.com'; ok=$true; ms=1120; attempts=5; successes=5; tailMs=2178}
@@ -45,6 +53,9 @@ function Test-ResponsiveUI {
         @{service='discord'; host='cdn.discordapp.com'; ok=$true; ms=1240; attempts=5; successes=5; tailMs=2501}
         @{service='ai'; host='chatgpt.com'; problem='challenge'; attempts=5}
         @{service='ai'; host='claude.ai'; problem='login'; attempts=5}
+        @{service='ai'; host='gemini.google.com'; problem='region'; attempts=5}
+        @{service='ai'; host='aistudio.google.com'; problem='region'; attempts=5}
+        @{service='ai'; host='www.perplexity.ai'; ok=$true; ms=1180; attempts=5; successes=5; tailMs=1480}
     )
     $pings = foreach ($provider in 'google','cloudflare','quad9','adguard','mullvad','controld','digiges','libredns','uncensored') {
         $passed = switch ($provider) { 'quad9' { 0 } 'uncensored' { 2 } default { 3 } }
@@ -52,12 +63,13 @@ function Test-ResponsiveUI {
     }
     $sample = @{
         active=@{profile='smart-browser'; services=@('youtube','discord','ai')
-            routes=@{youtube='secure'; discord='local'; ai='secure'}}
+            routes=@{youtube='secure'; discord='local'; ai='secure'; 'ai-claude'='direct'
+                'ai-gemini'='local'; 'ai-studio'='direct'; 'ai-perplexity'='local'}}
         tested=@('youtube','discord','ai')
         pings=$pings
         measurements=@(
-            @{profile='verify-direct'; passed=4; total=6; medianMs=1180; results=$answers}
-            @{profile='smart-browser'; passed=4; total=6; medianMs=1180; results=$answers}
+            @{profile='verify-direct'; passed=5; total=9; medianMs=1180; results=$answers}
+            @{profile='smart-browser'; passed=5; total=9; medianMs=1180; results=$answers}
         )
     } | ConvertTo-Json -Compress -Depth 8
     $json = [System.Web.Script.Serialization.JavaScriptSerializer]::new()
@@ -84,6 +96,8 @@ function Test-ResponsiveUI {
             Invoke-UiButton 'OverviewTab'
             Save-UiView "narrow-$lang-overview"
             Assert-NarrowView 'OverviewTab','DnsTab','HelpTab','Message','CopyProblem','Subtitle','Power','Tune','Rates'
+            Assert-CheckLabel $true
+            Assert-UiAiRoutes $trial.active
             $message = Get-UiElement 'Message'
             $power = Get-NarrowBounds (Get-UiElement 'Power')
             $rates = Get-NarrowBounds (Get-UiElement 'Rates')
@@ -101,10 +115,43 @@ function Test-ResponsiveUI {
             $top = $results.TranslatePoint([System.Windows.Point]::new(0,0), $scroll).Y
             $scroll.ScrollToVerticalOffset($scroll.VerticalOffset + $top - 22)
             Save-UiView "narrow-$lang-results"
-            Assert-NarrowView 'Results','AiHealth','DiscordHealth','YoutubeHealth'
-            if (-not $expander.IsExpanded -or $expander.Content.Children.Count -ne 6) {
+            Assert-NarrowView 'AiHealth','DiscordHealth','YoutubeHealth'
+            if (-not $expander.IsExpanded -or $expander.Content.Children.Count -ne 9) {
                 throw "Missing expanded HTTPS results in $lang."
             }
+            # Nine expanded rows can be taller than the viewport. Check both
+            # edges after scrolling rather than expecting them all at once.
+            foreach ($index in 0,8) {
+                $row = $expander.Content.Children[$index]
+                $row.BringIntoView()
+                Invoke-UiEvents
+                $window.UpdateLayout()
+                $rect = Get-NarrowBounds $row
+                $visible = Get-NarrowBounds $scroll
+                if (-not $row.IsVisible -or $rect.Width -le 0 -or $rect.Height -le 0 -or
+                    $rect.Left -lt $visible.Left - 1 -or $rect.Right -gt $visible.Right + 1 -or
+                    $rect.Top -lt $visible.Top - 1 -or $rect.Bottom -gt $visible.Bottom + 1) {
+                    throw "Expanded result $index cannot be viewed in $lang, row $rect, scroll $visible."
+                }
+            }
+
+            # With all services selected the network-change action should be
+            # visible immediately at the default desktop size.
+            $window.Width = 1068
+            $window.Height = 815
+            $type.GetField('networkChanged', $flags).SetValue($desktop, $true)
+            $render.Invoke($desktop, $null)
+            $scroll.ScrollToTop()
+            Save-UiView "ai-change-$lang"
+            Assert-NarrowView 'Notice','Message','Check'
+            Assert-UiButton 'Check'
+            Assert-CheckLabel $false
+            if ($results.Children.Count -ne 9 -or (Get-UiElement 'AiHealth').Text -match 'HTTPS') {
+                throw 'Stale addresses or AI counter after a network change.'
+            }
+            $type.GetField('networkChanged', $flags).SetValue($desktop, $false)
+            $window.Width = $window.MinWidth
+            $window.Height = 700
 
             $type.GetField('pingCancelled', $flags).SetValue($desktop, $false)
             $type.GetMethod('FinishPings', $flags).Invoke($desktop, $null)

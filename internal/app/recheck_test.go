@@ -39,7 +39,7 @@ func TestQuickTuneLeavesVerifiedSessionIntact(t *testing.T) {
 						close(waiting)
 						<-ctx.Done()
 					}
-					attempts += 6 * n
+					attempts += 9 * n
 					switch current(e) {
 					case req.Profile, profiles.SmartBrowser, profiles.SmartSystem:
 						return threeServices(n, 100, 100, 100)
@@ -65,7 +65,7 @@ func TestQuickTuneLeavesVerifiedSessionIntact(t *testing.T) {
 			out := finish(t, c)
 			if !out.QuickCheck || out.Error != "" || out.Active != first.Active || e.last != process || !process.running() ||
 				out.Best != "" || out.Plan != nil || c.recent.at != at || !maps.Equal(out.DNS, first.DNS) ||
-				out.Scope != scope || searches != 1 || installs != 1 || stops != 0 || saved != 1 || attempts-full != 18 ||
+				out.Scope != scope || searches != 1 || installs != 1 || stops != 0 || saved != 1 || attempts-full != 27 ||
 				len(out.Measurements) != 1 || out.Measurements[0].Profile != out.Active.Profile ||
 				!slices.Equal(out.Tested, again.Services) {
 				t.Fatalf("session disturbed: %+v", out)

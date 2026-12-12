@@ -14,6 +14,7 @@
 <p align="center">
   <strong><a href="https://github.com/byShadow64/volna/releases/latest">Download for Windows</a></strong>　·　
   <a href="#quick-start">Quick start</a>　·　
+  <a href="#ai-access">AI access</a>　·　
   <a href="#auto-tune">Auto-tune</a>　·　
   <a href="#dns-by-category">DNS</a>　·　
   <a href="CHANGELOG.md">Changelog</a>
@@ -28,21 +29,21 @@
   <img src="docs/panel-en.png" width="100%" alt="Volna overview with service selection and network checks">
 </picture>
 
-[Latest release notes](https://github.com/byShadow64/volna/releases/latest) · [What changed in 0.2.6](CHANGELOG.md) · [0.2.2 audit results](https://github.com/byShadow64/volna/blob/v0.2.2/docs/AUDIT-0.2.2.md)
+[Latest release notes](https://github.com/byShadow64/volna/releases/latest) · [What changed in 0.2.7](CHANGELOG.md) · [0.2.2 audit results](https://github.com/byShadow64/volna/blob/v0.2.2/docs/AUDIT-0.2.2.md)
 
 ## Quick start
 
 Volna supports Windows 10 x64 (version 1903 or later) and Windows 11 x64. You need .NET Framework 4.8 or 4.8.1.
 
-1. Download `Volna-0.2.6-windows-amd64.zip` and `SHA256SUMS.txt` from the [latest release](https://github.com/byShadow64/volna/releases/latest). [Verify the ZIP file’s SHA-256 checksum](SECURITY.md#установка-и-права). The executables are unsigned.
+1. Download `Volna-0.2.7-windows-amd64.zip` and `SHA256SUMS.txt` from the [latest release](https://github.com/byShadow64/volna/releases/latest). [Verify the ZIP file’s SHA-256 checksum](SECURITY.md#установка-и-права). The executables are unsigned.
 2. **Extract the entire ZIP** into a new folder. Keep `Volna.exe` next to the `app` folder. When you open `Volna.exe`, Windows asks for administrator privileges. Choose **No** for a separate browser window, or hold **Shift** while opening Volna to skip the prompt. Choose **Yes** for [System mode](#system-mode) or Windows DNS rules.
 3. To switch between **Russian** and **English**, open **? → Settings & help → Language**.
 4. On the **Overview** tab, choose **Browser**. YouTube and Discord are selected by default. Turn on **AI** if you want to include AI services, then click **Auto-tune**. To start manually, choose a profile and click **Enable**. Hover over the profile to see its description.
 5. Once the profile is running, click **Open sites**. Volna opens the selected sites in a separate Edge or Chrome window.
 
-The **AI** switch is off by default. It covers the same domains as the AI category on the DNS tab. With **AI** enabled, Volna checks `chatgpt.com` and `claude.ai`. Clicking **Open sites** takes you to `chatgpt.com` in the separate browser window. You can test these connections without a VPN. Your public IP address and account region stay the same.
+Turn on **AI** to include ChatGPT, Claude, Gemini, Google AI Studio and Perplexity. **Auto-tune** chooses a profile for each of the five sites independently. **Open sites** opens a ChatGPT tab. Volna’s regular profiles leave your public IP address unchanged. To check just these five sites in a separate window without renting a server, choose [AI access](#ai-access).
 
-**Profile active** means the engine is running. Click **Check now** to test whether the sites are reachable. **2/2 HTTPS** means both test URLs for that service responded successfully.
+**Profile active** means the engine is running. Click **Check now** to test reachability. With all services selected, Volna checks nine HTTPS addresses, two each for YouTube and Discord and five for AI. **5/5 HTTPS** means all five AI sites responded successfully.
 
 **Download** and **Upload** show the combined transfer rates of all applications on your primary Windows network interface. While **Overview** is visible, Volna reads the counters once a second without downloading test files.
 
@@ -52,7 +53,7 @@ Click or press **Esc** to skip the [startup animation](https://raw.githubusercon
 
 - In **? → Settings & help**, you can turn off **Request administrator rights on startup**. Browser mode and update installation work with standard user privileges.
 - **Start with Windows** is off by default. When enabled, Volna appears in the system tray after you sign in, skipping the startup animation and the administrator prompt. You still start profiles and DNS rules manually.
-- **Stop** turns off the profile and Volna’s DNS rules. It also works when only DNS is active. To switch profiles while connected, choose **Connection → Apply**. If only DNS is active, **Connection → Enable** adds a profile.
+- **Stop** turns off the profile and Volna’s DNS rules. It works when only DNS is active and also closes the **AI access** window. To switch profiles while connected, choose **Connection → Apply**. If only DNS is active, **Connection → Enable** adds a profile.
 - Click **×** or press **Alt+F4**, then choose **Stop and exit** to disconnect or **Minimize to tray** to keep the connection active. Press **Esc** to cancel. Close the browser window separately.
 - Click the Volna tray icon to restore the window. Right-click it to open the exit menu. If Windows cannot add the tray icon, the window stays visible.
 
@@ -88,13 +89,36 @@ The proxy auto-configuration (PAC) script sends requests for selected domains th
 
 [How Volna chooses an IP address when connections are slow or fail](docs/ARCHITECTURE.md#проверка-задержки-и-устойчивости)
 
+## AI access
+
+**Overview → AI access** opens a separate window with standard user privileges. The button is available in both **Browser** and **System** modes, even with the **AI** switch off. Start with **Auto**. You only need Edge or Chrome, with no VPS or external proxy.
+
+### Auto
+
+1. Leave **Auto** selected and click **Check sites**. Volna runs two rounds of HTTPS checks for ChatGPT, Claude, Gemini, Google AI Studio and Perplexity over IPv4 and IPv6. It selects an address family for each site independently.
+2. Review the result for the site you want. A sign-in request or browser challenge means the service responded. Complete that step on the website.
+3. Once Volna confirms a route, click **Open** next to the site. It opens in a separate Edge or Chrome window. Volna sets a proxy auto-configuration (PAC) script for this browser profile. Your regular browser windows and other applications keep their existing settings.
+
+**Auto** uses system DNS and public destination addresses. If an environment variable specifies an external proxy for a site, Volna skips the direct check. Choosing IPv4 or IPv6 does not change your account region.
+
+### Your own proxy or server
+
+- For **SOCKS5**, start a trusted client on your PC and enter its port from `1024` to `65535` on `127.0.0.1`, then click **Check sites**. The local SOCKS5 endpoint must accept connections without a password.
+- For **SSH**, you need your own virtual private server (VPS) that allows TCP forwarding and the Windows **OpenSSH Client** feature. Enter the host, username and SSH port (usually `22`), then click **Connect and check**. On first connection, verify the host key fingerprint with your hosting provider. Authenticate with a password or key in the standard SSH console. Leave it open while connected. Volna does not save SSH credentials.
+
+Both options let you check the same five sites through your connection. All tabs in the separate browser profile use the proxy or VPS. Sites see the public IP address of your proxy or server. See [local ports and server trust](SECURITY.md#доступ-к-ии).
+
+In all three modes, leave **AI access** open while browsing. When you finish, close that browser profile’s windows, then click **Disconnect** or close **AI access**. Your external SOCKS5 client will keep running.
+
+The check visits public pages without signing in. Access to a specific model depends on your account, region and the service’s policies. Even five successful responses cannot guarantee access.
+
 ## Auto-tune
 
 Choose **Browser** for a separate browser window or **System** for Windows applications. Install the engine first if you plan to use System mode. Click **Auto-tune**. Connections may drop briefly during testing.
 
 ### Repeating auto-tune
 
-If you repeat auto-tune within 10 minutes of a successful full evaluation, Volna first checks the current connection. Each URL must respond successfully three times with stable latency. If all checks pass, the current profile and DNS stay in place without restarting. This takes 18 HTTPS requests with all three services selected.
+If you repeat auto-tune within 10 minutes of a successful full evaluation, Volna first checks the current connection. Each URL must respond successfully three times with stable latency. If all checks pass, the current profile and DNS stay in place without restarting. With all three services selected, this takes 27 HTTPS requests across nine addresses.
 
 A missed response, a significant increase in latency or a change to the network, mode, services or DNS categories under test triggers a full evaluation. To request one immediately, hold **Shift** and click **Auto-tune**. Active DNS rules are preserved during a full evaluation too. These checks run on request. Volna keeps the result in memory for the current session and does not store a network name.
 
@@ -102,7 +126,8 @@ A missed response, a significant increase in latency or a change to the network,
 
 By default, Volna compares your system DNS resolver with nine providers across all five categories, including AI. The DNS categories are independent of the service switches on **Overview**. To narrow the search, select categories and providers on the **DNS by category** tab. If you choose a provider manually, Volna tests only that provider for the category. Turn off **Tune DNS** to test profiles alone.
 
-- Volna looks up two test hostnames per category in each of two rounds. A provider must return usable addresses for all four queries to qualify. Auto-tune skips unreliable providers. If either hostname takes at least 60 ms and 25% longer to resolve than with system DNS in both rounds, the provider is excluded from automatic selection, including as a backup.
+- Volna checks five AI hostnames and two names per other category in each of two rounds. Providers must pass all 10 checks for AI or all 4 for each other category. Starting with no active rules and **Auto** for all five categories, Volna runs 234 checks across nine providers and 26 with the system resolver.
+- Auto-tune skips unreliable providers. If any hostname takes at least 60 ms and 25% longer to resolve than with system DNS in both rounds, the provider is excluded from automatic selection, including as a backup.
 - If the system resolver misses a query or returns an unusable address, Volna looks for a reliable alternative. If all system queries succeed, a replacement must be at least 25% and 20 ms faster in both rounds.
 - If Volna changes DNS for a selected service, it compares HTTPS results for the selected services before and after the change. If results get worse, it restores the previous rules. Auto-tune preserves DNS settings that are already active. Click **Stop** to start from scratch.
 - If no profile improves the connection, confirmed DNS improvements stay active until you stop Volna. If you cancel, Volna tries to restore the initial configuration. See the **DNS by category** tab for individual results.
@@ -111,18 +136,18 @@ DNS selection applies only to sites in the [domain catalog](internal/catalog/cat
 
 ### How Volna selects profiles
 
-For YouTube and Discord, Volna requests the home page and an image. For AI, it checks `chatgpt.com` and `claude.ai`. These HTTPS checks cover only the services you select. Volna sends no cookies and does not sign in to your accounts. If no profile was active, Volna can reuse a successful post-DNS check. With all three services selected, this saves 18 HTTPS requests.
+For YouTube and Discord, Volna requests the home page and an image. For AI, it checks `chatgpt.com`, `claude.ai`, `gemini.google.com`, `aistudio.google.com` and `www.perplexity.ai`. These HTTPS checks cover only the services you select. Volna sends no cookies and does not sign in to your accounts. If no profile was active, Volna can reuse a successful post-DNS check. With all three services selected, this saves 27 HTTPS requests.
 
 1. Volna measures the active connection before pausing the profile. It then tests a direct connection and each profile in the selected mode. It makes three attempts per URL.
-2. For each service, Volna chooses a route based on reachability, the proportion of successful requests and response time. Some services may keep a direct connection.
+2. Volna chooses a route for YouTube, Discord and each AI site based on reachability, the proportion of successful requests and response time. For example, ChatGPT may use a profile while Claude connects directly. Expand **AI site profiles** under **Connection** to see the choices. DNS rules apply independently.
 3. Volna repeats the direct test and tests the combined routes, making five attempts per URL in each test. It also checks the previous profile if that profile handled any of the selected services.
 4. Volna saves the combination only if the changed route performs better than both direct tests and, where applicable, the previous profile. Volna also compares the final combination against the working connection measured at the start. It restores the previous mode if you cancel, reliability drops or the new combination shows no improvement.
 
-For a previously unreachable URL, at least 2 of 3 attempts must succeed in the first round and 4 of 5 in the confirmation round. To qualify on speed alone, a profile must complete every request successfully. Volna calculates the median response time for each URL and averages those medians for the service. That average must fall by at least 25% and 60 ms. If the success rate drops for any URL, Volna restores the previous profile. See the [selection criteria](internal/tune/tune.go) for details.
+For a previously unreachable URL, at least 2 of 3 attempts must succeed in the first round and 4 of 5 in the confirmation round. To qualify on speed alone, a profile must complete every request successfully. Volna calculates the median response time for each URL and averages those medians for each route. Each AI site has its own median. The response time for the route must fall by at least 25% and 60 ms. If the success rate drops for any URL, Volna restores the previous profile. See the [selection criteria](internal/tune/tune.go) for details.
 
 ### Network checks
 
-Volna checks TLS, the HTTP status code, the content type and the first 512 bytes of the response. Even when a server returns HTTP 200, Volna can recognize some block pages and captive portal sign-in screens in English and Russian.
+Volna checks TLS, the HTTP status code, the content type and the first 512 bytes of the response. Even when a server returns HTTP 200, Volna can recognize some block pages and captive portal sign-in screens in English and Russian. For AI sites, it distinguishes explicit regional restrictions, sign-in requests and browser challenges. HTTP 403 alone does not establish why a site denied access.
 
 - **Auto-check** runs a test after you manually start or switch profiles. This setting lasts until you exit Volna.
 - **Compare profiles** tests the alternatives and restores your previous mode.
@@ -148,7 +173,7 @@ When your network address changes, Volna marks the results as outdated. Click **
 
 | Category | Examples |
 | --- | --- |
-| Artificial intelligence | ChatGPT, Claude, Gemini, Perplexity |
+| Artificial intelligence | ChatGPT, Claude, Gemini, Google AI Studio, Perplexity |
 | Video | YouTube and YouTube Music |
 | Messaging | Discord and Telegram |
 | Development | GitHub, GitLab, npm, PyPI |
@@ -156,7 +181,7 @@ When your network address changes, Volna marks the results as outdated. Click **
 
 Rules apply only to [domains in the selected categories](internal/catalog/catalog.go) and their subdomains. The nine supported DNS over HTTPS (DoH) providers are [Google](https://developers.google.com/speed/public-dns/docs/doh), [Cloudflare](https://developers.cloudflare.com/1.1.1.1/encryption/dns-over-https/), [Quad9](https://quad9.net/service/service-addresses-and-features/), [AdGuard Unfiltered](https://adguard-dns.io/en/public-dns.html), [Mullvad](https://mullvad.net/en/help/dns-over-https-and-dns-over-tls), [Control D Unfiltered](https://docs.controld.com/docs/free-dns), [DigiGes (Digitale Gesellschaft)](https://www.digitale-gesellschaft.ch/dns/), [LibreDNS](https://libredns.gr/) and [UncensoredDNS](https://blog.uncensoreddns.org/dns-servers/).
 
-- **Auto** checks two test hostnames per category with all nine providers. Volna ranks providers by successful responses and latency. If a query fails temporarily, Volna can retry it once with a backup provider that resolved both hostnames.
+- On this tab, **Auto** checks each hostname once with all nine providers. Across all categories that means 13 names and 117 checks per click. Each check can include separate DNS queries for IPv4 and IPv6. Volna ranks providers by successful responses and latency. If a query fails temporarily, Volna can retry it once with a backup provider that resolved every hostname in the category.
 - With **manual selection**, only the provider you choose receives the test hostnames and subsequent queries. There is no backup provider.
 
 If any selected category returns no usable addresses, Volna keeps the previous settings. Encrypted DNS may help if a network substitutes a website’s address or reports that its domain does not exist. Your network also determines which DNS servers are reachable. Changing DNS alone may be insufficient for restrictions based on IP address or service policies.
@@ -191,6 +216,8 @@ Volna tries `127.0.0.1` through `127.0.0.4`, then `::1`. If every address fails,
 | Volna cannot verify `app\Volna.Core.exe` | Verify the ZIP checksum and extract both executables from the same release into an empty folder. |
 | winws2 reports `0xc0000142` at startup | Volna retries once. If the error returns, check the zapret2 installation. |
 | The button to open sites is missing | Select **Browser**. If running as administrator, use **PAC URL** or restart Volna with standard privileges. |
+| Port 19088 is unavailable in **AI access → Auto** | Close other **AI access** windows and try again. The browser needs local port `127.0.0.1:19088` to be free. |
+| **AI access → SSH** cannot connect | Check that Windows OpenSSH Client is installed, the SSH address and port are correct, TCP forwarding is allowed and local port `127.0.0.1:19087` is available. Look for sign-in errors in the SSH console. |
 | Proxy 403 | The proxy refused the connection. Check your network policy. Changing DNS will not resolve a proxy denial. |
 | HTTP 403 or 429 | The site refused the request or limited the request rate. Check the site in your browser or try again later. |
 | Checks pass but a video or call will not start | Check the player, account sign-in and permission to join the call. |
@@ -221,6 +248,7 @@ Before moving or deleting the folder, turn off **Start with Windows** in setting
 | `%APPDATA%\Volna` | Settings for standard launches |
 | `%ProgramFiles%\Volna` | Settings for administrator launches and the installed zapret2 engine |
 | `%LOCALAPPDATA%\Volna\Browser` | Browser profile. Deleting this folder erases the profile’s history, cookies and saved data. |
+| `%LOCALAPPDATA%\Volna\AI` | Edge and Chrome profiles for **AI access**, stored separately by mode and local SOCKS5 port. Deleting this folder erases their history, cookies and saved data. |
 
 Volna uses the `byShadow64.Volna` value under `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run` to start at sign-in. Interface preferences, including `Language`, `LightTheme`, `AskAdmin`, `AutoUpdate`, `AdminUpdateChecks`, `Motion` and `ShowIntro`, are stored under `HKEY_CURRENT_USER\Software\byShadow64\Volna`. Keep shared WinDivert components if other applications need them.
 

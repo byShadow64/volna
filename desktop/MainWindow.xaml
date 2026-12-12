@@ -573,12 +573,12 @@
         </Border>
         <Grid Name="Cards" Margin="0,14,0,0">
           <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
           </Grid.RowDefinitions>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/>
           </Grid.ColumnDefinitions>
-          <Border Padding="24,15,24,16">
+          <Border Grid.Row="1" Padding="24,15,24,16">
             <Border.Style>
               <Style TargetType="Border" BasedOn="{StaticResource Card}">
                 <Style.Triggers>
@@ -645,18 +645,22 @@
                   </StackPanel>
                 </CheckBox>
                 <Border Background="{DynamicResource Line}" Height="1"/>
-                <CheckBox Name="Ai" Height="39" AutomationProperties.Name="ИИ" ToolTip="ChatGPT, Claude, Gemini, Perplexity">
-                  <StackPanel Orientation="Horizontal">
-                    <Grid Width="26" Height="22" Margin="0,0,12,0">
-                      <Path Width="21" Height="21" Stretch="Uniform" Stroke="#9464F0" StrokeLineJoin="Round"
-                            Fill="#2D9464F0" StrokeThickness="1.7" StrokeStartLineCap="Round"
-                            Data="M10 3 Q11 11 18 12 Q11 13 10 21 Q9 13 2 12 Q9 11 10 3 Z M18 2 V8 M15 5 H21 M19 16 V20 M17 18 H21"/>
-                    </Grid>
-                    <TextBlock Text="ИИ"/>
-                    <TextBlock Name="AiHealth" Margin="12,0,0,0" VerticalAlignment="Center" FontSize="12"
-                               Foreground="{DynamicResource Muted}" AutomationProperties.LiveSetting="Polite"/>
-                  </StackPanel>
-                </CheckBox>
+                <Grid>
+                  <CheckBox Name="Ai" Height="39" AutomationProperties.Name="ИИ">
+                    <StackPanel Orientation="Horizontal">
+                      <Grid Width="26" Height="22" Margin="0,0,12,0">
+                        <Path Width="21" Height="21" Stretch="Uniform" Stroke="#9464F0" StrokeLineJoin="Round"
+                              Fill="#2D9464F0" StrokeThickness="1.7" StrokeStartLineCap="Round"
+                              Data="M10 3 Q11 11 18 12 Q11 13 10 21 Q9 13 2 12 Q9 11 10 3 Z M18 2 V8 M15 5 H21 M19 16 V20 M17 18 H21"/>
+                      </Grid>
+                      <TextBlock Text="ИИ"/>
+                      <TextBlock Name="AiHealth" Margin="12,0,0,0" VerticalAlignment="Center" FontSize="12"
+                                 Foreground="{DynamicResource Muted}" AutomationProperties.LiveSetting="Polite"/>
+                    </StackPanel>
+                  </CheckBox>
+                  <Button Name="AiAccess" Content="Доступ к ИИ" HorizontalAlignment="Right" Margin="0,0,56,0"
+                          MinHeight="28" Padding="10,3" FontSize="13" VerticalAlignment="Center"/>
+                </Grid>
                 <Border Background="{DynamicResource Line}" Height="1"/>
                 <CheckBox Name="TuneDns" Height="Auto" MinHeight="48" IsChecked="True" AutomationProperties.Name="Подбирать DNS при автонастройке">
                   <DockPanel>
@@ -673,6 +677,12 @@
                 <TextBlock Text="Профиль" FontWeight="SemiBold" Style="{StaticResource Small}" Margin="0,7,0,6"/>
                 <ComboBox Name="Profile" AutomationProperties.Name="Профиль"/>
                 <TextBlock Name="Hint" Style="{StaticResource Small}" Visibility="Collapsed" Margin="0,8,0,4"/>
+                <Expander Name="AiRoutes" Header="Профили сайтов ИИ" Visibility="Collapsed" Padding="0,6,0,0"
+                          Foreground="{DynamicResource Accent}" FontSize="13">
+                  <Border Background="{DynamicResource Soft}" CornerRadius="9" Padding="12,9">
+                    <TextBlock Name="AiRouteDetails" TextWrapping="Wrap" Foreground="{DynamicResource Ink}" LineHeight="20"/>
+                  </Border>
+                </Expander>
                 <DockPanel Margin="0,7,0,0">
                   <Button Name="Reference" Content="Контрольный замер" Style="{StaticResource Quiet}" MinHeight="28" Padding="0,4"
                           Foreground="{DynamicResource Accent}" HorizontalAlignment="Left" FontSize="13" ToolTipService.ShowOnDisabled="True"/>
@@ -682,25 +692,26 @@
               </StackPanel>
             </DockPanel>
           </Border>
-          <Border Grid.Column="2" Style="{StaticResource Card}" Padding="24,15,24,16">
+          <Border Grid.Row="1" Grid.Column="2" Style="{StaticResource Card}" Padding="24,15,24,16">
             <DockPanel>
-              <Button Name="Check" DockPanel.Dock="Bottom" Style="{StaticResource Primary}" Margin="0,12,0,0" AutomationProperties.Name="Проверить сейчас">
-                <StackPanel Orientation="Horizontal">
-                  <Path Style="{StaticResource Icon}" Stroke="White" Data="M6 4 V20 L20 12 Z" Height="15"/>
-                  <TextBlock Text="Проверить сейчас"/>
-                </StackPanel>
-              </Button>
-              <StackPanel>
-                <DockPanel Height="34" Margin="0,0,0,11">
-                  <Button Name="Export" Style="{StaticResource Quiet}" MinHeight="32" DockPanel.Dock="Right" Padding="7,3"
-                          ToolTip="Сохранить отчёт в JSON" AutomationProperties.Name="Сохранить отчёт" ToolTipService.ShowOnDisabled="True">
-                    <Path Style="{StaticResource Icon}" Data="M12 3 V14 M7 10 L12 15 17 10 M4 16 V20 H20 V16" Margin="0"/>
-                  </Button>
+              <DockPanel Name="CheckHeader" DockPanel.Dock="Top" MinHeight="34" Margin="0,0,0,11">
+                <Button Name="Check" DockPanel.Dock="Right" Style="{StaticResource Primary}" MinHeight="34" Padding="12,5"
+                        Margin="7,0,0,0" AutomationProperties.Name="Проверить сейчас" ToolTip="Проверить сейчас">
                   <StackPanel Orientation="Horizontal">
-                    <Path Style="{StaticResource Icon}" Width="20" Height="19" Stroke="{DynamicResource Accent}" Data="M2 12 H7 L10 3 14 21 17 12 H22"/>
-                    <TextBlock Style="{StaticResource Title}" Text="Проверка сети"/>
+                    <Path Name="CheckIcon" Style="{StaticResource Icon}" Stroke="White" Data="M6 4 V20 L20 12 Z" Height="15"/>
+                    <TextBlock Name="CheckLongLabel" Text="Проверить сейчас"/>
+                    <TextBlock Name="CheckShortLabel" Text="Проверить" Visibility="Collapsed"/>
                   </StackPanel>
-                </DockPanel>
+                </Button>
+                <Button Name="Export" Style="{StaticResource Quiet}" MinHeight="32" DockPanel.Dock="Right" Padding="7,3"
+                        ToolTip="Сохранить отчёт в JSON" AutomationProperties.Name="Сохранить отчёт" ToolTipService.ShowOnDisabled="True">
+                  <Path Style="{StaticResource Icon}" Data="M12 3 V14 M7 10 L12 15 17 10 M4 16 V20 H20 V16" Margin="0"/>
+                </Button>
+                <Path Name="NetworkIcon" Style="{StaticResource Icon}" Width="20" Height="19" Stroke="{DynamicResource Accent}"
+                      Data="M2 12 H7 L10 3 14 21 17 12 H22"/>
+                <TextBlock Style="{StaticResource Title}" Text="Проверка сети" TextWrapping="Wrap"/>
+              </DockPanel>
+              <StackPanel>
                 <Border Name="Metrics" Background="{DynamicResource Soft}" CornerRadius="12" Padding="14,11" Margin="0,0,0,9">
                   <UniformGrid Rows="1">
                     <DockPanel>
@@ -736,7 +747,7 @@
               </StackPanel>
             </DockPanel>
           </Border>
-          <Border Name="AdviceBox" Grid.Row="1" Grid.ColumnSpan="3" Visibility="Collapsed" CornerRadius="12"
+          <Border Name="AdviceBox" Grid.Row="2" Grid.ColumnSpan="3" Visibility="Collapsed" CornerRadius="12"
                   Padding="18,12" Margin="0,12,0,0" Background="{DynamicResource Tint}">
             <TextBlock Name="Advice" TextWrapping="Wrap" FontSize="13" LineHeight="20" AutomationProperties.LiveSetting="Polite"/>
           </Border>

@@ -126,6 +126,7 @@ func TestPACDecisions(t *testing.T) {
 	const checks = `
 function dnsDomainIs(host, suffix) { return host.endsWith(suffix); }
 const proxy = "PROXY " + process.argv[2];
+const mixed = process.argv[3] === "generated";
 for (const [url, expected] of [
     ["https://youtube.com/", proxy],
     ["https://WWW.YOUTUBE.COM:443/watch", proxy],
@@ -137,6 +138,13 @@ for (const [url, expected] of [
     ["https://youtube.com.other.example/", "DIRECT"],
     ["https://discord.com/", "DIRECT"],
     ["wss://gateway.discord.gg/", "DIRECT"],
+    ["https://chatgpt.com/", "DIRECT"],
+    ["https://claude.ai/", mixed ? proxy : "DIRECT"],
+    ["https://api.anthropic.com/", mixed ? proxy : "DIRECT"],
+    ["https://gemini.google.com/", "DIRECT"],
+    ["https://generativelanguage.googleapis.com/", mixed ? proxy : "DIRECT"],
+    ["https://accounts.google.com/", "DIRECT"],
+    ["https://www.perplexity.ai/", "DIRECT"],
     ["https://127.0.0.1/", "DIRECT"],
 ]) {
     const host = new URL(url).hostname;
@@ -146,8 +154,9 @@ for (const [url, expected] of [
 `
 	for name, sel := range map[string]profiles.Selection{
 		"local": {Profile: "local", Services: []string{"youtube"}},
-		"generated": {Profile: profiles.SmartBrowser, Services: []string{"youtube", "discord"},
-			Routes: map[string]string{"youtube": "secure", "discord": "direct"}},
+		"generated": {Profile: profiles.SmartBrowser, Services: []string{"youtube", "discord", "ai"},
+			Routes: map[string]string{"youtube": "secure", "discord": "direct", "ai": "direct",
+				"ai-claude": "local", "ai-studio": "secure"}},
 		"dns-only": {},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -169,7 +178,7 @@ for (const [url, expected] of [
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, node, file, h.Address())
+			cmd := exec.CommandContext(ctx, node, file, h.Address(), name)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("PAC evaluation: %v\n%s", errors.Join(err, ctx.Err()), out)
 			}

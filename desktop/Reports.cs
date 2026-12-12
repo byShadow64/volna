@@ -12,10 +12,18 @@ namespace Volna
     internal sealed partial class Desktop
     {
         private string reportKey;
+        // The base route also covers every site without an override.
+        private static readonly (string Key, string Name, string Host)[] AiSites = {
+            ("ai", "ChatGPT", "chatgpt.com"),
+            ("ai-claude", "Claude", "claude.ai"),
+            ("ai-gemini", "Gemini", "gemini.google.com"),
+            ("ai-studio", "Google AI Studio", "aistudio.google.com"),
+            ("ai-perplexity", "Perplexity", "www.perplexity.ai")
+        };
         private static readonly Dictionary<string,string[]> endpoints = new Dictionary<string,string[]> {
             ["youtube"] = new [] { "www.youtube.com", "i.ytimg.com" },
             ["discord"] = new [] { "discord.com", "cdn.discordapp.com" },
-            ["ai"] = new [] { "chatgpt.com", "claude.ai" }
+            ["ai"] = AiSites.Select(site => site.Host).ToArray()
         };
 
         // A live check follows the running profile while the user edits a
@@ -56,9 +64,8 @@ namespace Volna
                 Coverage(m);
                 Text("Passed", (m == null ? "—" : m.passed.ToString()) + English.T(" из ") + hosts.Length);
                 Text("Median", m?.passed > 0 ? m.medianMs + English.T(" мс") : English.T("— мс"));
-                // Fit a sixth address into the ordinary card without making
-                // multi-line errors or the detail view use a fixed height.
-                double height = hosts.Length > 4 ? 35 : 42;
+                // Fit all nine sites while leaving room for wrapped statuses.
+                double height = hosts.Length >= 9 ? 30 : hosts.Length >= 7 ? 36 : 50;
                 if (m == null)
                     foreach (string host in hosts) rows.Children.Add(ResultRow(host, null, height));
                 else
@@ -104,7 +111,8 @@ namespace Volna
             else
             {
                 string best = state.best;
-                Text("Caption", String.IsNullOrEmpty(best) ? English.T("Раскройте строку для просмотра ответов и времени каждого адреса.") :
+                Text("Caption", String.IsNullOrEmpty(best) || (best == "none" && RegionalFailures(set).Any()) ?
+                    English.T("Раскройте строку для просмотра ответов и времени каждого адреса.") :
                     best == "none" ? English.T("Нет стабильного ответа. Проверьте подключение и DNS.") :
                     best == "direct" ? English.T("Профили не дали устойчивого преимущества.") :
                     English.T("Рекомендуем профиль «") + NameOf(best) + English.T("»."));
@@ -124,7 +132,8 @@ namespace Volna
 
         private Border ResultRow(string host, Result r, double minHeight = 42)
         {
-            var panel = new DockPanel { MinHeight = minHeight, ToolTip = r?.detail };
+            bool region = r?.problem == "region" && !r.ok;
+            var panel = new DockPanel { MinHeight = minHeight, ToolTip = region ? NextStep("region") : r?.detail };
             if (r?.attempts > 1)
             {
                 // Give the second line the full width under both the host
@@ -136,8 +145,8 @@ namespace Volna
                 detail.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
                 panel.Children.Add(detail);
             }
-            string color = r == null ? "Muted" : r.ok ? "Good" : "Bad";
-            var symbol = new TextBlock { Text = r == null ? "–" : r.ok ? "✓" : "×", HorizontalAlignment = HorizontalAlignment.Center,
+            string color = r == null ? "Muted" : r.ok ? "Good" : region ? "Accent" : "Bad";
+            var symbol = new TextBlock { Text = r == null ? "–" : r.ok ? "✓" : region ? "i" : "×", HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold };
             symbol.SetResourceReference(TextBlock.ForegroundProperty, color);
             var mark = new Border { CornerRadius = new CornerRadius(10), Width = 20, Height = 20,

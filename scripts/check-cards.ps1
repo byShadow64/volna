@@ -19,10 +19,13 @@ function Test-Cards {
   {"service":"discord","host":"discord.com","ok":false,"attempts":5,"successes":0,"problem":"content"},
   {"service":"discord","host":"cdn.discordapp.com","ok":false,"attempts":5,"successes":2,"tailMs":3999,"problem":"proxyConfig"},
   {"service":"ai","host":"chatgpt.com","ok":false,"attempts":5,"successes":1,"tailMs":3998,"problem":"challenge"},
-  {"service":"ai","host":"claude.ai","ok":false,"attempts":5,"successes":0,"problem":"empty"}
+  {"service":"ai","host":"claude.ai","ok":false,"attempts":5,"successes":0,"problem":"empty"},
+  {"service":"ai","host":"gemini.google.com","ok":false,"attempts":5,"successes":0,"problem":"region"},
+  {"service":"ai","host":"aistudio.google.com","ok":false,"attempts":5,"successes":0,"problem":"region"},
+  {"service":"ai","host":"www.perplexity.ai","ok":true,"attempts":5,"successes":5,"ms":100,"tailMs":158}
 ]
 '@
-    $report = '{"profile":"direct","passed":2,"total":6,"medianMs":100,"results":' + $results + '}'
+    $report = '{"profile":"direct","passed":3,"total":9,"medianMs":100,"results":' + $results + '}'
     $candidate = $report.Replace('"direct"', '"local"')
     $data = '{"tested":["youtube","discord","ai"],"best":"local","measurements":[' + $report + ',' + $candidate + ']}'
     foreach ($english in $true, $false) {
@@ -57,6 +60,19 @@ function Test-Cards {
                 [Math]::Abs($compare.TranslatePoint([System.Windows.Point]::new(0,0), $cards).Y - $y) -gt 1) {
                 throw 'Compact comparison clipped a measurement or moved the Compare button.'
             }
+            # A refusal from one route alone is insufficient if an alternate
+            # route succeeds for the same site.
+            $alternate = $sample.measurements[1].results[7]
+            $alternate.ok = $true
+            $alternate.successes = 5
+            $alternate.problem = ''
+            $alternate.ms = 116
+            $sample.measurements[1].passed = 4
+            $render.Invoke($desktop, $null)
+            if ((Get-UiElement 'Advice').Text -notmatch 'Gemini' -or
+                (Get-UiElement 'Advice').Text -match 'Google AI Studio') {
+                throw 'A single regional response overrode a working route.'
+            }
             $sample.best = 'direct'
             $render.Invoke($desktop, $null)
             if (-not $rows[0].IsExpanded) { throw 'An updated result closed the open details.' }
@@ -75,11 +91,23 @@ function Test-Cards {
             Invoke-UiEvents
             $window.UpdateLayout()
             $advice = Get-UiElement 'AdviceBox'
-            if ($rows.Count -ne 6 -or -not $advice.IsVisible -or $advice.ActualWidth -lt $cards.ActualWidth - 1 -or
-                ((Get-UiElement 'Advice').Text -split "`n").Count -ne 3) {
+            $lines = (Get-UiElement 'Advice').Text -split "`n"
+            if ($rows.Count -ne 9 -or (Get-UiElement 'AiHealth').Text -cne '1/5 HTTPS' -or
+                -not $advice.IsVisible -or $advice.ActualWidth -lt $cards.ActualWidth - 1 -or $lines.Count -ne 4) {
                 throw 'Missing results, repeated guidance or clipped advice for three services.'
             }
-            (Get-UiElement 'Scroll').ScrollToBottom()
+            $region = if ($english) { 'region' } else { '\u0440\u0435\u0433\u0438\u043e\u043d' }
+            $group = @($lines | Where-Object { $_ -match $region })
+            if ($group.Count -ne 1 -or $group[0] -notmatch 'Gemini.+Google AI Studio' -or
+                $group[0] -notmatch 'DNS' -or $group[0] -notmatch 'IP' -or
+                $rows[6].Child.Children[2].Text -notmatch $region -or $rows[7].Child.Children[2].Text -notmatch $region) {
+                throw 'Regional responses need one localized explanation naming both affected AI sites.'
+            }
+            $origin = [System.Windows.Point]::new(0,0)
+            if ($advice.TranslatePoint($origin, $cards).Y -ge (Get-UiElement 'Check').TranslatePoint($origin, $cards).Y) {
+                throw 'Regional guidance must precede the network check results.'
+            }
+            $advice.BringIntoView()
             if ($english) { Save-UiView 'checks-compact-en' } else { Save-UiView 'checks-compact' }
         }
         finally {
@@ -94,5 +122,5 @@ function Test-Cards {
             $timer.Start()
         }
     }
-    Write-Host 'Compact cards, six addresses, expanded timing, advice and service edits passed.'
+    Write-Host 'Compact cards, nine addresses, expanded timing, regional responses and service edits passed.'
 }

@@ -6,6 +6,9 @@ namespace Volna
     internal sealed class Reply
     {
         public Snapshot state { get; set; }
+        public Report ai { get; set; }
+        public Dictionary<string, string> families { get; set; }
+        public string pac { get; set; }
         public string error { get; set; }
         public bool quit { get; set; }
     }

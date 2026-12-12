@@ -99,7 +99,7 @@ function Save-UiView([string]$Name) {
     $root = Get-UiElement 'Root'
     $width = [int][Math]::Ceiling($root.ActualWidth)
     $height = [int][Math]::Ceiling($root.ActualHeight)
-    if ($width -lt 700 -or $height -lt 400) { throw "Unexpected layout for $Name ($width x $height)." }
+    if (($width -lt 700 -and $Name -notlike "ai-access-*") -or $width -lt 440 -or $height -lt 400) { throw "Unexpected layout for $Name ($width x $height)." }
     $bitmap = [System.Windows.Media.Imaging.RenderTargetBitmap]::new(
         $width, $height, 96, 96, [System.Windows.Media.PixelFormats]::Pbgra32)
     $bitmap.Render($root)
@@ -263,6 +263,12 @@ try {
     Save-UiView 'settings'
     Test-VerticalScroll
     if ($env:VOLNA_TEST_LOCAL_PROFILE -eq '1') {
+        . "$PSScriptRoot/check-ai-browser.ps1"
+        . "$PSScriptRoot/check-ai-tunnel.ps1"
+        Test-AiBrowser $assembly
+        Test-AiTunnel $assembly
+        . "$PSScriptRoot/check-ai-window.ps1"
+        Test-AiAccess $assembly
         . "$PSScriptRoot/check-traffic.ps1"
         Test-Traffic $assembly
         . "$PSScriptRoot/check-feed.ps1"
@@ -417,6 +423,9 @@ try {
                 if ((Get-UiElement 'Pac').Text -ne $pac) { throw 'PAC URL lost on profile switch.' }
                 Assert-LocalPac $pac $selected
             }
+            # Leave a mixed plan saved for the next desktop. Stopping must
+            # leave that choice intact without starting it on the next launch.
+            Test-MixedAiProfile $pac
             Invoke-LocalPower
             if ((Get-UiElement 'Running').IsVisible -or (Get-UiElement 'Pac').Text.Length -ne 0) {
                 throw 'Profile controls still active after stop.'
@@ -443,7 +452,7 @@ try {
     Write-Host 'WPF controls, rendering and graceful shutdown passed.'
     if ($env:VOLNA_TEST_LOCAL_PROFILE -eq '1') {
         # A second desktop with a loopback-only fake upstream. Exercise the
-        # actual automatic check from the UI through all four CONNECT calls.
+        # actual automatic check from the UI through all nine CONNECT calls.
         $core.Dispose()
         $core = $null
         $prevProxy = $env:HTTPS_PROXY
@@ -473,8 +482,20 @@ try {
         $onClose = [Delegate]::CreateDelegate([ComponentModel.CancelEventHandler], $desktop, $closing)
         try {
             Invoke-UiButton 'BrowserMode'
+            $initial = $type.GetField('state', $flags).GetValue($desktop).Initial
+            if ($initial.profile -ne 'smart-browser' -or $initial.routes.Count -ne 5 -or
+                $initial.routes['ai'] -ne 'local' -or $initial.routes['ai-claude'] -ne 'direct' -or
+                $initial.routes['ai-studio'] -ne 'direct' -or -not (Get-UiElement 'Ai').IsChecked -or
+                (Get-UiElement 'Profile').SelectedItem.id -ne $initial.profile -or (Get-UiElement 'Running').IsVisible) {
+                throw 'Restart lost a saved per-site AI plan or started a profile without consent.'
+            }
+            Assert-UiAiRoutes $initial -Preview -Stopped
+            Write-Host 'Mixed AI routes, PAC overrides, language switching and restart persistence passed.'
+            (Get-UiElement 'Profile').SelectedIndex = 0
             if ((Get-UiElement 'AutoCheck').IsChecked) { throw 'Diagnostic requests must be opt-in.' }
             (Get-UiElement 'AutoCheck').IsChecked = $true
+            $targets = 'www.youtube.com','i.ytimg.com','discord.com','cdn.discordapp.com',
+                'chatgpt.com','claude.ai','gemini.google.com','aistudio.google.com','www.perplexity.ai'
             $requests = @{}
             $serveChecks = {
                 while ($server.Pending()) {
@@ -484,7 +505,7 @@ try {
                         $wire = $peer.GetStream()
                         $reader = [IO.StreamReader]::new($wire)
                         $first = $reader.ReadLine()
-                        if ($first -notmatch '^CONNECT (www\.youtube\.com|i\.ytimg\.com|discord\.com|cdn\.discordapp\.com):443 ') {
+                        if ($first -notmatch '^CONNECT ([a-z0-9.-]+):443 ' -or $targets -cnotcontains $Matches[1]) {
                             throw 'Unexpected probe target.'
                         }
                         $requests[$Matches[1]] = 1
@@ -497,15 +518,21 @@ try {
             }
             Invoke-UiButton 'Power'
             Wait-UiCondition $serveChecks 'automatic HTTPS checks'
-            if ($requests.Count -ne 4 -or -not (Get-UiElement 'AdviceBox').IsVisible) {
-                throw 'Expected a clear diagnosis for all four blocked requests.'
+            if ($requests.Count -ne $targets.Count -or -not (Get-UiElement 'AdviceBox').IsVisible) {
+                throw 'Expected a clear diagnosis for all nine blocked requests.'
             }
-            foreach ($badge in 'YoutubeHealth', 'DiscordHealth') {
-                if ((Get-UiElement $badge).Text -ne '0/2 HTTPS') { throw "Expected a failed result in $badge." }
+            foreach ($badge in 'YoutubeHealth', 'DiscordHealth', 'AiHealth') {
+                $expected = if ($badge -eq 'AiHealth') { '0/5 HTTPS' } else { '0/2 HTTPS' }
+                if ((Get-UiElement $badge).Text -ne $expected) { throw "Expected a failed result in $badge." }
             }
             $rows = (Get-UiElement 'Results').Children
-            if ($rows.Count -ne 4 -or $rows[0].Child.ToolTip -notmatch 'CONNECT 403') {
-                throw 'The core lost the upstream status.'
+            if ($rows.Count -ne $targets.Count) { throw 'The core lost HTTPS results.' }
+            for ($i = 0; $i -lt $targets.Count; $i++) {
+                $row = $rows[$i].Child
+                if ($row.ToolTip -notmatch 'CONNECT 403' -or
+                    $row.Children[$row.Children.Count - 1].Text -cne $targets[$i]) {
+                    throw "Wrong host order or missing proxy diagnosis for $($targets[$i])."
+                }
             }
             $changed = $type.GetMethod('OnAddressChanged', [Reflection.BindingFlags]'NonPublic, Instance')
             $null = $changed.Invoke($desktop, @($null, [EventArgs]::Empty))
@@ -515,6 +542,7 @@ try {
                 if (-not (Get-UiElement 'Notice').IsVisible -or -not $warning -or
                     (Get-UiElement 'Message').Text -ne $warning -or (Get-UiElement 'AdviceBox').IsVisible -or
                     (Get-UiElement 'YoutubeHealth').Text -eq '0/2 HTTPS' -or
+                    (Get-UiElement 'AiHealth').Text -match 'HTTPS' -or
                     $null -ne (Get-UiElement 'Results').Children[0].Child.ToolTip) {
                     throw 'A stale or cancelled check was presented as current.'
                 }
@@ -536,22 +564,28 @@ try {
             Wait-UiCondition { $server.Pending() } 'in-flight check'
             $null = $changed.Invoke($desktop, @($null, [EventArgs]::Empty))
             Wait-UiCondition $serveChecks 'check spanning a network change'
-            if ($requests.Count -ne 4) { throw 'Missing requests during network change.' }
+            if ($requests.Count -ne $targets.Count) { throw 'Missing requests during network change.' }
             Assert-StaleCheck
 
             # An event that arrived before the click may still be queued on the
-            # dispatcher. A fresh, complete report clears the warning even at 0/4.
+            # dispatcher. A fresh, complete report clears the warning even at 0/9.
             $requests.Clear()
             $null = $changed.Invoke($desktop, @($null, [EventArgs]::Empty))
             Invoke-UiButton 'Check'
             Wait-UiCondition $serveChecks 'fresh manual check'
             foreach ($tab in 'HelpTab', 'OverviewTab') { Invoke-UiButton $tab }
-            if ($requests.Count -ne 4 -or (Get-UiElement 'Notice').IsVisible -or
+            if ($requests.Count -ne $targets.Count -or (Get-UiElement 'Notice').IsVisible -or
                 (Get-UiElement 'Message').Text -or -not (Get-UiElement 'AdviceBox').IsVisible -or
                 (Get-UiElement 'YoutubeHealth').Text -ne '0/2 HTTPS' -or
+                (Get-UiElement 'AiHealth').Text -ne '0/5 HTTPS' -or
                 (Get-UiElement 'Results').Children[0].Child.ToolTip -notmatch 'CONNECT 403') {
                 throw 'A completed check did not refresh diagnostics and dismiss the warning.'
             }
+            (Get-UiElement 'AutoCheck').IsChecked = $false
+            (Get-UiElement 'Ai').IsChecked = $false
+            Invoke-UiButton 'Ai'
+            Invoke-UiButton 'ApplyProfile'
+            Wait-UiCondition { (Get-UiElement 'Power').IsEnabled } 'restored diagnostic profile'
             Invoke-LocalPower
             $null = $type.GetMethod('ExitFromTray', $flags).Invoke($desktop, $null)
             Wait-UiCondition { -not $window.IsVisible } 'the diagnostic window to close'

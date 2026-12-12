@@ -24,8 +24,8 @@ func measure(ctx context.Context, provider, host string) (time.Duration, bool) {
 	return time.Since(start), err == nil && len(ips) > 0
 }
 
-// Select returns a complete plan or nil. Only the two public sample names per
-// selected category go to the requested providers, never the user's DNS history.
+// Select returns a complete plan or nil. Only the fixed sample names
+// of the selected categories go to the requested providers.
 func Select(ctx context.Context, choices map[string]string) (Plan, error) {
 	return selectWith(ctx, choices, measure)
 }
@@ -89,58 +89,91 @@ func pingWith(ctx context.Context, lookup measurement) ([]Result, error) {
 	return results, nil
 }
 
-func selectWith(ctx context.Context, choices map[string]string, lookup measurement) (Plan, error) {
+type dnsTrial struct {
+	category Category
+	provider string // Empty only for the system baseline.
+	answers  []sampleResult
+}
+
+func (job dnsTrial) round(index int) []sampleResult {
+	n := len(job.category.samples)
+	return job.answers[index*n : (index+1)*n]
+}
+
+// Select measures once. Optimize provides a system baseline and confirms all
+// candidates in a second pass. Explicit choices never query the system or
+// another provider, even in the confirmation round.
+func collectTrials(ctx context.Context, choices map[string]string, doh, system measurement) ([]dnsTrial, error) {
 	if err := Validate(choices); err != nil {
 		return nil, err
 	}
-	type trial struct {
-		category Category
-		provider string
-		answers  [2]sampleResult
+	rounds := 1
+	if system != nil {
+		rounds = 2
 	}
-	// Collect jobs before starting so each worker can write a distinct result.
 	// Keep provider order stable, including when responses arrive out of order.
-	var jobs []trial
+	var jobs []dnsTrial
 	for _, c := range Categories {
-		for _, provider := range providers {
-			if choice := choices[c.ID]; choice == provider || choice == "auto" {
-				jobs = append(jobs, trial{category: c, provider: provider})
+		add := func(provider string) {
+			jobs = append(jobs, dnsTrial{category: c, provider: provider, answers: make([]sampleResult, rounds*len(c.samples))})
+		}
+		switch choice := choices[c.ID]; choice {
+		case "":
+			continue
+		case "auto":
+			if system != nil {
+				add("")
 			}
+			for _, id := range providers {
+				add(id)
+			}
+		default:
+			add(choice)
 		}
 	}
 
-	var wg sync.WaitGroup
+	// Finish each round before repeating a name so Go cannot merge two
+	// concurrent lookups into one. All categories share the same limit.
 	slots := make(chan struct{}, maxConcurrent)
-	// Schedule individual names within the same global limit. One blocked
-	// provider should not cost two consecutive timeouts for a category.
-schedule:
-	for i := range jobs {
-		job := &jobs[i]
-		for j, host := range job.category.samples {
-			select {
-			case slots <- struct{}{}:
-			case <-ctx.Done():
-				break schedule
+	var wg sync.WaitGroup
+	for round := range rounds {
+		for _, job := range jobs {
+			lookup := doh
+			if job.provider == "" {
+				lookup = system
 			}
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				defer func() { <-slots }()
-				if ctx.Err() != nil {
-					return
+			answers := job.round(round)
+			for j, host := range job.category.samples {
+				select {
+				case slots <- struct{}{}:
+				case <-ctx.Done():
+					wg.Wait()
+					return nil, ctx.Err()
 				}
-				job.answers[j] = sample(ctx, lookup, job.provider, host)
-			}()
+				wg.Go(func() {
+					defer func() { <-slots }()
+					if ctx.Err() == nil {
+						answers[j] = sample(ctx, lookup, job.provider, host)
+					}
+				})
+			}
+		}
+		wg.Wait()
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 	}
-	wg.Wait()
-	if err := ctx.Err(); err != nil {
+	return jobs, nil
+}
+
+func selectWith(ctx context.Context, choices map[string]string, lookup measurement) (Plan, error) {
+	jobs, err := collectTrials(ctx, choices, lookup, nil)
+	if err != nil {
 		return nil, err
 	}
-
 	plan := make(Plan, len(choices))
 	for _, job := range jobs {
-		current, candidate := plan[job.category.ID], evaluate(job.provider, job.answers[:])
+		current, candidate := plan[job.category.ID], evaluate(job.provider, job.answers)
 		if candidate.Passed > current.Passed || candidate.Passed == current.Passed && candidate.Ms < current.Ms {
 			plan[job.category.ID] = candidate
 		}
@@ -153,7 +186,7 @@ schedule:
 		if choices[id] != "auto" || plan[id].Provider == job.provider {
 			continue
 		}
-		candidate := evaluate(job.provider, job.answers[:])
+		candidate := evaluate(job.provider, job.answers)
 		if candidate.Passed == candidate.Total && (backups[id].Provider == "" || candidate.Ms < backups[id].Ms) {
 			backups[id] = candidate
 		}

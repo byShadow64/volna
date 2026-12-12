@@ -2,39 +2,10 @@ package probe
 
 import (
 	"bytes"
-	"net/http"
-	"net/url"
 	"strings"
 
 	"golang.org/x/net/html"
 )
-
-var (
-	login     = issue{"login", "Требуется вход в аккаунт"}
-	challenge = issue{"challenge", "Требуется проверка в браузере"}
-)
-
-// Inspect the redirect locally. Never follow it or include its query in a report.
-func loginRedirect(origin *url.URL, resp *http.Response) bool {
-	switch resp.StatusCode {
-	case 301, 302, 303, 307, 308:
-	default:
-		return false
-	}
-	to, err := origin.Parse(resp.Header.Get("Location"))
-	if err != nil || to.Scheme != "https" || to.User != nil || (to.Port() != "" && to.Port() != "443") {
-		return false
-	}
-	host := strings.ToLower(to.Hostname())
-	if host != origin.Hostname() && !(origin.Hostname() == "chatgpt.com" && host == "auth.openai.com") {
-		return false
-	}
-	switch strings.Trim(strings.ToLower(to.Path), "/") {
-	case "login", "log-in", "signin", "sign-in", "auth/login", "auth/signin", "u/login":
-		return true
-	}
-	return false
-}
 
 // A successful HTTPS exchange can still lead to an interstitial. Look only
 // for explicit notices in visible text within the bounded response prefix.
@@ -76,6 +47,12 @@ func checkPage(prefix []byte, ai bool) issue {
 			return issue{"portal", "Возможно, требуется вход в сеть"}
 		}
 	}
+	if ai {
+		// A generic "Access denied" heading can precede a precise reason.
+		if denied := checkAccess(text, strings.Join(strings.Fields(strings.ToLower(title.String())), " ")); denied.code != "" {
+			return denied
+		}
+	}
 	for _, notice := range []string{
 		"access denied", "access blocked", "request blocked", "website blocked",
 		"site is blocked", "page has been blocked", "blocked by policy", "403 forbidden", "доступ ограничен", "доступ запрещен",
@@ -89,35 +66,48 @@ func checkPage(prefix []byte, ai bool) issue {
 	if !markup {
 		return issue{"content", "Неожиданный формат страницы"}
 	}
-	if ai {
-		return checkAccess(text, strings.Join(strings.Fields(strings.ToLower(title.String())), " "))
-	}
 	return issue{}
 }
 
 func checkAccess(text, title string) issue {
 	for _, notice := range []string{
 		"verify you are human", "verify you are a human", "verify that you are human",
-		"checking your browser", "подтвердите, что вы человек", "подтвердите, что вы не робот",
+		"checking your browser", "complete the captcha", "confirm you are not a robot",
+		"подтвердите, что вы человек", "подтвердите, что вы не робот", "пройдите проверку captcha",
 	} {
 		if strings.Contains(text, notice) {
 			return challenge
 		}
 	}
-	if strings.TrimRight(title, ".…") == "just a moment" {
+	switch strings.TrimRight(title, ".…") {
+	case "just a moment", "captcha", "security verification", "проверка безопасности":
 		return challenge
+	case "unsupported country", "unsupported region":
+		return region
+	}
+	text = strings.ReplaceAll(text, "’", "'")
+	text = strings.ReplaceAll(text, "isn't", "is not")
+	text = strings.ReplaceAll(text, "not currently", "not")
+	if regionCode(text) || text == "unsupported country" || text == "unsupported region" {
+		return region
 	}
 	for _, notice := range []string{
-		"not available in your country", "not available in your region", "unsupported country",
-		"недоступен в вашей стране", "недоступен в вашем регионе",
+		"not available in your country", "not available in your region", "not available in your location",
+		"unavailable in your country", "unavailable in your region", "unavailable in your location",
+		"not supported in your country", "not supported in your region", "not supported in your location",
+		"your country is not supported", "your region is not supported", "user location is not supported",
+		"country, region, or territory not supported", "unsupported country, region, or territory", "unsupported country or region",
+		"недоступен в вашей стране", "недоступен в вашем регионе", "недоступна в вашей стране", "недоступна в вашем регионе",
+		"недоступно в вашей стране", "недоступно в вашем регионе", "ваш регион не поддерживается", "ваша страна не поддерживается",
+		"не поддерживается в вашей стране", "не поддерживается в вашем регионе",
 	} {
 		if strings.Contains(text, notice) {
-			return issue{"blocked", "Возможно, доступ к сайту ограничен"}
+			return region
 		}
 	}
 	// A sign-in button on a public page is normal. Require a dedicated
 	// login title or an explicit prompt to continue.
-	for _, notice := range []string{"sign in to continue", "log in to continue", "войдите, чтобы продолжить"} {
+	for _, notice := range []string{"sign in to continue", "log in to continue", "войдите, чтобы продолжить", "чтобы продолжить, войдите"} {
 		if strings.Contains(text, notice) {
 			return login
 		}
@@ -125,7 +115,8 @@ func checkAccess(text, title string) issue {
 	for _, part := range strings.FieldsFunc(title, func(r rune) bool { return strings.ContainsRune("|—–-", r) }) {
 		switch strings.TrimSpace(part) {
 		case "sign in", "log in", "login", "sign in to claude", "log in to claude",
-			"sign in to chatgpt", "log in to chatgpt", "вход", "войти":
+			"sign in to chatgpt", "log in to chatgpt", "sign in to gemini", "sign in to google ai studio",
+			"sign in to perplexity", "log in to perplexity", "вход", "войти":
 			return login
 		}
 	}

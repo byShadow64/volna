@@ -6,6 +6,7 @@ import json
 import os
 import re
 import socket
+import ssl
 import subprocess
 import time
 from contextlib import ExitStack
@@ -34,8 +35,8 @@ class Results:
 
 
 class Session:
-    def __init__(self, path):
-        self.core = subprocess.Popen([str(path)], cwd=path.parent, stdin=subprocess.PIPE,
+    def __init__(self, path, *args):
+        self.core = subprocess.Popen([str(path), *args], cwd=path.parent, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                      encoding="utf-8", creationflags=subprocess.CREATE_NO_WINDOW)
 
@@ -60,6 +61,10 @@ class Session:
             code = re.search(r"(?:кодом|код Windows) (\d+)", state["error"])
             suffix = " (Windows " + code[1] + ")" if code else ""
             raise RuntimeError(f"Core failed to complete {action}" + suffix)
+        if action in ("dns", "dns-test") and not state["error"]:
+            plan = state["preview"] if action == "dns-test" else state["dns"]
+            if any(row["total"] != dns_samples(state, category) for category, row in (plan or {}).items()):
+                raise RuntimeError("Unexpected DNS sample count")
         return state
 
     def close(self):
@@ -76,21 +81,40 @@ class Session:
 HTTPS_HOSTS = {
     "youtube": ("www.youtube.com", "i.ytimg.com"),
     "discord": ("discord.com", "cdn.discordapp.com"),
-    "ai": ("chatgpt.com", "claude.ai"),
+    "ai": ("chatgpt.com", "claude.ai", "gemini.google.com", "aistudio.google.com", "www.perplexity.ai"),
 }
+
+
+def ai_hosts(state):
+    version = tuple(map(int, state["version"].split(".")))
+    return HTTPS_HOSTS["ai"] if version >= (0, 2, 7) else HTTPS_HOSTS["ai"][:2]
+
+
+def dns_samples(state, category):
+    # DNS preview and apply do one pass. Network tuning verifies both passes.
+    return len(ai_hosts(state)) if category == "ai" else 2
+
+
+def verify_targets(state, services, report):
+    hosts = dict(HTTPS_HOSTS, ai=ai_hosts(state))
+    expected = [(key, host) for key in hosts if key in services for host in hosts[key]]
+    if ([(row["service"], row["host"]) for row in report["results"]] != expected or
+            report["total"] != len(expected) or report["passed"] != sum(row["ok"] for row in report["results"])):
+        raise RuntimeError("Unexpected HTTPS targets or counts")
+    if any(row["ok"] and row.get("problem") == "region" for row in report["results"]):
+        raise RuntimeError("Regional restriction counted as HTTPS success")
 
 
 def capture(results, label, state, services=("youtube", "discord")):
     report = state["measurements"][-1]
-    targets = [(key, host) for key, hosts in HTTPS_HOSTS.items() if key in services for host in hosts]
-    if [(row["service"], row["host"]) for row in report["results"]] != targets:
-        raise RuntimeError("Unexpected targets")
+    verify_targets(state, services, report)
     for row in report["results"]:
+        details = "Regional restriction reported by the site" if row.get("problem") == "region" else row["detail"]
         results.record(f"{label} / {row['host']}", row["ok"],
-                       f"{row['successes']}/{row['attempts']} · {row['ms']} ms · {row['detail']}")
+                       f"{row['successes']}/{row['attempts']} · {row['ms']} ms · {details}")
 
 
-def check_ai_pac(pac):
+def check_ai_pac(pac, routed, direct):
     # Fetch only the core's local PAC, without redirects or environment proxies.
     match = re.fullmatch(r"http://127[.]0[.]0[.]1:([1-9][0-9]{0,4})/volna[.]pac", pac)
     if not match or int(match[1]) > 65535:
@@ -108,8 +132,8 @@ def check_ai_pac(pac):
         conn.close()
     # Evaluate the real routing function in an isolated offline renderer.
     # No navigation, credentials, DNS queries or AI conversations are needed.
-    routed = HTTPS_HOSTS["ai"] + HTTPS_HOSTS["discord"]
-    direct = HTTPS_HOSTS["youtube"] + ("chatgpt.com.invalid", "notclaude.ai")
+    direct += ("chatgpt.com.invalid", "notclaude.ai", "www.google.com", "gemini.google.com.invalid",
+               "notperplexity.ai")
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel="msedge", headless=True, chromium_sandbox=True)
         try:
@@ -120,7 +144,7 @@ def check_ai_pac(pac):
         finally:
             browser.close()
     if actual != [f"PROXY 127.0.0.1:{match[1]}"] * len(routed) + ["DIRECT"] * len(direct):
-        raise RuntimeError("Incorrect AI and Discord PAC routes")
+        raise RuntimeError("Incorrect PAC routes for the selected services")
 
 
 def ai_discord(session, results):
@@ -129,7 +153,7 @@ def ai_discord(session, results):
         started = session.perform("start", **params)
         if started["active"] != params or started["dns"]:
             raise RuntimeError("Unexpected AI and Discord profile")
-        check_ai_pac(started["pac"])
+        check_ai_pac(started["pac"], ai_hosts(started) + HTTPS_HOSTS["discord"], HTTPS_HOSTS["youtube"])
         results.record("Browser / AI and Discord PAC", True, "Selected sites routed, YouTube stays direct")
         checked = session.perform("check", **params)
         if (checked["active"] != params or checked["pac"] != started["pac"] or
@@ -138,6 +162,102 @@ def ai_discord(session, results):
         capture(results, "Browser / AI and Discord", checked, params["services"])
     finally:
         verify_stopped(session.perform("stop"))
+
+
+def mixed_ai(session, results):
+    # Check both directions of an override. The other AI sites must inherit
+    # the base route. No external requests or DNS rules are needed.
+    openai = ("chatgpt.com", "api.openai.com", "cdn.oaistatic.com", "files.oaiusercontent.com")
+    claude = ("claude.ai", "api.anthropic.com")
+    studio = ("aistudio.google.com", "generativelanguage.googleapis.com")
+    others = ("gemini.google.com", "www.perplexity.ai")
+    cases = (
+        ({"ai": "local", "ai-claude": "direct", "ai-studio": "direct"},
+         openai + others, claude + studio),
+        ({"ai": "direct", "ai-gemini": "local", "ai-perplexity": "local"},
+         others, openai + claude + studio),
+    )
+    try:
+        for routes, routed, direct in cases:
+            params = dict(profile="smart-browser", services=["ai"], routes=routes)
+            started = session.perform("start", **params)
+            if started["active"] != params or started["dns"] or started["scope"]:
+                raise RuntimeError("Mixed AI routes or DNS changed during activation")
+            check_ai_pac(started["pac"], routed, direct + HTTPS_HOSTS["youtube"] + HTTPS_HOSTS["discord"])
+            results.record("Browser / AI-only PAC", True, f"Base {routes['ai']}, proxied {', '.join(routed)}")
+    finally:
+        verify_stopped(session.perform("stop"))
+
+
+AI_LISTENER = ("127.0.0.1", 19088)
+
+
+def ai_https(results, host):
+    # CONNECT uses the verified PAC endpoint. TLS still authenticates the
+    # public hostname. Never follow redirects, store cookies or read page text.
+    conn = http.client.HTTPSConnection(*AI_LISTENER, timeout=10, context=ssl.create_default_context())
+    conn.set_tunnel(host, 443)
+    label = f"AI window / TLS via PAC / {host}"
+    try:
+        conn.connect()
+        results.record(label, True, f"{conn.sock.version()} certificate and hostname verified")
+        label = f"AI window / HTTPS response / {host}"
+        conn.request("GET", "/", headers={"Host": host})
+        with conn.getresponse() as response:
+            results.record(label, 200 <= response.status < 400, f"HTTP {response.status}, no redirects followed")
+    except (OSError, http.client.HTTPException) as error:
+        results.record(label, False, type(error).__name__)
+    finally:
+        conn.close()
+
+
+def ai_window(path, initial, results):
+    window = Session(path, "--ai-window")
+    try:
+        # This protocol has no state polling. Keep stdin open until the report
+        # and the subsequent PAC checks are complete. EOF cancels the probe.
+        reply = window.send("ai-auto")
+        report = reply["ai"]
+        verify_targets(initial, ("ai",), report)
+        families = reply.get("families", {})
+        names = HTTPS_HOSTS["ai"]
+        if not isinstance(families, dict) or not set(families).issubset(names) or any(
+                family not in ("tcp4", "tcp6") for family in families.values()):
+            raise RuntimeError("Unexpected AI window route")
+        for row in report["results"]:
+            host = row["host"]
+            problem = row.get("problem", "")
+            attempts, successes = row["attempts"], row["successes"]
+            if (not re.fullmatch(r"[a-zA-Z]{0,16}|(?:http|proxy)_[0-9]{3}", problem) or
+                    attempts != (0 if problem == "proxy" else 2) or not 0 <= successes <= attempts or
+                    row["ok"] != (successes == 2) or row["ok"] == bool(problem) or
+                    (row["ok"] and host not in families) or
+                    (host in families and problem not in ("", "login", "challenge"))):
+                raise RuntimeError("Inconsistent AI window result")
+            family = {"tcp4": "IPv4", "tcp6": "IPv6"}.get(families.get(host), "no route")
+            results.record(f"AI window / {host}", row["ok"],
+                           f"{family} · {problem or 'ok'} · {successes}/{attempts} · {row['ms']} ms")
+        if families:
+            if reply.get("pac") != "http://127.0.0.1:19088/volna.pac":
+                raise RuntimeError("Missing or unexpected AI window PAC")
+            routed = tuple(name for name in names if name in families)
+            direct = tuple(name for name in names if name not in families)
+            check_ai_pac(reply["pac"], routed, direct + HTTPS_HOSTS["youtube"] + HTTPS_HOSTS["discord"])
+            results.record("AI window / PAC", True, f"{len(routed)}/{len(names)} AI sites routed")
+            ai_https(results, next((row["host"] for row in report["results"] if row["ok"]), routed[0]))
+        elif reply.get("pac"):
+            raise RuntimeError("AI window exposed a PAC without any routes")
+        else:
+            results.record("AI window / PAC", False, "No available IP family, HTTPS tunnel not attempted")
+    finally:
+        window.close()
+
+    # Prove a new window could actually bind the same exclusive listener.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        listener.bind(AI_LISTENER)
+        listener.listen(1)
+    results.record("AI window / exit", True, "Quit acknowledged, port 19088 available")
 
 
 def playback(context, results, pac=None):
@@ -567,11 +687,12 @@ def windows_dns(session, results, before, full_stop):
         if active["error"] or active["scope"] != "windows" or set(active["dns"] or {}) != {"ai"}:
             raise RuntimeError("Windows did not apply the DNS rule")
         verify_windows(before, "while Windows DNS was active", active=True)
-        return active["dns"]["ai"]["provider"]
+        return active
 
     try:
-        provider = enable("auto")
-        for host in ("chatgpt.com", "claude.ai"):
+        active = enable("auto")
+        provider = active["dns"]["ai"]["provider"]
+        for host in ai_hosts(active):
             try:
                 addrs = socket.getaddrinfo(host + ".", 443, type=socket.SOCK_STREAM)
                 ok = any(ipaddress.ip_address(a[4][0]).is_global for a in addrs)
@@ -583,7 +704,7 @@ def windows_dns(session, results, before, full_stop):
         verify_windows(before, "after dns-off")
     results.record("Windows DNS cleanup", True, "Adapter DNS, proxy and NRPT restored after dns-off")
 
-    # Reuse the validated operator for the mandatory two-name recheck.
+    # Reuse the validated operator for the mandatory category recheck.
     # No extra Windows resolver probes are needed to verify teardown.
     if full_stop:
         enable(provider)
@@ -606,13 +727,15 @@ def provider_checks(session, results, categories):
         if any(row["provider"] != provider or row.get("backup") for row in plan.values()):
             raise RuntimeError("Manual provider was not exclusive")
         passed = sum(row["passed"] for row in plan.values())
-        total = len(categories) * 2
+        total = sum(dns_samples(preview, category) for category in categories)
         details = f"{passed}/{total} sample names" if plan else "No complete plan returned"
         results.record(f"DoH / {provider}", passed == total, details)
 
 
 def verify_browser_tune(results, params, out, previous=None):
     rows = out["measurements"] or []
+    for report in rows:
+        verify_targets(out, params["services"], report)
     profiles = [report["profile"] for report in rows]
     original = previous["active"] if previous else None
     label = "Browser tuning" if previous is None else "Repeat browser tuning"
@@ -623,10 +746,7 @@ def verify_browser_tune(results, params, out, previous=None):
         if any(out[key] != previous[key] for key in ("active", "dns", "scope", "pac")):
             raise RuntimeError("Quick check changed the browser profile, DNS or PAC")
         report = rows[0]
-        targets = [(key, host) for key, hosts in HTTPS_HOSTS.items() if key in params["services"] for host in hosts]
-        if ([(r["service"], r["host"]) for r in report["results"]] != targets or
-                report["passed"] != len(targets) or report["total"] != len(targets) or
-                any(not r["ok"] or r["attempts"] != 3 or r["successes"] != 3 for r in report["results"])):
+        if any(not r["ok"] or r["attempts"] != 3 or r["successes"] != 3 for r in report["results"]):
             raise RuntimeError("Quick check requires three successful attempts per selected host")
         detail = "quick check with unchanged profile, DNS and PAC"
     else:
@@ -650,15 +770,17 @@ def verify_browser_tune(results, params, out, previous=None):
         raise RuntimeError("Repeat tuning replaced an existing DNS rule")
     if bool(out["active"] or dns) != bool(out["pac"]):
         raise RuntimeError("PAC does not match the tuned browser settings")
-    for item in dns.values():
-        # Two names queried twice. Both passes must be complete.
-        if item["passed"] != 4 or item["total"] != 4 or item["provider"] not in PROVIDERS:
+    replies = 0
+    for category, item in dns.items():
+        expected = 2 * dns_samples(out, category)
+        if item["passed"] != expected or item["total"] != expected or item["provider"] not in PROVIDERS:
             raise RuntimeError("Unverified DNS selection after tuning")
+        replies += expected
         backup = item.get("backup")
         if backup and (backup not in PROVIDERS or backup == item["provider"]):
             raise RuntimeError("Unexpected DNS backup after tuning")
     if categories:
-        selected = (f"{len(dns)}/{len(categories)} categories selected, 4/4 replies each"
+        selected = (f"{len(dns)}/{len(categories)} categories selected, {replies}/{replies} DNS replies"
                     if dns else "System DNS retained for all categories")
         results.record(label + " / DNS", True, selected)
     completed = sum(row["successes"] for report in rows for row in report["results"])
@@ -864,7 +986,8 @@ def run():
     if before_windows["owned"]:
         raise RuntimeError("Unexpected preexisting Volna rules")
     quit_with_dns = False
-    session = Session(Path("dist/app/Volna.Core.exe").resolve())
+    path = Path("dist/app/Volna.Core.exe").resolve()
+    session = Session(path)
     try:
         initial = session.perform("state")
         print("Core version", initial["version"])
@@ -875,6 +998,9 @@ def run():
         capture(results, "Baseline", session.perform("check", **params))
         if version >= (0, 2, 3):
             ai_discord(session, results)
+        if version >= (0, 2, 7):
+            mixed_ai(session, results)
+            ai_window(path, initial, results)
         active = session.perform("start", **params)
         if active["active"] != params:
             raise RuntimeError("Local profile did not start")

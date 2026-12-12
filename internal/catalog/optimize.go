@@ -5,11 +5,20 @@ import (
 	"net"
 	"net/netip"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/byShadow64/volna/internal/netguard"
 )
+
+// OptimizeTotal is the number of DNS replies required for two full rounds.
+func OptimizeTotal(id string) int {
+	for _, c := range Categories {
+		if c.ID == id {
+			return 2 * len(c.samples)
+		}
+	}
+	return 0
+}
 
 // Optimize returns only the categories worth overriding. The caller excludes
 // categories already covered by its own active DNS rules.
@@ -37,62 +46,10 @@ func systemMeasurement(resolve lookupIP) measurement {
 	}
 }
 
-type dnsTrial struct {
-	category Category
-	provider string // Empty only for the system baseline.
-	answers  [4]sampleResult
-}
-
 func optimizeWith(ctx context.Context, choices map[string]string, doh measurement, resolve lookupIP) (Plan, error) {
-	if err := Validate(choices); err != nil {
+	jobs, err := collectTrials(ctx, choices, doh, systemMeasurement(resolve))
+	if err != nil {
 		return nil, err
-	}
-	var jobs []dnsTrial
-	for _, c := range Categories {
-		switch choice := choices[c.ID]; choice {
-		case "":
-			continue
-		case "auto":
-			jobs = append(jobs, dnsTrial{category: c})
-			for _, id := range providers {
-				jobs = append(jobs, dnsTrial{category: c, provider: id})
-			}
-		default:
-			jobs = append(jobs, dnsTrial{category: c, provider: choice})
-		}
-	}
-
-	// A second pass starts only after all first-pass lookups finish. This
-	// prevents simultaneous requests for the same name being merged by Go.
-	system := systemMeasurement(resolve)
-	slots := make(chan struct{}, maxConcurrent)
-	var wg sync.WaitGroup
-	for round := range 2 {
-		for i := range jobs {
-			job := &jobs[i]
-			lookup := doh
-			if job.provider == "" {
-				lookup = system
-			}
-			for j, host := range job.category.samples {
-				select {
-				case slots <- struct{}{}:
-				case <-ctx.Done():
-					wg.Wait()
-					return nil, ctx.Err()
-				}
-				wg.Go(func() {
-					defer func() { <-slots }()
-					if ctx.Err() == nil {
-						job.answers[2*round+j] = sample(ctx, lookup, job.provider, host)
-					}
-				})
-			}
-		}
-		wg.Wait()
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
 	}
 
 	baselines := make(map[string]*dnsTrial)
@@ -104,7 +61,7 @@ func optimizeWith(ctx context.Context, choices map[string]string, doh measuremen
 			baselines[id] = job
 			continue
 		}
-		r := evaluate(job.provider, job.answers[:])
+		r := evaluate(job.provider, job.answers)
 		if r.Passed != r.Total {
 			continue
 		}
@@ -134,19 +91,21 @@ func slower(old sampleResult, current time.Duration) bool {
 }
 
 // A complete candidate improves availability if the OS missed any of the
-// four lookups. Otherwise the gain must survive a repeat against warm caches.
+// lookups. Otherwise the gain must survive a repeat against warm caches.
 func (job *dnsTrial) improves(before *dnsTrial) bool {
-	for i := range 2 {
-		a, b := job.answers[i].elapsed, job.answers[i+2].elapsed
+	first, second := job.round(0), job.round(1)
+	oldFirst, oldSecond := before.round(0), before.round(1)
+	for i := range first {
+		a, b := first[i].elapsed, second[i].elapsed
 		fast, slow := min(a, b), max(a, b)
 		// Tolerate connection setup and ordinary jitter, but not a large
 		// outlier for the same name hidden by a good overall median.
 		if slow-fast > 250*time.Millisecond && slow > 4*fast {
 			return false
 		}
-		// A gain or restored connectivity on the other name must not hide
+		// A gain or restored connectivity on another name must not hide
 		// a persistent regression on a name that already worked.
-		if slower(before.answers[i], a) && slower(before.answers[i+2], b) {
+		if slower(oldFirst[i], a) && slower(oldSecond[i], b) {
 			return false
 		}
 	}
@@ -155,9 +114,9 @@ func (job *dnsTrial) improves(before *dnsTrial) bool {
 			return true
 		}
 	}
-	for i := 0; i < len(job.answers); i += 2 {
-		old := evaluate("", before.answers[i:i+2]).Ms
-		current := evaluate(job.provider, job.answers[i:i+2]).Ms
+	for round := range 2 {
+		old := evaluate("", before.round(round)).Ms
+		current := evaluate(job.provider, job.round(round)).Ms
 		if old-current < 20 || 4*(old-current) < old {
 			return false
 		}

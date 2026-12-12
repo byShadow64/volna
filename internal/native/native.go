@@ -39,6 +39,7 @@ type Hub struct {
 	slots        chan struct{}
 	newDialer    func(bool) dialer
 	newDNSDialer func(dnsroute.Route) dialer
+	familyDialer func(ipv6 bool) dialer // Set only on a dedicated AI listener.
 	dns          catalog.Plan
 	dnsDialers   map[dnsroute.Route]dialer
 	active       map[*lease]context.CancelFunc
@@ -60,8 +61,13 @@ func Listen() (*Hub, error) {
 	if err != nil {
 		return nil, err
 	}
+	return serve(l, nil), nil
+}
+
+func serve(l net.Listener, familyDialer func(bool) dialer) *Hub {
 	h := &Hub{
 		addr: l.Addr().String(), slots: make(chan struct{}, 128),
+		familyDialer: familyDialer,
 		newDialer:    func(secure bool) dialer { return resolver.New(secure) },
 		newDNSDialer: providerDialer,
 		active:       make(map[*lease]context.CancelFunc),
@@ -72,7 +78,7 @@ func Listen() (*Hub, error) {
 			h.shutdown()
 		}
 	}()
-	return h, nil
+	return h
 }
 
 func (h *Hub) shutdown() {
@@ -100,12 +106,19 @@ func (h *Hub) Close() error {
 }
 
 func (h *Hub) Start(sel profiles.Selection) (*Session, error) {
+	if h.familyDialer != nil {
+		return nil, errAIMode
+	}
 	if err := sel.Validate(); err != nil {
 		return nil, err
 	}
 	if !profiles.Native(sel.Profile) {
 		return nil, errors.New("Выберите встроенный профиль")
 	}
+	return h.start(sel.DomainGroups())
+}
+
+func (h *Hub) start(groups []profiles.DomainGroup) (*Session, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
@@ -117,23 +130,26 @@ func (h *Hub) Start(sel profiles.Selection) (*Session, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Session{
 		hub: h, ctx: ctx, cancel: cancel,
-		domains: sel.Domains(), direct: []string{}, dialers: make(map[string]dialer),
+		direct: []string{}, dialers: make(map[string]dialer),
 	}
 	// Snapshot the validated routes. Keep one resolver (and its DNS cache)
 	// per active mode, scoped to this session. Direct routes need neither.
 	modes := make(map[string]dialer)
-	for _, service := range sel.Services {
-		route := sel.Route(service)
-		domains := profiles.Selection{Services: []string{service}}.Domains()
-		if route == "direct" {
-			s.direct = append(s.direct, domains...)
+	for _, group := range groups {
+		if group.Route == "direct" {
+			s.direct = append(s.direct, group.Domains...)
 			continue
 		}
-		if _, ok := modes[route]; !ok {
-			modes[route] = h.newDialer(route == "secure")
+		if _, ok := modes[group.Route]; !ok {
+			if h.familyDialer != nil {
+				modes[group.Route] = h.familyDialer(group.Route == "tcp6")
+			} else {
+				modes[group.Route] = h.newDialer(group.Route == "secure")
+			}
 		}
-		for _, domain := range domains {
-			s.dialers[domain] = modes[route]
+		s.domains = append(s.domains, group.Domains...)
+		for _, domain := range group.Domains {
+			s.dialers[domain] = modes[group.Route]
 		}
 	}
 	h.current = s

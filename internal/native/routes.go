@@ -22,6 +22,9 @@ func providerDialer(route dnsroute.Route) dialer {
 // SetDNS installs a snapshot independently from the current browser profile.
 // A nil or empty plan removes all category overrides.
 func (h *Hub) SetDNS(plan catalog.Plan) error {
+	if h.familyDialer != nil {
+		return errAIMode
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
@@ -126,7 +129,7 @@ func (h *Hub) rebuildLocked() {
 			d := destination{provider: route.Primary}
 			if h.current != nil {
 				d.dial = h.current.dialerFor(domain)
-				d.split = d.dial != nil
+				d.split = d.dial != nil && h.familyDialer == nil
 			}
 			if d.provider != "" {
 				d.dial = h.dnsDialers[route]
@@ -137,7 +140,9 @@ func (h *Hub) rebuildLocked() {
 	h.routes = table
 	// A backup-only change affects future DNS lookups, not an active stream.
 	for l, cancel := range h.active {
-		if next, _ := table.lookup(l.host); next != l.policy {
+		// An unsplit system-DNS tunnel has the same policy flags as
+		// an absent route. Removing its dialer must still close it.
+		if next, dial := table.lookup(l.host); dial == nil || next != l.policy {
 			cancel()
 		}
 	}

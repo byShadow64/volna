@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,10 +34,11 @@ func TestOptimizeLatency(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var sys, google, calls atomic.Int32
 				os := func(ctx context.Context, network, host string) ([]netip.Addr, error) {
-					if network != "ip" || host != "chatgpt.com." && host != "claude.ai." {
+					name, absolute := strings.CutSuffix(host, ".")
+					if network != "ip" || !absolute || !slices.Contains(aiSamples, name) {
 						t.Errorf("unexpected system query %s / %s", network, host)
 					}
-					round := (sys.Add(1) - 1) / 2
+					round := int(sys.Add(1)-1) / len(aiSamples)
 					time.Sleep(time.Duration(tc.os[round]) * time.Millisecond)
 					return []netip.Addr{netip.MustParseAddr("8.8.8.8")}, nil
 				}
@@ -45,15 +47,15 @@ func TestOptimizeLatency(t *testing.T) {
 					if provider != "google" {
 						return time.Millisecond, false
 					}
-					round := (google.Add(1) - 1) / 2
+					round := int(google.Add(1)-1) / len(aiSamples)
 					return time.Duration(tc.doh[round]) * time.Millisecond, true
 				}
 				got, err := optimizeWith(t.Context(), map[string]string{"ai": "auto"}, doh, os)
 				want := Plan{}
 				if tc.wantMS > 0 {
-					want["ai"] = Result{Provider: "google", Passed: 4, Total: 4, Ms: tc.wantMS}
+					want["ai"] = Result{Provider: "google", Passed: 10, Total: 10, Ms: tc.wantMS}
 				}
-				if err != nil || !maps.Equal(got, want) || sys.Load() != 4 || google.Load() != 4 || int(calls.Load()) != len(dnsroute.Providers())*4 {
+				if err != nil || !maps.Equal(got, want) || sys.Load() != 10 || google.Load() != 10 || int(calls.Load()) != len(dnsroute.Providers())*10 {
 					t.Fatal(got, err, sys.Load(), google.Load(), calls.Load())
 				}
 			})
@@ -61,48 +63,103 @@ func TestOptimizeLatency(t *testing.T) {
 	}
 }
 
-func TestOptimizeProtectsEachWorkingName(t *testing.T) {
-	for _, missing := range []bool{false, true} {
-		synctest.Test(t, func(t *testing.T) {
-			// A fast answer for Claude must not hide a repeatable slowdown
-			// for ChatGPT, even if the OS missed one of the Claude queries.
-			var claude atomic.Int32
-			os := func(_ context.Context, _, host string) ([]netip.Addr, error) {
-				if host == "claude.ai." {
-					if missing && claude.Add(1) == 1 {
-						return nil, errors.New("unavailable")
-					}
-					time.Sleep(300 * time.Millisecond)
-				} else {
-					time.Sleep(20 * time.Millisecond)
-				}
-				return []netip.Addr{netip.MustParseAddr("8.8.8.8")}, nil
-			}
+func TestAIExplicitSelection(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		rounds int
+		fail   bool
+	}{
+		{"check", 1, false},
+		{"tune", 2, false},
+		{"loss in confirmation round", 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			choices := map[string]string{"ai": "quad9"}
+			var mu sync.Mutex
+			calls := make(map[string]int)
 			doh := func(_ context.Context, provider, host string) (time.Duration, bool) {
-				var chatgpt, claudeMS int
-				switch provider {
-				case "google":
-					chatgpt, claudeMS = 120, 10 // Fastest overall, but 6x slower on ChatGPT.
-				case "cloudflare":
-					chatgpt, claudeMS = 20, 120
-				case "quad9":
-					chatgpt, claudeMS = 135, 15 // Unsuitable as backup, too.
-				case "adguard":
-					chatgpt, claudeMS = 25, 145
-				default:
-					return 0, false
+				mu.Lock()
+				defer mu.Unlock()
+				if provider != "quad9" || !slices.Contains(aiSamples, host) {
+					t.Errorf("unexpected manual query %s / %s", provider, host)
 				}
-				if host == "chatgpt.com" {
-					return time.Duration(chatgpt) * time.Millisecond, true
+				if calls[host] == 1 && len(calls) != len(aiSamples) {
+					t.Error("second round started before all names were queried")
 				}
-				return time.Duration(claudeMS) * time.Millisecond, true
+				calls[host]++
+				return time.Millisecond, !(tc.fail && host == "aistudio.google.com" && calls[host] == 2)
 			}
-			got, err := optimizeWith(t.Context(), map[string]string{"ai": "auto"}, doh, os)
-			want := Plan{"ai": {Provider: "cloudflare", Backup: "adguard", Ms: 70, Passed: 4, Total: 4}}
-			if err != nil || !maps.Equal(got, want) {
-				t.Fatalf("one missing OS answer: %t, got %v, error %v", missing, got, err)
+			var plan Plan
+			var err error
+			if tc.rounds == 1 {
+				plan, err = selectWith(t.Context(), choices, doh)
+			} else {
+				plan, err = optimizeWith(t.Context(), choices, doh, func(context.Context, string, string) ([]netip.Addr, error) {
+					t.Error("manual DNS selection triggered a system lookup")
+					return nil, nil
+				})
+			}
+			for _, name := range aiSamples {
+				if calls[name] != tc.rounds {
+					t.Errorf("%s measured %d times", name, calls[name])
+				}
+			}
+			want := Plan{}
+			if !tc.fail {
+				n := tc.rounds * len(aiSamples)
+				want["ai"] = Result{Provider: "quad9", Passed: n, Total: n, Ms: 1}
+			}
+			if err != nil || !maps.Equal(plan, want) {
+				t.Fatal(plan, err)
 			}
 		})
+	}
+}
+
+func TestOptimizeProtectsEachWorkingName(t *testing.T) {
+	for _, protected := range aiSamples {
+		for _, missing := range []bool{false, true} {
+			synctest.Test(t, func(t *testing.T) {
+				// A better median or a missed OS answer on another name must
+				// never hide a repeatable slowdown on the protected name.
+				var skipped atomic.Bool
+				os := func(_ context.Context, _, host string) ([]netip.Addr, error) {
+					if host != protected+"." {
+						if missing && !skipped.Swap(true) {
+							return nil, errors.New("unavailable")
+						}
+						time.Sleep(300 * time.Millisecond)
+					} else {
+						time.Sleep(20 * time.Millisecond)
+					}
+					return []netip.Addr{netip.MustParseAddr("8.8.8.8")}, nil
+				}
+				doh := func(_ context.Context, provider, host string) (time.Duration, bool) {
+					var protectedMS, otherMS int
+					switch provider {
+					case "google":
+						protectedMS, otherMS = 120, 10 // Fastest overall, but 6x slower on one name.
+					case "cloudflare":
+						protectedMS, otherMS = 20, 120
+					case "quad9":
+						protectedMS, otherMS = 135, 15 // Unsuitable as backup, too.
+					case "adguard":
+						protectedMS, otherMS = 25, 145
+					default:
+						return 0, false
+					}
+					if host == protected {
+						return time.Duration(protectedMS) * time.Millisecond, true
+					}
+					return time.Duration(otherMS) * time.Millisecond, true
+				}
+				got, err := optimizeWith(t.Context(), map[string]string{"ai": "auto"}, doh, os)
+				want := Plan{"ai": {Provider: "cloudflare", Backup: "adguard", Ms: 120, Passed: 10, Total: 10}}
+				if err != nil || !maps.Equal(got, want) {
+					t.Fatalf("protected %s, one missing OS answer: %t, got %v, error %v", protected, missing, got, err)
+				}
+			})
+		}
 	}
 }
 
@@ -119,14 +176,15 @@ func TestOptimizeRepeatedSlowdown(t *testing.T) {
 		{"both thresholds", 400, 500, 500, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			answers := func(first, second int) [4]sampleResult {
-				return [4]sampleResult{
+			answers := func(first, second int) []sampleResult {
+				return []sampleResult{
 					{time.Duration(first) * time.Millisecond, true}, {time.Millisecond, true},
 					{time.Duration(second) * time.Millisecond, true}, {time.Millisecond, true},
 				}
 			}
-			candidate := dnsTrial{provider: "google", answers: answers(tc.first, tc.second)}
-			os := dnsTrial{answers: answers(tc.os, tc.os)}
+			category := Category{samples: []string{"github.com", "gitlab.com"}}
+			candidate := dnsTrial{category: category, provider: "google", answers: answers(tc.first, tc.second)}
+			os := dnsTrial{category: category, answers: answers(tc.os, tc.os)}
 			os.answers[1].elapsed, os.answers[3].elapsed = time.Second, time.Second
 			if got := candidate.improves(&os); got != tc.want {
 				t.Fatalf("improves = %t, want %t", got, tc.want)
@@ -148,9 +206,9 @@ func TestOptimizeAvailabilityAndManualIsolation(t *testing.T) {
 	os := func(ctx context.Context, network, host string) ([]netip.Addr, error) {
 		count("system " + host)
 		switch host {
-		case "claude.ai.":
+		case "www.perplexity.ai.":
 			return []netip.Addr{netip.MustParseAddr("::ffff:127.0.0.1")}, nil
-		case "chatgpt.com.", "www.youtube.com.", "i.ytimg.com.":
+		case "chatgpt.com.", "claude.ai.", "gemini.google.com.", "aistudio.google.com.", "www.youtube.com.", "i.ytimg.com.":
 			return []netip.Addr{netip.MustParseAddr("2606:4700:4700::1111")}, nil
 		case "github.com.", "gitlab.com.":
 			return nil, errors.New("unavailable")
@@ -161,12 +219,12 @@ func TestOptimizeAvailabilityAndManualIsolation(t *testing.T) {
 	doh := func(ctx context.Context, provider, host string) (time.Duration, bool) {
 		n := count(provider + " " + host)
 		switch host {
-		case "chatgpt.com", "claude.ai":
+		case "chatgpt.com", "claude.ai", "gemini.google.com", "aistudio.google.com", "www.perplexity.ai":
 			switch provider {
 			case "google":
-				return time.Millisecond, host != "claude.ai" || n == 1 // One loss.
+				return time.Millisecond, host != "gemini.google.com" || n == 1 // One loss.
 			case "adguard":
-				if host == "claude.ai" && n == 2 {
+				if host == "www.perplexity.ai" && n == 2 {
 					return time.Second, true // A spike hidden by the median.
 				}
 				return time.Millisecond, true
@@ -194,10 +252,11 @@ func TestOptimizeAvailabilityAndManualIsolation(t *testing.T) {
 	}
 	got, err := optimizeWith(t.Context(), choices, doh, os)
 	want := Plan{
-		"ai":   {Provider: "cloudflare", Backup: "quad9", Ms: 25, Passed: 4, Total: 4},
+		"ai":   {Provider: "cloudflare", Backup: "quad9", Ms: 25, Passed: 10, Total: 10},
 		"chat": {Provider: "mullvad", Ms: 300, Passed: 4, Total: 4},
 	}
-	if err != nil || got.Validate() != nil || !maps.Equal(got, want) || len(seen) != 2*(3*(len(dnsroute.Providers())+1)+2) {
+	wantNames := (len(aiSamples)+2+2)*(len(dnsroute.Providers())+1) + 2 + 2
+	if err != nil || got.Validate() != nil || !maps.Equal(got, want) || len(seen) != wantNames {
 		t.Fatal(got, err, seen)
 	}
 	for key, n := range seen {
@@ -233,8 +292,10 @@ func TestOptimizeSystemAnswers(t *testing.T) {
 
 func TestOptimizeTimeoutsAndCancellation(t *testing.T) {
 	choices := make(map[string]string)
+	perRound := 0
 	for _, c := range Categories {
 		choices[c.ID] = "auto"
+		perRound += sampleCount(c.ID) * (1 + len(dnsroute.Providers()))
 	}
 	for _, stop := range []bool{false, true} {
 		synctest.Test(t, func(t *testing.T) {
@@ -271,7 +332,6 @@ func TestOptimizeTimeoutsAndCancellation(t *testing.T) {
 				}
 				return
 			}
-			perRound := 2 * len(choices) * (1 + len(dnsroute.Providers()))
 			if err != nil || len(got) != 0 || int(calls.Load()) != 2*perRound || time.Since(start) != 2*selectionBudget(perRound) {
 				t.Fatal(got, err, calls.Load(), time.Since(start))
 			}

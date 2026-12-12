@@ -39,6 +39,7 @@ namespace Volna
             {
                 if (TryElevatedStartup(args)) return 0;
                 English.LoadPreference();
+                if (args.Length != 0 && args[0] == "--ai-window") return RunAiWindow(args);
                 if (args.Length != 0 && args[0] == "--prepare") return RunUpdateWorker(args);
                 if (args.Length > 1 && args[0] == "--updated" &&
                     (args.Length != 2 || args[1] != BuildInfo.Version))
@@ -84,6 +85,7 @@ namespace Volna
             On("BrowserMode", () => ChangeMode(true));
             On("SystemMode", () => ChangeMode(false));
             On("Power", Power);
+            On("AiAccess", async () => await OpenAiWindow());
             On("ApplyProfile", () => _ = Exchange(browser || state.ready ? "start" : "install"));
             On("CopyPac", CopyPac);
             On("CopyProblem", CopyProblem);
@@ -95,6 +97,14 @@ namespace Volna
             Get<CheckBox>("TuneDns").Click += (_, args) => Render();
             Command("Tune", "tune");
             Command("Check", "check");
+            Get<DockPanel>("CheckHeader").SizeChanged += (_, args) =>
+            {
+                bool wide = args.NewSize.Width >= 390;
+                Show("NetworkIcon", wide);
+                Show("CheckIcon", wide);
+                Show("CheckLongLabel", wide);
+                Show("CheckShortLabel", !wide);
+            };
             Command("Compare", "compare");
             Command("Reference", "reference");
             Command("Open", "open");
@@ -198,6 +208,7 @@ namespace Volna
             if (pending || closing || disconnected || state == null) return;
             timer.Stop();
             int ticket = ++generation;
+            if (action == "stop") StopAiWindow();
             if (action != "state")
             {
                 error = "";
@@ -264,6 +275,7 @@ namespace Volna
             if (closing) return;
             if (!preparingElevation && state != null && !disconnected && !ConfirmClose()) return;
             closing = true;
+            StopAiWindow();
             DisposeTray();
             UpdateWaves();
             StopWatchingNetwork();

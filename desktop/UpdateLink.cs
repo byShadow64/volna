@@ -20,12 +20,17 @@ namespace Volna
         {
             if (nonce == null || !Regex.IsMatch(nonce, @"\A[a-f0-9]{32}\z"))
                 throw new ArgumentException(nameof(nonce));
-            return "Volna.Update." + nonce;
+            return nonce;
         }
 
-        public static UpdateLink Connect(string nonce)
+        public static UpdateLink Connect(string nonce) => OpenClient("Volna.Update." + Name(nonce));
+        public static UpdateLink Listen(string nonce) => OpenServer("Volna.Update." + Name(nonce));
+        internal static UpdateLink ConnectAI(string nonce) => OpenClient("Volna.AI." + Name(nonce));
+        internal static UpdateLink ListenAI(string nonce) => OpenServer("Volna.AI." + Name(nonce));
+
+        private static UpdateLink OpenClient(string name)
         {
-            var client = new NamedPipeClientStream(".", Name(nonce), PipeDirection.InOut,
+            var client = new NamedPipeClientStream(".", name, PipeDirection.InOut,
                 PipeOptions.Asynchronous, TokenImpersonationLevel.Anonymous);
             try
             {
@@ -35,9 +40,8 @@ namespace Volna
             catch { client.Dispose(); throw; }
         }
 
-        public static UpdateLink Listen(string nonce)
+        private static UpdateLink OpenServer(string name)
         {
-            string name = Name(nonce);
             var acl = new PipeSecurity();
             var remote = new SecurityIdentifier(WellKnownSidType.NetworkSid, null);
             acl.AddAccessRule(new PipeAccessRule(remote, PipeAccessRights.FullControl, AccessControlType.Deny));

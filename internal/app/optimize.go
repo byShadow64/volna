@@ -99,12 +99,20 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 	if profiles.Native(wanted.Profile) {
 		plan.Profile = profiles.SmartBrowser
 	}
+	routes := profiles.RouteIDs(services)
+	baseRoutes := byRoute(baseline)
+	for i, report := range reports {
+		reports[i] = byRoute(report)
+	}
 	useful := false
-	for _, service := range services {
-		plan.Routes[service] = Direct
-		if win := tune.Choose(baseline, reports, service); win >= 0 {
-			plan.Routes[service] = opts[win].ID
+	for _, id := range routes {
+		route := Direct
+		if win := tune.Choose(baseRoutes, reports, id); win >= 0 {
+			route = opts[win].ID
 			useful = true
+		}
+		if slices.Contains(services, id) || route != plan.Routes["ai"] {
+			plan.Routes[id] = route
 		}
 	}
 	if !useful {
@@ -114,7 +122,7 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 			trial.proven = trial.current
 		}
 		if baseline.Passed == 0 {
-			return "Нет стабильного результата. Проверьте сеть и DNS. Настройки сохранены без изменений.", nil
+			return "Не удалось подтвердить доступ к сайтам. Настройки сохранены без изменений.", nil
 		}
 		return "Профили не дали устойчивого выигрыша. Оставили прежние настройки.", nil
 	}
@@ -129,7 +137,7 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 		return "", err
 	}
 	var old *probe.Report
-	if original != nil && slices.ContainsFunc(services, func(id string) bool { return original.Route(id) != Direct }) {
+	if original != nil && slices.ContainsFunc(services, original.Routed) {
 		c.progress("Проверяем исходный профиль · 5 попыток")
 		if err = c.start(ctx, *original); err != nil {
 			return "", err
@@ -164,10 +172,11 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 	// If direct access deteriorated mid-test, a partial recovery must not
 	// count as a win over the initial, healthier connection.
 	changed := changedRoutes(plan, nil)
+	jointRoutes := byRoute(joint)
 	if !trial.preservesConnection(joint, services) ||
-		!tune.ConfirmChanged(joint, baseline, services, changed) ||
-		!tune.ConfirmChanged(joint, fresh, services, changed) ||
-		(old != nil && !tune.ConfirmChanged(joint, *old, services, changedRoutes(plan, original))) {
+		!tune.ConfirmChanged(jointRoutes, baseRoutes, routes, changed) ||
+		!tune.ConfirmChanged(jointRoutes, byRoute(fresh), routes, changed) ||
+		(old != nil && !tune.ConfirmChanged(jointRoutes, byRoute(*old), routes, changedRoutes(plan, original))) {
 		return "Повторный тест не подтвердил улучшение. Вернули прежние настройки.", nil
 	}
 	c.mu.Lock()
@@ -196,7 +205,7 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 
 func changedRoutes(plan profiles.Selection, original *profiles.Selection) []string {
 	var changed []string
-	for _, id := range plan.Services {
+	for _, id := range profiles.RouteIDs(plan.Services) {
 		before := Direct
 		if original != nil {
 			before = original.Route(id)
