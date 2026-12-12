@@ -72,6 +72,7 @@ namespace Volna
             On("BrowserMode", () => ChangeMode(true));
             On("SystemMode", () => ChangeMode(false));
             On("Power", Power);
+            On("ApplyProfile", () => _ = Exchange(browser || state.ready ? "start" : "install"));
             On("CopyPac", CopyPac);
             On("Export", SaveReport);
             On("Recommend", ApplyRecommended);

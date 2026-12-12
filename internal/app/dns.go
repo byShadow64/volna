@@ -80,3 +80,23 @@ func (c *Controller) stopDNS() error {
 	}
 	return nil
 }
+
+// Startup recovery is independent of browser DNS. Never sweep stale rules
+// while the current session owns a Windows lease, even if its undo fails.
+func (c *Controller) releaseDNS() error {
+	if c.state.Scope == "windows" {
+		return c.stopDNS()
+	}
+	return errors.Join(c.stopDNS(), c.retryDNSCleanup())
+}
+
+func (c *Controller) retryDNSCleanup() error {
+	if c.sys.RetryDNSCleanup == nil {
+		return nil
+	}
+	if err := c.sys.RetryDNSCleanup(); err != nil {
+		return err
+	}
+	c.sys.RetryDNSCleanup = nil
+	return nil
+}

@@ -551,10 +551,12 @@
                 </StackPanel>
               </Button>
               <StackPanel>
-                <StackPanel Orientation="Horizontal" Height="34">
+                <DockPanel Height="34">
+                  <Button Name="ApplyProfile" DockPanel.Dock="Right" MinHeight="30" Padding="12,3"
+                          FontSize="13" Visibility="Collapsed" VerticalAlignment="Center"/>
                   <Path Style="{StaticResource Icon}" Stroke="{DynamicResource Accent}" Width="19" Height="19" Data="M2 7 H6 M11 7 H22 M2 17 H13 M18 17 H22 M6 7 A2.5 2.5 0 1 0 6 6.99 M13 17 A2.5 2.5 0 1 0 13 16.99"/>
                   <TextBlock Style="{StaticResource Title}" Text="Подключение"/>
-                </StackPanel>
+                </DockPanel>
                 <Border Background="{DynamicResource Soft}" CornerRadius="11" Padding="4" Margin="0,15,0,9">
                   <UniformGrid Rows="1">
                     <Button Name="BrowserMode" Style="{StaticResource Mode}" AutomationProperties.Name="Браузер">

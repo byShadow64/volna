@@ -40,8 +40,8 @@ func TestDNSIndependentLifecycle(t *testing.T) {
 		t.Fatalf("DNS not enabled: %+v", s)
 	}
 	begin(t, c, request("stop"))
-	if s = finish(t, c); s.Active != nil || s.DNS["ai"].Provider != "google" {
-		t.Fatalf("stopping the profile changed DNS: %+v", s)
+	if s = finish(t, c); s.Active != nil || s.DNS != nil || s.Scope != "" || s.Error != "" {
+		t.Fatalf("stop left profile or DNS active: %+v", s)
 	}
 	startOriginal(t, c)
 	begin(t, c, dnsRequest("windows", "quad9"))

@@ -52,6 +52,8 @@ type Measurement struct {
 
 const Direct = "direct"
 
+const stoppedMessage = "Профиль и DNS Волны отключены"
+
 type State struct {
 	Pings        []catalog.Result    `json:"pings"`
 	Preview      catalog.Plan        `json:"preview"`
@@ -81,6 +83,7 @@ type Controller struct {
 	proc       Process
 	cancel     context.CancelFunc
 	done       chan struct{}
+	stopErr    error
 	closed     bool
 	canRecover bool
 	lastCheck  bool
@@ -117,9 +120,11 @@ func (c *Controller) reapLocked() {
 	}
 	select {
 	case <-c.proc.Done():
-		c.state.Error = "Движок завершил работу"
 		if err := c.proc.Err(); err != nil {
 			c.state.Error = err.Error()
+		} else if c.state.Error == "" {
+			// A late exit after Stop timed out must not hide a cleanup failure.
+			c.state.Error = "Движок завершил работу"
 		}
 		last := c.state.Active
 		c.state.Active, c.proc, c.state.Message = nil, nil, ""
@@ -154,7 +159,14 @@ func (c *Controller) Start(req Request) error {
 		c.canRecover = false
 	}
 	c.reapLocked()
-	if req.Action == "cancel" || (req.Action == "stop" && c.state.Busy == "recover") {
+	if req.Action == "stop" && c.state.Busy == "recover" {
+		// Let the existing worker finish the launch before releasing DNS.
+		c.state.Busy, c.state.Progress = "stop", "Останавливаем профиль и DNS Волны…"
+		c.state.Preview = nil
+		c.cancel()
+		return nil
+	}
+	if req.Action == "cancel" {
 		switch c.state.Busy {
 		case "dns-ping", "dns-test", "dns", "tune", "reference", "compare", "check", "install", "recover":
 			c.cancel()
@@ -206,7 +218,7 @@ func (c *Controller) Start(req Request) error {
 		return errors.New("Неизвестная команда")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	if req.Action == "dns-test" || req.Action == "dns" || req.Action == "dns-off" {
+	if req.Action == "dns-test" || req.Action == "dns" || req.Action == "dns-off" || req.Action == "stop" {
 		c.state.Preview = nil
 	}
 	c.cancel = cancel
@@ -247,10 +259,9 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 		// Once successful, never sweep rules while this session owns a lease.
 		if r.Scope == "windows" && c.sys.RetryDNSCleanup != nil {
 			c.progress("Проверяем временные правила DNS Windows…")
-			if err = c.sys.RetryDNSCleanup(); err != nil {
+			if err = c.retryDNSCleanup(); err != nil {
 				break
 			}
-			c.sys.RetryDNSCleanup = nil
 			if err = ctx.Err(); err != nil {
 				break
 			}
@@ -261,8 +272,8 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 		err = c.stopDNS()
 		msg = "Правила DNS Волны отключены"
 	case "stop":
-		err = c.stop()
-		msg = "Профиль остановлен"
+		err = c.stopAll()
+		msg = stoppedMessage
 	case "install":
 		err = c.sys.Install(ctx, c.progress)
 		msg = "Файлы движка проверены"
@@ -308,14 +319,26 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 	}
 	ready := c.sys.Ready()
 	c.mu.Lock()
-	if r.Action == "recover" && err == nil && ctx.Err() != nil {
+	if r.Action == "recover" && ctx.Err() != nil {
 		// Cancellation may have arrived just after Launch succeeded.
 		c.mu.Unlock()
-		err = c.stop()
+		if err == nil {
+			err = c.stop()
+		} else if cancelled(err) {
+			err = nil
+		}
 		c.mu.Lock()
+		// Stop can also arrive during cancellation of a recovered process.
+		// A plain cancel leaves DNS alone.
+		if c.state.Busy == "stop" {
+			c.mu.Unlock()
+			err = errors.Join(err, c.releaseDNS())
+			c.mu.Lock()
+			msg = stoppedMessage
+		}
 	}
 	defer c.mu.Unlock()
-	if ctx.Err() != nil && cancelled(err) && c.state.Busy != "committing" {
+	if ctx.Err() != nil && cancelled(err) && c.state.Busy != "committing" && c.state.Busy != "stop" {
 		msg = "Операция отменена"
 		err = nil
 		if r.Action == "check" {
@@ -340,11 +363,20 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 	} else {
 		c.state.Message = msg
 	}
+	if c.state.Busy == "stop" {
+		c.stopErr = err
+	}
 	c.state.Ready = ready
 	c.state.Progress, c.state.Busy = "", ""
 	c.cancel()
 	close(c.done)
 	c.reapLocked()
+}
+
+// Only an explicit stop or shutdown should release both resources. Profile
+// switches and trial runs use stop so they keep the current DNS configuration.
+func (c *Controller) stopAll() error {
+	return errors.Join(c.stop(), c.releaseDNS())
 }
 
 func (c *Controller) stop() error {
@@ -471,6 +503,7 @@ func (c *Controller) Close() error {
 	defer c.closeMu.Unlock()
 	c.mu.Lock()
 	c.closed = true
+	stopping := c.state.Busy == "stop"
 	done := c.done
 	if c.cancel != nil {
 		c.cancel()
@@ -479,7 +512,12 @@ func (c *Controller) Close() error {
 	if done != nil {
 		<-done
 	}
-	return errors.Join(c.stop(), c.stopDNS())
+	if stopping {
+		// The worker already attempted both cleanups. Running the same
+		// Windows rollback twice can exceed the desktop's quit timeout.
+		return c.stopErr
+	}
+	return c.stopAll()
 }
 
 // A cancelled launch can include a separate cleanup or rollback failure.

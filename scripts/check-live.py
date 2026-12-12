@@ -283,25 +283,108 @@ def manual_dns_recovery(session, results):
             raise RuntimeError("Manual DNS was not removed")
 
 
-def windows_dns(session, results):
-    # Only the disposable hosted VM changes its own policy. Test one category,
-    # use a fresh name through the Windows resolver and verify rule removal.
+def windows_settings():
+    """Return only local fingerprints and the number of Volna leases."""
+    if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        raise RuntimeError("System DNS test requires a disposable runner")
+    script = r"""
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$sha = [Security.Cryptography.SHA256]::Create()
+function Get-Digest($value) {
+    $json = ConvertTo-Json -InputObject $value -Depth 8 -Compress
+    [Convert]::ToBase64String($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($json)))
+}
+function Get-PolicyHash($row) {
+    # Include the complete policy, excluding the CIM session metadata.
+    $data = [ordered]@{}
+    foreach ($p in ($row.PSObject.Properties | Sort-Object Name)) {
+        if ($p.Name -notmatch '^(Cim|PSComputerName$|PSShowComputerName$|RunspaceId$)') {
+            $data[$p.Name] = $p.Value
+        }
+    }
+    Get-Digest $data
+}
+$owned = 0
+$foreign = @(
+    foreach ($rule in Get-DnsClientNrptRule) {
+        if ($rule.DisplayName -ceq 'Volna temporary DNS' -and
+            $rule.Comment -cmatch '^github[.]com/byShadow64/volna/nrpt/(?:v1|v2/(127[.]0[.]0[.][234]))/[0-9a-f]{32}\z') {
+            $server = if ($Matches[1]) { $Matches[1] } else { '127.0.0.1' }
+            if ((@($rule.NameServers) -join ',') -ne $server) { throw 'Unexpected lease target' }
+            $owned++
+        } else { Get-PolicyHash $rule }
+    }
+)
+$effective = @(Get-DnsClientNrptPolicy -Effective | ForEach-Object { Get-PolicyHash $_ })
+$dns = [ordered]@{
+    adapters = @(Get-DnsClientServerAddress | Sort-Object InterfaceIndex, AddressFamily |
+        Select-Object InterfaceIndex, AddressFamily, ServerAddresses)
+    global = Get-DnsClientGlobalSetting | Select-Object SuffixSearchList, UseDevolution, DevolutionLevel
+}
+if (!$dns.adapters.Count) { throw 'Missing DNS configuration' }
+$proxy = [ordered]@{}
+foreach ($hive in 'HKCU:', 'HKLM:') {
+    $key = "$hive\Software\Microsoft\Windows\CurrentVersion\Internet Settings"
+    if (Test-Path -LiteralPath $key) {
+        $proxy[$hive] = Get-ItemProperty -LiteralPath $key |
+            Select-Object ProxyEnable, ProxyServer, ProxyOverride, AutoConfigURL, AutoDetect
+    }
+    if (Test-Path -LiteralPath "$key\Connections") {
+        $proxy["$hive\Connections"] = Get-ItemProperty -LiteralPath "$key\Connections" |
+            Select-Object DefaultConnectionSettings, WinHttpSettings, WinHttpSettingsEx
+    }
+}
+[ordered]@{
+    owned = $owned
+    dns = Get-Digest $dns
+    proxy = Get-Digest $proxy
+    nrpt = Get-Digest @($foreign | Sort-Object)
+    effective = Get-Digest @($effective | Sort-Object)
+} | ConvertTo-Json -Compress
+"""
+    try:
+        proc = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                              timeout=30, check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        snapshot = json.loads(proc.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise RuntimeError("Could not verify local Windows settings") from None
+    if not isinstance(snapshot, dict) or set(snapshot) != {"dns", "proxy", "nrpt", "effective", "owned"}:
+        raise RuntimeError("Incomplete Windows settings snapshot")
+    return snapshot
+
+
+def verify_windows(before, phase, active=False):
+    current = windows_settings()
+    if current["owned"] != int(active):
+        raise RuntimeError(f"Unexpected Windows DNS rule count {phase}")
+    # The effective policy includes the application's own temporary rule.
+    for key in ("dns", "proxy", "nrpt", "effective"):
+        if active and key == "effective":
+            continue
+        if current[key] != before[key]:
+            raise RuntimeError(f"Windows {key} settings changed {phase}")
+
+
+def verify_stopped(state):
+    if state["active"] or state["pac"] or state["dns"] or state["scope"]:
+        raise RuntimeError("Stop left a profile, PAC or DNS configuration active")
+
+
+def windows_dns(session, results, before, full_stop):
+    """Exercise all teardown paths. The caller quits with the last rule active."""
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         raise RuntimeError("System DNS test requires a disposable runner")
 
-    def count_rules():
-        script = ("$ErrorActionPreference='Stop'; "
-                  "@(Get-DnsClientNrptRule | Where-Object { $_.DisplayName -eq 'Volna temporary DNS' "
-                  "-and $_.Comment -like 'github.com/byShadow64/volna/nrpt/v1/*' }).Count")
-        return int(subprocess.check_output(["powershell.exe", "-NoProfile", "-NonInteractive",
-                                            "-Command", script], timeout=20))
-
-    if count_rules():
-        raise RuntimeError("Unexpected preexisting Volna rules")
-    try:
-        active = session.perform("dns", scope="windows", dns={"ai": "auto"})
-        if active["scope"] != "windows" or not active["dns"] or count_rules() != 1:
+    def enable(provider):
+        active = session.perform("dns", scope="windows", dns={"ai": provider})
+        if active["error"] or active["scope"] != "windows" or set(active["dns"] or {}) != {"ai"}:
             raise RuntimeError("Windows did not apply the DNS rule")
+        verify_windows(before, "while Windows DNS was active", active=True)
+        return active["dns"]["ai"]["provider"]
+
+    try:
+        provider = enable("auto")
         for host in ("chatgpt.com", "claude.ai"):
             try:
                 addrs = socket.getaddrinfo(host + ".", 443, type=socket.SOCK_STREAM)
@@ -310,9 +393,18 @@ def windows_dns(session, results):
                 ok = False
             results.record("Windows DNS / " + host, ok, "Temporary AI rule, public address")
     finally:
-        if session.perform("dns-off")["dns"] or count_rules():
-            raise RuntimeError("System DNS rule not removed")
-    results.record("Windows DNS cleanup", True, "Checked NRPT after disabling")
+        verify_stopped(session.perform("dns-off"))
+        verify_windows(before, "after dns-off")
+    results.record("Windows DNS cleanup", True, "Adapter DNS, proxy and NRPT restored after dns-off")
+
+    # Reuse the validated operator for the mandatory two-name recheck.
+    # No extra Windows resolver probes are needed to verify teardown.
+    if full_stop:
+        enable(provider)
+        verify_stopped(session.perform("stop"))
+        verify_windows(before, "after DNS-only stop")
+        results.record("Windows DNS-only stop", True, "No profile, PAC or residual DNS policy")
+    enable(provider)
 
 
 PROVIDERS = ["google", "cloudflare", "quad9", "adguard", "mullvad", "controld",
@@ -511,10 +603,16 @@ def run():
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.name != "nt":
         raise RuntimeError("Only run this script in the dedicated hosted Windows job")
     results = Results()
+    before_windows = windows_settings()
+    if before_windows["owned"]:
+        raise RuntimeError("Unexpected preexisting Volna rules")
+    quit_with_dns = False
     session = Session(Path("dist/app/Volna.Core.exe").resolve())
     try:
         initial = session.perform("state")
         print("Core version", initial["version"])
+        # A workflow run can also download the previous public release.
+        full_stop = initial["version"] not in ("0.1.0", "0.2.0", "0.2.1")
         params = dict(profile="local", services=["youtube", "discord"])
         capture(results, "Baseline", session.perform("check", **params))
         active = session.perform("start", **params)
@@ -558,25 +656,39 @@ def run():
             results.record("Browser DNS applied", ok, "All five categories")
             if ok:
                 capture(results, "Category DNS", session.perform("check", **params))
-                dns_only = session.perform("stop")
-                if dns_only["active"] or dns_only["dns"] != state["dns"]:
-                    raise RuntimeError("Stopping the profile also changed DNS")
+                stopped = session.perform("stop")
+                if full_stop:
+                    verify_stopped(stopped)
+                    verify_windows(before_windows, "after browser profile and DNS stop")
+                    results.record("Browser profile and DNS stop", True, "Profile, PAC and category DNS disabled")
+                    choices = {k: v["provider"] for k, v in state["dns"].items()}
+                    dns_only = session.perform("dns", scope="browser", dns=choices)
+                    if (dns_only["error"] or dns_only["active"] or dns_only["scope"] != "browser" or
+                            {k: v["provider"] for k, v in (dns_only["dns"] or {}).items()} != choices):
+                        raise RuntimeError("Could not re-enable browser DNS without a profile")
+                else:
+                    dns_only = stopped
+                    if dns_only["active"] or dns_only["dns"] != state["dns"]:
+                        raise RuntimeError("Unexpected legacy DNS stop behavior")
                 dns_recovery(results, dns_only["pac"])
-                if session.perform("dns-off")["dns"]:
-                    raise RuntimeError("DNS was not removed")
+                verify_stopped(session.perform("dns-off"))
                 if "pings" in initial:
                     manual_dns_recovery(session, results)
-        stopped = session.perform("stop")
-        if stopped["active"] or stopped["pac"] or stopped["dns"]:
-            raise RuntimeError("Profile was not removed")
+        verify_stopped(session.perform("stop"))
         tune(session, results, params)
-        if initial["supported"]:
-            windows_dns(session, results)
         if os.environ.get("VOLNA_LIVE_SYSTEM") == "true":
             system_profile(session, results)
+        if initial["supported"]:
+            windows_dns(session, results, before_windows, full_stop)
+            quit_with_dns = True
     finally:
         try:
-            session.close()
+            try:
+                session.close()
+            finally:
+                verify_windows(before_windows, "after core exit")
+            if quit_with_dns:
+                results.record("Exit with Windows DNS", True, "Adapter DNS, proxy and NRPT restored after quit")
         finally:
             results.publish()
     if any(not passed for _, passed, _ in results.items):

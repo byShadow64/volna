@@ -92,21 +92,31 @@ namespace Volna
             bool running = active != null;
             Mark("BrowserMode", browser);
             Mark("SystemMode", !browser);
-            StatusMotion(running);
-            Get<Border>("Led").Background = ColorBrush(running ? "#72FFDC" : "#B2CFFF");
-            Text("Mode", isBrowser ? "Браузер" : "Система");
+            bool connected = running || state.dns != null;
+            StatusMotion(connected);
+            Get<Border>("Led").Background = ColorBrush(connected ? "#72FFDC" : "#B2CFFF");
+            string dnsMode = state.scope == "windows" ? "DNS Windows" : "DNS браузера";
+            string mode = isBrowser ? "Браузер" : "Система";
+            Text("Mode", state.dns == null ? mode : running ? mode + "  ·  " + dnsMode : dnsMode);
             Text("Status", state.busy == "tune" ? "Автонастройка" : state.busy == "compare" ? "Сравнение" :
                 running ? "Профиль активен" : state.dns != null ? "DNS активен" : "Отключено");
             Show("Subtitle", running);
             Text("Subtitle", running ? Describe(active) : "");
 
-            powerAction = running && (!changed || !valid || !available) ? "stop" :
-                available ? "start" : state.supported ? "install" : "elevate";
+            // The main switch always undoes the entire session, even when
+            // only category DNS is active or a new selection is pending.
+            powerAction = connected ? "stop" : available ? "start" : state.supported ? "install" : "elevate";
+            bool apply = connected && (running ? changed && available : available || state.supported);
+            Show("ApplyProfile", apply);
+            Enable("ApplyProfile", apply && !Busy && (valid || !available));
+            Get<Button>("ApplyProfile").Content = !available ? "Установить" : running ? "Применить" : "Включить";
+            Get<Button>("Power").ToolTip = state.dns != null
+                ? (running ? "Остановить профиль и отключить DNS Волны" : "Отключить DNS Волны") : null;
             string label = powerAction == "stop" ? "Остановить" : powerAction == "install" ? "Установить" :
-                powerAction == "elevate" ? "Перезапустить" : running ? "Применить" : "Включить";
+                powerAction == "elevate" ? "Перезапустить" : "Включить";
             Text("PowerLabel", label);
             AutomationProperties.SetName(Get<Button>("Power"), label);
-            Get<Path>("PowerGlyph").Stroke = ColorBrush(running ? "#00887B" : "#235DF5");
+            Get<Path>("PowerGlyph").Stroke = ColorBrush(connected ? "#00887B" : "#235DF5");
             var glyph = powerAction == "install" ? "M12 2 V15 M7 10 L12 15 17 10 M3 16 V21 H21 V16" :
                 powerAction == "elevate" ? "M12 2 L21 6 V12 Q20 18 12 22 Q4 18 3 12 V6 Z" :
                 powerAction == "start" && running ? "M4 13 L9 18 20 6" : "M12 2 V11 M6 5 A9 9 0 1 0 18 5";
@@ -145,7 +155,7 @@ namespace Volna
             string problem = String.IsNullOrEmpty(error) ? state.error : error;
             string message = !String.IsNullOrEmpty(problem) ? problem : !String.IsNullOrEmpty(state.progress) ? state.progress :
                 page == "Overview" && !valid ? "Выберите хотя бы один сервис." :
-                page == "Overview" && changed && available ? "Нажмите «Применить», чтобы сменить настройки." :
+                page == "Overview" && changed && apply ? "Нажмите «Применить» в разделе «Подключение», чтобы сменить настройки." :
                 state.message == completedCheckMessage ? "" : state.message;
             if (networkChanged && page == "Overview" && !Busy && String.IsNullOrEmpty(problem))
                 message = "Изменилось сетевое подключение. Нажмите «Проверить сейчас», чтобы обновить результаты.";
@@ -212,11 +222,11 @@ namespace Volna
                 paragraph.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
                 box.Children.Add(paragraph);
             }
-            Block("Быстрый старт", "На вкладке «Обзор» выберите нужные сервисы. Нажмите «Автонастройка» или выберите профиль вручную и нажмите «Включить». Кнопка питания останавливает профиль. При закрытии выберите «Остановить и закрыть», чтобы снять также правила DNS, или «Свернуть в трей», чтобы сохранить подключение.");
+            Block("Быстрый старт", "На вкладке «Обзор» выберите нужные сервисы. Нажмите «Автонастройка» или выберите профиль вручную и нажмите «Включить». Кнопка «Остановить» и выход из программы отключают профиль и правила DNS Волны. В трее подключение остаётся активным.");
             Block("В браузере", "При открытии Волны удерживайте Shift или отклоните запрос прав администратора. После включения нажмите «Открыть сайты». Сайты откроются в отдельном окне Edge или Chrome. При смене сервисов, категорий DNS или перезапуске Волны закройте все такие окна и откройте их заново. Для ручной настройки можно скопировать адрес PAC.");
             Block("В приложениях Windows", "Для настольных приложений и голосовой связи Discord выберите «Система». При необходимости перезапустите Волну от имени администратора и установите zapret2. Если загрузка недоступна, заранее положите официальный ZIP рядом с Volna.exe. Волна проверяет контрольные суммы.");
             Block("Автонастройка", "Волна проверяет каждый профиль и собирает стратегию по сервисам. Если новая серия из пяти попыток подтверждает выигрыш без ухудшения стабильности, стратегия включается и сохраняется. Во время подбора возможны краткие разрывы соединений.");
-            Block("DNS по категориям", "Выберите браузер или Windows и укажите нужные категории. В режиме «Авто» девять операторов получают по два тестовых имени из каждой выбранной категории. Волна выбирает основной DNS и, если возможно, резервный. При сбое запрос может получить резервный сервер. Смена DNS не меняет ваш IP-адрес. При выборе вручную запросы получает только один оператор. Для AdGuard, Mullvad и Control D используются варианты без фильтрации. Для Windows нужны права администратора. Отключайте DNS отдельно на этой же вкладке.");
+            Block("DNS по категориям", "Выберите браузер или Windows и укажите нужные категории. В режиме «Авто» девять операторов получают по два тестовых имени из каждой выбранной категории. Волна выбирает основной DNS и, если возможно, резервный. При сбое запрос может получить резервный сервер. Смена DNS не меняет ваш IP-адрес. При выборе вручную запросы получает только один оператор. Для AdGuard, Mullvad и Control D используются варианты без фильтрации. Для Windows нужны права администратора. Чтобы отключить только DNS, нажмите «Отключить DNS Волны».");
             Block("Пинг DNS", "В разделе DNS нажмите «Пинг DNS». Волна отправит каждому серверу три запроса для example.com и покажет число успешных ответов и медиану задержки. Профиль и правила DNS не изменятся.");
             Block("Проверка соединения", "«Профиль активен» означает, что движок запущен. Для проверки сайтов нажмите «Проверить сейчас». Счётчик рядом с сервисом показывает число доступных адресов по HTTPS на момент замера. Чтобы запускать проверку после каждого ручного включения или смены профиля, включите «Автопроверку». Выбор действует до закрытия окна. При смене сети Волна предложит повторить замер.");
             Block("Обновления", "При запуске без повышения прав Волна проверяет стабильные выпуски на GitHub. После проверки SHA-256 новая версия установится при выходе. Кнопка «Отменить» снимает запланированную установку. С правами администратора доступна только ручная проверка.");

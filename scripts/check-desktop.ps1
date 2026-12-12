@@ -167,6 +167,37 @@ try {
         }
         Save-UiView 'dns-ping'
         Write-Host 'WPF DNS latency button returned nine results without applying DNS.'
+        # Live, opt-in runner only. Exercise DNS-only stop, manual profile
+        # activation without dropping DNS, then a single click to remove both.
+        Invoke-UiButton 'DnsBrowser'
+        $row = (Get-UiElement 'Zones').Children[0]
+        $selector = $row.Child.Children | Where-Object { $_ -is [System.Windows.Controls.ComboBox] }
+        $selector.SelectedValue = 'auto'
+        foreach ($withProfile in $false, $true) {
+            Invoke-UiButton 'DnsApply'
+            Wait-UiCondition { (Get-UiElement 'DnsApply').IsEnabled } 'browser DNS'
+            Assert-UiButton 'DnsOff'
+            Invoke-UiButton 'OverviewTab'
+            if ($type.GetField('powerAction', $flags).GetValue($desktop) -ne 'stop') {
+                throw 'No full stop button in DNS-only mode.'
+            }
+            Assert-UiButton 'ApplyProfile'
+            if ($withProfile) {
+                Invoke-UiButton 'ApplyProfile'
+                Wait-UiCondition { (Get-UiElement 'Power').IsEnabled } 'profile with DNS'
+                if (-not (Get-UiElement 'Subtitle').IsVisible -or -not (Get-UiElement 'DnsOff').IsEnabled) {
+                    throw 'Starting a profile did not preserve DNS.'
+                }
+            }
+            Invoke-UiButton 'Power'
+            Wait-UiCondition { (Get-UiElement 'Power').IsEnabled } 'full stop'
+            if ((Get-UiElement 'Running').IsVisible -or (Get-UiElement 'Subtitle').IsVisible -or
+                (Get-UiElement 'Flow').Children.Count -or (Get-UiElement 'DnsOff').IsEnabled) {
+                throw 'Full stop left an active profile or browser DNS.'
+            }
+            Invoke-UiButton 'DnsTab'
+        }
+        Write-Host 'DNS only, profile with DNS and complete stop via the desktop passed.'
     }
     Invoke-UiButton 'AutoAll'
     Assert-UiButton 'DnsApply'
@@ -332,7 +363,12 @@ try {
                 (Get-UiElement 'Discord').IsChecked = $selected
                 Invoke-UiButton 'Discord'
                 Assert-LocalPac $pac (-not $selected)
-                Invoke-LocalPower
+                Assert-UiButton 'Power'
+                if ($type.GetField('powerAction', $flags).GetValue($desktop) -ne 'stop') {
+                    throw 'A pending change must not prevent a full stop.'
+                }
+                Invoke-UiButton 'ApplyProfile'
+                Wait-UiCondition { (Get-UiElement 'Power').IsEnabled } 'profile change'
                 if ((Get-UiElement 'Pac').Text -ne $pac) { throw 'PAC URL lost on profile switch.' }
                 Assert-LocalPac $pac $selected
             }
