@@ -1,6 +1,6 @@
 # Exercise the old WPF entry point and its real in-place update on a disposable
 # GitHub Windows runner. Run with Windows PowerShell 5.1, without a GitHub token.
-param([ValidateSet('0.2.4', '0.2.5')][string]$FromVersion = '0.2.4')
+param([ValidateSet('0.2.4', '0.2.5')][string]$FromVersion = '0.2.4', [switch]$Worker)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -92,11 +92,22 @@ try {
     $expectedCore = Get-ImageDigest $payload.Core
     Write-Host "Verified v$FromVersion and both reference images for v$next."
 
+    $nonce = 'legacy'
+    if ($Worker) {
+        $stage = 'stage a test copy of the current updater'
+        $FromVersion = '0.0.1'
+        Copy-Item -LiteralPath 'dist/Volna.exe' -Destination $exe -Force
+        Copy-Item -LiteralPath 'dist/app/Volna.Core.exe' -Destination $core -Force
+        $build = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($exe))
+        if ($build.GetName().Version.ToString(3) -ne $FromVersion) { throw 'Unexpected test build.' }
+        $nonce = [Guid]::NewGuid().ToString('N')
+    }
+
     # The built-in Basic User trust level uses the same desktop and user
     # directory. Check actual privileges before creating the WPF process.
     $stage = 'start a non-administrator Windows PowerShell process'
     [IO.File]::WriteAllText($launcher, @'
-param([string]$OfferKey)
+param([string]$OfferKey, [string]$Nonce)
 $ErrorActionPreference = 'Stop'
 $ack = Join-Path $PSScriptRoot 'started.txt'
 try {
@@ -109,13 +120,14 @@ try {
     $start.WorkingDirectory = $folder
     $start.UseShellExecute = $false
     $start.Arguments = "--update $OfferKey"
+    if ($Nonce -cmatch '^[a-f0-9]{32}$') { $start.Arguments = "--prepare $OfferKey $Nonce" }
     $app = [Diagnostics.Process]::Start($start)
     [IO.File]::WriteAllText($ack, [string]$app.Id)
 } catch { [IO.File]::WriteAllText($ack, 'refused') }
 '@)
     $info = [Diagnostics.ProcessStartInfo]::new()
     $info.FileName = Join-Path $env:SystemRoot 'System32\runas.exe'
-    $info.Arguments = '/trustlevel:0x20000 "\"{0}\powershell.exe\" -NoLogo -NoProfile -NonInteractive -File \"{1}\" {2}"' -f $PSHOME, $launcher, $key
+    $info.Arguments = '/trustlevel:0x20000 "\"{0}\powershell.exe\" -NoLogo -NoProfile -NonInteractive -File \"{1}\" {2} {3}"' -f $PSHOME, $launcher, $key, $nonce
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
@@ -134,6 +146,27 @@ try {
     $null = $old.Handle
     if ($old.MainModule.FileName -ne $exe) { throw 'Unexpected source process.' }
     Write-Host "Started the v$FromVersion WPF updater without administrator rights."
+
+    if ($Worker) {
+        $stage = 'connect to the unprivileged update worker'
+        $type = $build.GetType('Volna.UpdateLink', $true)
+        $link = $type.GetMethod('Connect').Invoke($null, @($nonce))
+        try {
+            $stage = 'verify preparation with the current installation still in place'
+            $status = $link.Receive(100000)
+            Write-Host "Preparation status $status."
+            if ($status -ne 1 -or $old.MainWindowHandle -ne [IntPtr]::Zero -or
+                (Get-FileHash $exe).Hash -ne (Get-FileHash 'dist/Volna.exe').Hash -or
+                (Get-FileHash $core).Hash -ne (Get-FileHash 'dist/app/Volna.Core.exe').Hash) {
+                throw 'Preflight changed the installed copy.'
+            }
+            $stage = 'approve verified package and check worker result'
+            $link.Send([byte]2)
+            $status = $link.Receive(30000)
+            Write-Host "Installation status $status."
+            if ($status -ne 3) { throw 'Worker failed to install or restart.' }
+        } finally { $link.Dispose() }
+    }
 
     $stage = 'wait for installation and successful exit of the old WPF process'
     if (-not $old.WaitForExit(10000)) { Show-UpgradeState }
