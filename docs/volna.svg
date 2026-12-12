@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="232" viewBox="0 0 1200 232" role="img" aria-labelledby="name">
-<title id="name">Волна · Сетевой клиент для Windows</title>
+<title id="name">Волна</title>
 <defs>
  <linearGradient id="sea" x1="0%" y1="0%" x2="95%" y2="35%">
   <stop stop-color="#081d4b"/><stop offset=".65" stop-color="#1048c3"/><stop offset="1" stop-color="#235df5"/>
@@ -64,9 +64,9 @@
 <path opacity="0.31" d="M380 258.7C520 62.2 632 439.2 828 72.9S1110 270.9 1310 -86.3"/>
 <path opacity="0.30" d="M380 260.0C520 58.0 632 450.0 828 72.0S1110 277.0 1310 -92.0"/>
 </g>
+<g transform="translate(0 22)">
 <rect x="61" y="52" width="84" height="84" rx="24" fill="#fff"/>
 <path d="M77 87 C94 64 112 107 129 82 M77 105 C94 82 112 125 129 100" fill="none" stroke="#235df5" stroke-width="8" stroke-linecap="round"/>
 <g font-family="Segoe UI, Arial, sans-serif">
  <text x="169" y="120" font-size="78" fill="white" font-weight="700" letter-spacing="-2">Волна</text>
- <text x="61" y="185" font-size="27" fill="#dce8ff">Сетевой клиент для Windows</text>
-</g></g></svg>
+</g></g></g></svg>
