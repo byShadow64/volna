@@ -22,7 +22,7 @@ type Category struct {
 	samples  []string
 }
 
-// A category owns each listed hostname and its subdomains. Keep shared parent
+// Categories assign each listed hostname and its subdomains to one group. Keep shared parent
 // domains out of this list and reuse the service definitions in profiles.
 var Categories = []Category{
 	{

@@ -29,13 +29,13 @@
   <img src="docs/panel-en.png" width="100%" alt="Volna overview with service selection and network checks">
 </picture>
 
-[Latest release notes](https://github.com/byShadow64/volna/releases/latest) · [What changed in 0.2.8](CHANGELOG.md) · [0.2.2 audit results](https://github.com/byShadow64/volna/blob/v0.2.2/docs/AUDIT-0.2.2.md)
+[Latest release notes](https://github.com/byShadow64/volna/releases/latest) · [What changed in 0.2.9](CHANGELOG.md) · [0.2.8 audit results](https://github.com/byShadow64/volna/blob/v0.2.9/docs/AUDIT-0.2.8.md)
 
 ## Quick start
 
 Volna supports Windows 10 x64 (version 1903 or later) and Windows 11 x64. You need .NET Framework 4.8 or 4.8.1.
 
-1. Download `Volna-0.2.8-windows-amd64.zip` and `SHA256SUMS.txt` from the [latest release](https://github.com/byShadow64/volna/releases/latest). [Verify the ZIP file’s SHA-256 checksum](SECURITY.md#установка-и-права). The executables are unsigned.
+1. Download `Volna-0.2.9-windows-amd64.zip` and `SHA256SUMS.txt` from the [latest release](https://github.com/byShadow64/volna/releases/latest). [Verify the ZIP file’s SHA-256 checksum](SECURITY.md#установка-и-права). The executables are unsigned.
 2. **Extract the entire ZIP** into a new folder. Keep `Volna.exe` next to the `app` folder. When you open `Volna.exe`, Windows asks for administrator privileges. Choose **No** for a separate browser window, or hold **Shift** while opening Volna to skip the prompt. Choose **Yes** for [System mode](#system-mode) or Windows DNS rules.
 3. To switch between **Russian** and **English**, open **? → Settings & help → Language**.
 4. On the **Overview** tab, choose **Browser**. YouTube and Discord are selected by default. Turn on **AI** if you want to include AI services, then click **Auto-tune**. To start manually, choose a profile and click **Enable**. Hover over the profile to see its description.

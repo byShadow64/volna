@@ -19,10 +19,11 @@ go mod verify
 go vet ./...
 go test ./...
 go run ./scripts/build.go -stage
+python3 -B scripts/test_package.py
 ```
 
 - После изменения ядра пересоберите оба файла. При запуске `Volna.exe` проверяет SHA-256 ядра.
-- Для [релизного архива](README.md#сборка) уберите `-stage`. В Linux запустите `go test -race ./...`.
+- Для [релизного архива](README.md#сборка) уберите `-stage`. Проверьте собранный ZIP командой `python3 -I scripts/check_package.py --compare-build --tag v0.2.9`, указав версию из `scripts/build.go`. В Linux запустите `go test -race ./...`.
 - При изменении автонастройки добавьте контрольные замеры в [тесты подбора](internal/tune/tune_test.go). Для DNS проверьте отказ сервера и снятие правил.
 
 ### Окно и движок Windows

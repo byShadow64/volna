@@ -13,7 +13,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// A restricted Windows token may still report TokenElevation while its
+// IsAdmin checks effective privileges. A restricted token can be elevated with its
 // Administrators SID is deny-only. Match the desktop's effective membership
 // check before touching Program Files, global locks or system DNS rules.
 func IsAdmin() bool {

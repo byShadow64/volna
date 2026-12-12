@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// Windows can return STATUS_DLL_INIT_FAILED before winws2 has processed
+// DLLInitFailed identifies STATUS_DLL_INIT_FAILED before winws2 has processed
 // any arguments. Only a confirmed process exit with this exact code is
 // eligible for up to two retries. A failed cleanup, cancellation or another error
 // must never cause a second launch.
