@@ -85,6 +85,21 @@ namespace Volna
                 lastCheck = null;
         }
 
+        // A quick tune only succeeds when all three attempts worked for every
+        // selected address. Matching the pairs also rejects duplicate rows.
+        private bool CompleteQuickReport()
+        {
+            var reports = state.measurements;
+            if (reports?.Length != 1 || reports[0]?.profile != (state.active?.profile ?? "direct")) return false;
+            var report = reports[0];
+            var selected = Selected();
+            if (state.tested != null && !new HashSet<string>(state.tested).SetEquals(selected)) return false;
+            var expected = new HashSet<(string, string)>(selected.SelectMany(id => endpoints[id].Select(host => (id, host))));
+            return expected.Count > 0 && report.total == expected.Count && report.passed == report.total &&
+                report.results?.Length == report.total && report.results.All(row => row?.ok == true &&
+                    row.attempts == 3 && row.successes == 3 && expected.Remove((row.service, row.host)));
+        }
+
         // Called only after the backend has finished the action, possibly
         // several polls later. Only an explicit manual start can auto-check.
         private bool CompleteObservation()
@@ -92,6 +107,14 @@ namespace Volna
             SyncNetwork();
             string action = observation;
             observation = null;
+            bool quick = action == "tune" && state.quickCheck;
+            if (quick && (observationCancelled || !CompleteQuickReport()))
+            {
+                // Reports also renders raw measurements outside the live counters.
+                state.measurements = null;
+                state.message = null;
+                return false;
+            }
             if (action == null || observationCancelled || !String.IsNullOrEmpty(error) ||
                 !String.IsNullOrEmpty(state.error)) return false;
             if (observationVersion != networkVersion)
@@ -114,13 +137,13 @@ namespace Volna
             // completed probe can legitimately have zero reachable hosts.
             if (action == "check")
             {
-                if (reports.Length != 1 || reports[0].profile != (state.active?.profile ?? "direct") ||
+                if (reports.Length != 1 || reports[0]?.profile != (state.active?.profile ?? "direct") ||
                     !(reports[0].results?.Length > 0)) return false;
                 completedCheckMessage = state.message;
             }
-            else if (reports.Length < 2 || (action == "compare" && String.IsNullOrEmpty(state.best))) return false;
+            else if (!quick && (reports.Length < 2 || (action == "compare" && String.IsNullOrEmpty(state.best)))) return false;
             networkChanged = false;
-            if (action == "check" || (action == "tune" && Smart(state.best)))
+            if (action == "check" || quick || (action == "tune" && Smart(state.best)))
             {
                 lastCheck = reports.Last();
                 checkedAt = DateTime.Now.ToString("HH:mm:ss");

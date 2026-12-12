@@ -18,6 +18,7 @@ namespace Volna
             map["Включить"] = "Enable";
             map["Запуск…"] = "Starting…";
             map["Автонастройка"] = "Auto-tune";
+            map["Удерживайте Shift при нажатии, чтобы запустить полный подбор."] = "Hold Shift and click to run a full comparison.";
             map["Основной сетевой интерфейс Windows"] = "Primary Windows network adapter";
             map["Загрузка"] = "Download";
             map["Отдача"] = "Upload";

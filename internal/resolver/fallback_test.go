@@ -127,7 +127,8 @@ func TestSecurePartialAnswerExpiresOnProviderTTL(t *testing.T) {
 		})
 		check := func(wantCalls int32, wantIPs int) {
 			t.Helper()
-			ips, _, err := r.resolve(t.Context(), "discord.com", nil)
+			answer, _, err := r.resolve(t.Context(), "discord.com", nil)
+			ips := answer.ips
 			if err != nil || len(ips) != wantIPs || calls.Load() != wantCalls {
 				t.Fatalf("addresses %v, error %v, lookups %d, want %d", ips, err, calls.Load(), wantCalls)
 			}

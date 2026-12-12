@@ -611,41 +611,75 @@ def provider_checks(session, results, categories):
         results.record(f"DoH / {provider}", passed == total, details)
 
 
-def tune(session, results, params, combined):
-    categories = ("ai", "video", "chat", "dev", "games")
-    if combined:
-        params = dict(params, scope="browser", dns=dict.fromkeys(categories, "auto"))
-    try:
-        out = session.perform("tune", **params)
-        rows = out["measurements"]
-        profiles = ["direct", "local"] if out["proxy"] else ["direct", "local", "secure"]
-        if [row["profile"] for row in rows[:len(profiles)]] != profiles:
+def verify_browser_tune(results, params, out, previous=None):
+    rows = out["measurements"] or []
+    profiles = [report["profile"] for report in rows]
+    original = previous["active"] if previous else None
+    label = "Browser tuning" if previous is None else "Repeat browser tuning"
+    if out.get("quickCheck") is True:
+        current = original["profile"] if original else "direct"
+        if previous is None or profiles != [current] or out["best"] or out["plan"] is not None:
+            raise RuntimeError("Unexpected quick check results")
+        if any(out[key] != previous[key] for key in ("active", "dns", "scope", "pac")):
+            raise RuntimeError("Quick check changed the browser profile, DNS or PAC")
+        report = rows[0]
+        targets = [(key, host) for key, hosts in HTTPS_HOSTS.items() if key in params["services"] for host in hosts]
+        if ([(r["service"], r["host"]) for r in report["results"]] != targets or
+                report["passed"] != len(targets) or report["total"] != len(targets) or
+                any(not r["ok"] or r["attempts"] != 3 or r["successes"] != 3 for r in report["results"])):
+            raise RuntimeError("Quick check requires three successful attempts per selected host")
+        detail = "quick check with unchanged profile, DNS and PAC"
+    else:
+        expected = ["direct", "local"] if out["proxy"] else ["direct", "local", "secure"]
+        if profiles[:len(expected)] != expected:
             raise RuntimeError("Missing browser measurements")
-        if out["active"] != out["plan"]:
+        # A full retry can restore the working profile without publishing a new plan.
+        if out["active"] != (out["plan"] if out["plan"] is not None else original):
             raise RuntimeError("Unconfirmed profile after tuning")
-        dns = {} if out["dns"] is None else out["dns"]
-        if not isinstance(dns, dict) or not set(dns).issubset(categories):
-            raise RuntimeError("Unexpected DNS categories after tuning")
-        if dns and (not combined or out["scope"] != "browser"):
-            raise RuntimeError("Unexpected DNS scope after tuning")
-        if bool(out["active"] or dns) != bool(out["pac"]):
-            raise RuntimeError("PAC does not match the tuned browser settings")
-        for item in dns.values():
-            # Two names queried twice. Both passes must be complete.
-            if item["passed"] != 4 or item["total"] != 4 or item["provider"] not in PROVIDERS:
-                raise RuntimeError("Unverified DNS selection after tuning")
-            backup = item.get("backup")
-            if backup and (backup not in PROVIDERS or backup == item["provider"]):
-                raise RuntimeError("Unexpected DNS backup after tuning")
-        if combined:
-            detail = (f"{len(dns)}/{len(categories)} categories selected, 4/4 replies each"
-                      if dns else "System DNS retained for all categories")
-            results.record("Browser tuning / DNS", True, detail)
-        completed = sum(row["successes"] for report in rows for row in report["results"])
-        attempts = sum(row["attempts"] for report in rows for row in report["results"])
-        result = "verified profile" if out["active"] else "original profile retained"
-        results.record("Browser tuning", completed == attempts and attempts > 0,
-                       f"{completed}/{attempts} HTTPS replies, {result}")
+        if original and "verify-direct" in profiles and "verify-previous" not in profiles:
+            raise RuntimeError("Confirmation skipped the previous browser profile")
+        detail = "full tuning, " + ("verified profile" if out["plan"] else "original settings retained")
+
+    dns = {} if out["dns"] is None else out["dns"]
+    categories = params.get("dns", {})
+    if not isinstance(dns, dict) or not set(dns).issubset(categories):
+        raise RuntimeError("Unexpected DNS categories after tuning")
+    if dns and out["scope"] != "browser":
+        raise RuntimeError("Unexpected DNS scope after tuning")
+    if previous and any(dns.get(key) != row for key, row in (previous["dns"] or {}).items()):
+        raise RuntimeError("Repeat tuning replaced an existing DNS rule")
+    if bool(out["active"] or dns) != bool(out["pac"]):
+        raise RuntimeError("PAC does not match the tuned browser settings")
+    for item in dns.values():
+        # Two names queried twice. Both passes must be complete.
+        if item["passed"] != 4 or item["total"] != 4 or item["provider"] not in PROVIDERS:
+            raise RuntimeError("Unverified DNS selection after tuning")
+        backup = item.get("backup")
+        if backup and (backup not in PROVIDERS or backup == item["provider"]):
+            raise RuntimeError("Unexpected DNS backup after tuning")
+    if categories:
+        selected = (f"{len(dns)}/{len(categories)} categories selected, 4/4 replies each"
+                    if dns else "System DNS retained for all categories")
+        results.record(label + " / DNS", True, selected)
+    completed = sum(row["successes"] for report in rows for row in report["results"])
+    attempts = sum(row["attempts"] for report in rows for row in report["results"])
+    results.record(label, completed == attempts and attempts > 0,
+                   f"{completed}/{attempts} HTTPS replies, {detail}")
+
+
+def tune(session, results, params, combined, repeat=True):
+    if combined:
+        categories = ("ai", "video", "chat", "dev", "games")
+        params = dict(params, scope="browser", dns=dict.fromkeys(categories, "auto"))
+    if repeat:
+        # The same local network generation must reach both requests.
+        params = dict(params, network=0)
+    try:
+        first = session.perform("tune", **params)
+        verify_browser_tune(results, params, first)
+        if repeat:
+            second = session.perform("tune", **params)
+            verify_browser_tune(results, params, second, first)
     finally:
         verify_stopped(session.perform("stop"))
 
@@ -844,7 +878,16 @@ def run():
         active = session.perform("start", **params)
         if active["active"] != params:
             raise RuntimeError("Local profile did not start")
-        capture(results, "Browser", session.perform("check", **params))
+        checked = session.perform("check", **params)
+        capture(results, "Browser", checked)
+        if version >= (0, 2, 5):
+            # The hub can reuse the same PAC URL even after a restart. A real
+            # profile switch also clears the last check, so verify both.
+            repeated = session.perform("start", **params)
+            if (not active["pac"] or repeated["measurements"] != checked["measurements"] or
+                    any(repeated[key] != active[key] for key in ("active", "dns", "scope", "pac"))):
+                raise RuntimeError("Repeating browser start changed the profile, DNS, PAC or last check")
+            results.record("Repeat browser start", True, "Local profile, PAC and last check retained")
         browser_check(results, active["pac"])
         if not initial["proxy"]:
             params["profile"] = "secure"
@@ -901,7 +944,7 @@ def run():
                 if "pings" in initial:
                     manual_dns_recovery(session, results)
         verify_stopped(session.perform("stop"))
-        tune(session, results, params, combined=full_stop)
+        tune(session, results, params, combined=full_stop, repeat=version >= (0, 2, 5))
         if os.environ.get("VOLNA_LIVE_SYSTEM") == "true":
             system_profile(session, results, combined=version >= (0, 2, 3))
             if initial["supported"] and version >= (0, 2, 3):

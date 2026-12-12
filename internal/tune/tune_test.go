@@ -165,8 +165,12 @@ func TestIncompleteReports(t *testing.T) {
 func TestLegacyCounts(t *testing.T) {
 	up := probe.Result{Host: page, Service: "youtube", OK: true, Ms: 120}
 	down := probe.Result{Host: page, Service: "youtube", OK: false}
-	if !Confirm(report(up), report(down), []string{"youtube"}) {
+	services := []string{"youtube"}
+	if !Complete(report(up), services, 3) || !Confirm(report(up), report(down), services) {
 		t.Fatal("old rows without counters should still compare")
+	}
+	if Complete(report(up, row(image, 3, 3, 100, 150)), services, 3) {
+		t.Fatal("legacy and counted samples cannot be mixed in one run")
 	}
 }
 
@@ -198,6 +202,170 @@ func TestRecoveryMustBeStableForEveryNewlyWorkingHost(t *testing.T) {
 		candidate := report(row(page, n, 5, 210, 260), row(image, 5, 5, 150, 200))
 		if Confirm(candidate, base, []string{"youtube"}) != (n >= 4) {
 			t.Fatalf("incorrect verification with %d/5 and 5/5", n)
+		}
+	}
+}
+
+func TestChooseDoesNotAccumulateTailJitter(t *testing.T) {
+	base := report(row(page, 0, 3, 4000, 0))
+	stable := report(row(page, 3, 3, 300, 400))
+	balanced := report(row(page, 3, 3, 220, 480))
+	spiky := report(row(page, 3, 3, 100, 560))
+	// Each adjacent tail differs by only 80 ms. Comparing the last
+	// candidate only to its predecessor hides a 160 ms regression.
+	for _, candidates := range [][]probe.Report{
+		{stable, balanced, spiky}, {spiky, stable, balanced}, {balanced, spiky, stable},
+		{stable, spiky, balanced}, {balanced, stable, spiky}, {spiky, balanced, stable},
+	} {
+		got := Choose(base, candidates, "youtube")
+		if got < 0 || candidates[got].Results[0].TailMs != 480 {
+			t.Errorf("wanted 480 ms tail in order %v, got index %d", candidates, got)
+		}
+	}
+}
+
+func TestChooseJitterThresholds(t *testing.T) {
+	base := report(row(page, 0, 3, 4000, 0))
+	full := func(ms, tail int) probe.Report { return report(row(page, 3, 3, ms, tail)) }
+	for _, tc := range []struct {
+		first, second probe.Report
+		want          int
+	}{
+		{full(100, 1199), full(300, 1000), 0},
+		{full(100, 1200), full(300, 1000), 1},
+		{full(400, 500), full(361, 500), 0},
+		{full(400, 500), full(360, 500), 1},
+		{full(150, 200), full(126, 200), 0},
+		{full(150, 200), full(125, 200), 1},
+	} {
+		if got := Choose(base, []probe.Report{tc.first, tc.second}, "youtube"); got != tc.want {
+			t.Errorf("%v vs %v: got %d, want %d", tc.first, tc.second, got, tc.want)
+		}
+	}
+}
+
+func TestChooseProtectsWeakestHostAtEqualTotalLoss(t *testing.T) {
+	base := report(row(page, 3, 5, 200, 250), row(image, 0, 5, 4000, 0))
+	fast := report(row(page, 3, 5, 90, 120), row(image, 5, 5, 70, 120))
+	balanced := report(row(page, 4, 5, 190, 220), row(image, 4, 5, 190, 220))
+	if got := Choose(base, []probe.Report{fast, balanced}, "youtube"); got != 1 {
+		t.Fatal("with eight successes each, avoid losing two out of five requests to one host")
+	}
+}
+
+func TestPartialHostStillHasSuccessfulTimings(t *testing.T) {
+	base := report(row(page, 2, 5, 4000, 150), row(image, 0, 5, 4000, 0))
+	restored := row(image, 5, 5, 200, 250)
+	services := []string{"youtube"}
+	for _, tc := range []struct {
+		name string
+		page probe.Result
+		want bool
+	}{
+		{"same losses and a spike", row(page, 2, 5, 4000, 251), false},
+		{"fewer successes", row(page, 1, 5, 4000, 90), false},
+		{"failure time is not a successful median", row(page, 2, 5, 4600, 250), true},
+		{"recovered despite slower responses", row(page, 4, 5, 400, 510), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := report(restored, tc.page)
+			if (Choose(base, []probe.Report{candidate}, "youtube") == 0) != tc.want ||
+				Confirm(candidate, base, services) != tc.want || NoRegression(candidate, base, services) != tc.want {
+				t.Fatalf("unexpected handling of partial host %+v", tc.page)
+			}
+		})
+	}
+}
+
+func TestShortSampleCannotEraseLosses(t *testing.T) {
+	services := []string{"youtube"}
+	base := report(row(page, 3, 5, 400, 500))
+	for _, n := range []int{1, 3, 4} {
+		short := report(row(page, n, n, 100, 150))
+		if Choose(base, []probe.Report{short}, "youtube") != -1 ||
+			Confirm(short, base, services) || NoRegression(short, base, services) {
+			t.Fatalf("accepted a shorter %d-request series against five attempts", n)
+		}
+	}
+	longer := report(row(page, 5, 5, 100, 150))
+	if !Confirm(longer, report(row(page, 2, 3, 400, 500)), services) {
+		t.Fatal("a full fresh sample should still be able to confirm a gain")
+	}
+}
+
+func TestConfirmChangedRequiresGainOnChangedRoute(t *testing.T) {
+	base := report(row(page, 5, 5, 400, 500), row(chat, 5, 5, 120, 150))
+	faster := row(page, 5, 5, 260, 440)
+	jitter := report(faster, row(chat, 5, 5, 125, 160))
+	services := []string{"youtube", "discord"}
+	if ConfirmChanged(jitter, base, services, []string{"discord"}) ||
+		!ConfirmChanged(jitter, base, services, []string{"youtube"}) {
+		t.Fatal("a stable speedup should count only for the route that changed")
+	}
+	loss := report(faster, row(chat, 4, 5, 90, 120))
+	if ConfirmChanged(loss, base, services, []string{"youtube"}) {
+		t.Fatal("a loss on an unchanged service should veto the combined plan")
+	}
+}
+
+func TestHealthyRecheckKeepsExistingConfigurationOnly(t *testing.T) {
+	services := []string{"youtube", "discord"}
+	now := report(row(chat, 3, 3, 140, 260), row(image, 3, 3, 600, 1250), row(page, 3, 3, 80, 120))
+	for _, n := range []int{3, 5} {
+		old := report(row(page, n, n, 400, 500), row(image, n, n, 500, 1000), row(chat, n, n, 100, 160))
+		if !HealthyRecheck(now, old, services) {
+			t.Fatalf("reordered hosts at permitted jitter thresholds with %d prior attempts", n)
+		}
+	}
+	single := []string{"youtube"}
+	old := report(row(page, 5, 5, 500, 710))
+	faster := report(row(page, 3, 3, 100, 160))
+	if !HealthyRecheck(faster, old, single) || Confirm(faster, old, single) ||
+		NoRegression(faster, old, single) || Choose(old, []probe.Report{faster}, "youtube") != -1 {
+		t.Fatal("only the quick recheck may accept three attempts against five")
+	}
+}
+
+func TestHealthyRecheckRejectsLossAndIncompleteSamples(t *testing.T) {
+	services := []string{"youtube"}
+	ok := report(row(page, 3, 3, 200, 300))
+	legacy := report(probe.Result{Host: page, Service: "youtube", OK: true, Ms: 120})
+	for _, invalid := range []probe.Report{
+		{}, legacy, report(row(page, 1, 1, 150, 210)), report(row(page, 2, 2, 150, 210)),
+		report(row(page, 2, 3, 100, 160)), report(row(page, 4, 5, 100, 160)),
+		report(row(image, 3, 3, 200, 300)), report(row(chat, 3, 3, 200, 300)),
+		report(ok.Results[0], row(image, 3, 3, 200, 300)), report(ok.Results[0], ok.Results[0]),
+		{Total: 1, Passed: 0, Results: ok.Results},
+	} {
+		if HealthyRecheck(ok, invalid, services) || HealthyRecheck(invalid, ok, services) {
+			t.Fatalf("reused an invalid or mismatched sample %+v", invalid)
+		}
+	}
+	for _, n := range []int{4, 5} {
+		if HealthyRecheck(report(row(page, n, n, 150, 210)), ok, services) {
+			t.Fatalf("expected exactly three attempts in a fresh recheck, got %d", n)
+		}
+	}
+	if HealthyRecheck(ok, ok, nil) || HealthyRecheck(ok, ok, []string{"youtube", "discord"}) {
+		t.Fatal("reused a report without the complete requested service set")
+	}
+}
+
+func TestHealthyRecheckChecksEveryHost(t *testing.T) {
+	base := report(row(page, 5, 5, 100, 160), row(image, 5, 5, 500, 1000), row(chat, 5, 5, 400, 500))
+	for _, bad := range []probe.Result{
+		row(page, 3, 3, 141, 160), row(page, 3, 3, 100, 261),
+		row(image, 3, 3, 601, 1000), row(image, 3, 3, 500, 1251),
+		row(chat, 2, 3, 90, 110),
+	} {
+		now := report(row(page, 3, 3, 70, 90), row(image, 3, 3, 100, 130), row(chat, 3, 3, 110, 150))
+		for i, r := range now.Results {
+			if r.Host == bad.Host {
+				now.Results[i] = bad
+			}
+		}
+		if HealthyRecheck(now, base, []string{"youtube", "discord"}) {
+			t.Fatalf("a gain elsewhere masked a regression at %+v", bad)
 		}
 	}
 }

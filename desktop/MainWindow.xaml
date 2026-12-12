@@ -474,6 +474,8 @@
                 <TextBlock Name="Subtitle" Visibility="Collapsed" Foreground="#EFF6FF" TextWrapping="Wrap" FontSize="15"/>
                 <StackPanel Orientation="Horizontal" Margin="0,13,0,0">
                   <Button Name="Tune" Height="46" Padding="16,8" Foreground="White" HorizontalAlignment="Left" IsEnabled="False"
+                        ToolTip="Удерживайте Shift при нажатии, чтобы запустить полный подбор."
+                        AutomationProperties.HelpText="Удерживайте Shift при нажатии, чтобы запустить полный подбор."
                         Background="#2EFFFFFF" BorderBrush="#77FFFFFF" BorderThickness="1" AutomationProperties.Name="Автонастройка">
                   <StackPanel Orientation="Horizontal">
                     <Path Style="{StaticResource Icon}" Stroke="White" Data="M10 3 Q11,11 19 13 Q11 14 10 22 Q8 14 1 13 Q9 11 10 3 Z M19 2 V8 M16 5 H22"/>

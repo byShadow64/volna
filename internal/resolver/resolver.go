@@ -33,15 +33,17 @@ type entry struct {
 	ips          []netip.Addr
 	expires      time.Time
 	refreshAfter time.Time
+	replaced     chan struct{} // closed when a cacheable answer adds a new address
 }
 
 type pending struct {
-	done    chan struct{}
-	cancel  context.CancelFunc
-	waiters int
-	refresh bool
-	ips     []netip.Addr
-	err     error
+	done     chan struct{}
+	cancel   context.CancelFunc
+	waiters  int
+	refresh  bool
+	previous entry
+	answer   entry
+	err      error
 }
 
 // Resolver has an independent bounded cache per browser session and DNS mode.
@@ -97,79 +99,92 @@ func (r *Resolver) Dial(ctx context.Context, hostname string) (net.Conn, error) 
 	if proxy != nil {
 		return r.tunnel(ctx, proxy, req)
 	}
-	ips, canRefresh, err := r.resolve(ctx, host, nil)
+	answer, canRefresh, err := r.resolve(ctx, host, nil)
 	if err != nil {
 		return nil, err
 	}
-	conn, err := r.race(ctx, host, ips, nil)
-	if err != errDial || !canRefresh {
-		return conn, err
-	}
-	// A site can move while a DNS answer is cached. Refresh at most once,
-	// through the same resolver and within the original connection budget.
-	fresh, _, err := r.resolve(ctx, host, ips)
-	if err != nil {
-		return nil, err
-	}
-	return r.race(ctx, host, fresh, ips)
+	return r.race(ctx, host, answer, canRefresh)
 }
 
-func (r *Resolver) race(ctx context.Context, host string, ips, tried []netip.Addr) (net.Conn, error) {
-	// Also stagger candidates within a family: a single unresponsive IPv4
-	// endpoint should not block an IPv4-only site for the full dial timeout.
-	// Allow two attempts per connection and share the global dial budget.
+func (r *Resolver) race(ctx context.Context, host string, answer entry, canRefresh bool) (net.Conn, error) {
+	// Stagger candidates within each family too. Limit each connection
+	// to two simultaneous attempts and share the global dial budget.
 	results := make(chan attempt)
-	remaining := ips
-	if len(tried) != 0 {
-		// Keep the cached list immutable and leave its identity intact for
-		// prefer. Neither overlapping records nor a reordered answer warrant
-		// dialing the same address twice.
-		remaining = slices.DeleteFunc(slices.Clone(ips), func(ip netip.Addr) bool {
-			return slices.Contains(tried, ip)
-		})
-	}
+	remaining := answer.ips
 	active := 0
 	for ctx.Err() == nil {
-		if len(remaining) > 0 {
-			go r.connect(ctx, remaining[0], results)
+		if active < 2 && len(remaining) > 0 {
+			go r.connect(ctx, remaining[0], answer.ips, results)
 			remaining = remaining[1:]
 			active++
 		}
+		var fresh entry
 		if active == 0 {
-			return nil, errDial
-		}
-		var fallback <-chan time.Time
-		if active < 2 && len(remaining) > 0 {
-			fallback = time.After(175 * time.Millisecond)
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-fallback:
-		case result := <-results:
-			active--
-			if result.conn == nil {
-				continue // A rejected connection frees a slot immediately.
+			if !canRefresh {
+				return nil, errDial
 			}
-			if err := ctx.Err(); err != nil {
-				result.conn.Close()
+			// Only a cache hit can initiate an early refresh. Use the same
+			// resolver and keep the original connection deadline.
+			var err error
+			fresh, _, err = r.resolve(ctx, host, answer.ips)
+			if err != nil {
 				return nil, err
 			}
-			if result.ip != ips[0] {
-				r.prefer(host, ips, result.ip)
+		} else {
+			var fallback <-chan time.Time
+			if active < 2 && len(remaining) > 0 {
+				fallback = time.After(175 * time.Millisecond)
 			}
-			return result.conn, nil
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-fallback:
+				continue
+			case result := <-results:
+				active--
+				if result.conn == nil {
+					continue // A refusal frees a slot immediately.
+				}
+				if err := ctx.Err(); err != nil {
+					result.conn.Close()
+					return nil, err
+				}
+				if result.ip != result.order[0] {
+					r.prefer(host, result.order, result.ip)
+				}
+				return result.conn, nil
+			case <-answer.replaced:
+				// Another request already refreshed this host. Let the old
+				// attempts finish, but don't wait for their TCP timeouts to
+				// try a new address. Never initiate DNS from this notification.
+				r.mu.Lock()
+				fresh = r.cache[host]
+				r.mu.Unlock()
+				if !time.Now().Before(fresh.expires) {
+					answer.replaced = nil
+					continue
+				}
+			}
 		}
+		// A dial may follow one newer answer at most. Only try addresses
+		// not yet started, even if the answer contains overlapping records.
+		tried := answer.ips[:len(answer.ips)-len(remaining)]
+		remaining = slices.DeleteFunc(slices.Clone(fresh.ips), func(ip netip.Addr) bool {
+			return slices.Contains(tried, ip)
+		})
+		answer, canRefresh = fresh, false
+		answer.replaced = nil
 	}
 	return nil, ctx.Err()
 }
 
 type attempt struct {
-	ip   netip.Addr
-	conn net.Conn
+	ip    netip.Addr
+	order []netip.Addr
+	conn  net.Conn
 }
 
-func (r *Resolver) connect(ctx context.Context, ip netip.Addr, results chan<- attempt) {
+func (r *Resolver) connect(ctx context.Context, ip netip.Addr, order []netip.Addr, results chan<- attempt) {
 	select {
 	case r.slots <- struct{}{}:
 	case <-ctx.Done():
@@ -181,7 +196,7 @@ func (r *Resolver) connect(ctx context.Context, ip netip.Addr, results chan<- at
 		conn = nil
 	}
 	select {
-	case results <- attempt{ip, conn}:
+	case results <- attempt{ip, order, conn}:
 	case <-ctx.Done():
 		// Another address won, or the browser disconnected.
 		if conn != nil {
@@ -207,16 +222,17 @@ func (r *Resolver) prefer(host string, ips []netip.Addr, winner netip.Addr) {
 // Share the DNS query, but cancel it promptly if all waiters have left.
 // Only a cache hit can trigger an early refresh. If another dial replaced
 // the failed entry first, use that newer answer or join its pending query.
-func (r *Resolver) resolve(ctx context.Context, host string, failed []netip.Addr) ([]netip.Addr, bool, error) {
+func (r *Resolver) resolve(ctx context.Context, host string, failed []netip.Addr) (entry, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, false, err
+		return entry{}, false, err
 	}
 	r.mu.Lock()
 	now := time.Now()
-	if cached, ok := r.cache[host]; ok && now.Before(cached.expires) {
+	cached, ok := r.cache[host]
+	if ok && now.Before(cached.expires) {
 		if len(failed) == 0 || &failed[0] != &cached.ips[0] {
 			r.mu.Unlock()
-			return cached.ips, !now.Before(cached.refreshAfter), nil
+			return cached, !now.Before(cached.refreshAfter), nil
 		}
 		delete(r.cache, host)
 	}
@@ -224,10 +240,10 @@ func (r *Resolver) resolve(ctx context.Context, host string, failed []netip.Addr
 	if p == nil {
 		if len(r.flights) >= maxLookups {
 			r.mu.Unlock()
-			return nil, false, errDNS
+			return entry{}, false, errDNS
 		}
 		query, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		p = &pending{done: make(chan struct{}), cancel: cancel, refresh: len(failed) != 0}
+		p = &pending{done: make(chan struct{}), cancel: cancel, refresh: len(failed) != 0, previous: cached}
 		r.flights[host] = p
 		go r.fill(query, host, p)
 	}
@@ -236,7 +252,7 @@ func (r *Resolver) resolve(ctx context.Context, host string, failed []netip.Addr
 
 	select {
 	case <-p.done:
-		return p.ips, false, p.err
+		return p.answer, false, p.err
 	case <-ctx.Done():
 		r.mu.Lock()
 		p.waiters--
@@ -245,7 +261,7 @@ func (r *Resolver) resolve(ctx context.Context, host string, failed []netip.Addr
 			p.cancel()
 		}
 		r.mu.Unlock()
-		return nil, false, ctx.Err()
+		return entry{}, false, ctx.Err()
 	}
 }
 
@@ -265,11 +281,11 @@ func (r *Resolver) fill(ctx context.Context, host string, p *pending) {
 		return
 	}
 	ips = dialOrder(ips, netip.Addr{})
-	p.ips = ips
+	p.answer.ips = ips
 	if ttl <= 0 {
 		return
 	}
-	if len(r.cache) >= maxCache {
+	if _, replacing := r.cache[host]; !replacing && len(r.cache) >= maxCache {
 		for k := range r.cache {
 			delete(r.cache, k)
 			break
@@ -277,11 +293,23 @@ func (r *Resolver) fill(ctx context.Context, host string, p *pending) {
 	}
 	now := time.Now()
 	cached := entry{ips: ips, expires: now.Add(min(ttl, 2*time.Minute))}
+	// DNS ordering can rotate on every response. Reuse the notification
+	// until a new endpoint appears, preserving the normal fallback delay.
+	cached.replaced = p.previous.replaced
+	if cached.replaced == nil || slices.ContainsFunc(ips, func(ip netip.Addr) bool {
+		return !slices.Contains(p.previous.ips, ip)
+	}) {
+		cached.replaced = make(chan struct{})
+	}
 	if p.refresh {
 		// Limit DNS traffic during an outage without extending the TTL.
 		cached.refreshAfter = now.Add(5 * time.Second)
 	}
 	r.cache[host] = cached
+	p.answer = cached
+	if p.previous.replaced != nil && cached.replaced != p.previous.replaced {
+		close(p.previous.replaced)
+	}
 }
 
 // WithLookup uses a caller-selected encrypted resolver with the usual public

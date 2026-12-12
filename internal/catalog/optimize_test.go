@@ -61,6 +61,80 @@ func TestOptimizeLatency(t *testing.T) {
 	}
 }
 
+func TestOptimizeProtectsEachWorkingName(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			// A fast answer for Claude must not hide a repeatable slowdown
+			// for ChatGPT, even if the OS missed one of the Claude queries.
+			var claude atomic.Int32
+			os := func(_ context.Context, _, host string) ([]netip.Addr, error) {
+				if host == "claude.ai." {
+					if missing && claude.Add(1) == 1 {
+						return nil, errors.New("unavailable")
+					}
+					time.Sleep(300 * time.Millisecond)
+				} else {
+					time.Sleep(20 * time.Millisecond)
+				}
+				return []netip.Addr{netip.MustParseAddr("8.8.8.8")}, nil
+			}
+			doh := func(_ context.Context, provider, host string) (time.Duration, bool) {
+				var chatgpt, claudeMS int
+				switch provider {
+				case "google":
+					chatgpt, claudeMS = 120, 10 // Fastest overall, but 6x slower on ChatGPT.
+				case "cloudflare":
+					chatgpt, claudeMS = 20, 120
+				case "quad9":
+					chatgpt, claudeMS = 135, 15 // Unsuitable as backup, too.
+				case "adguard":
+					chatgpt, claudeMS = 25, 145
+				default:
+					return 0, false
+				}
+				if host == "chatgpt.com" {
+					return time.Duration(chatgpt) * time.Millisecond, true
+				}
+				return time.Duration(claudeMS) * time.Millisecond, true
+			}
+			got, err := optimizeWith(t.Context(), map[string]string{"ai": "auto"}, doh, os)
+			want := Plan{"ai": {Provider: "cloudflare", Backup: "adguard", Ms: 70, Passed: 4, Total: 4}}
+			if err != nil || !maps.Equal(got, want) {
+				t.Fatalf("one missing OS answer: %t, got %v, error %v", missing, got, err)
+			}
+		})
+	}
+}
+
+func TestOptimizeRepeatedSlowdown(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		os, first, second int
+		want              bool
+	}{
+		{"steady slowdown", 20, 80, 80, false},
+		{"isolated spike", 20, 100, 25, true},
+		{"small absolute change", 20, 79, 79, true},
+		{"small relative change", 400, 490, 490, true},
+		{"both thresholds", 400, 500, 500, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			answers := func(first, second int) [4]sampleResult {
+				return [4]sampleResult{
+					{time.Duration(first) * time.Millisecond, true}, {time.Millisecond, true},
+					{time.Duration(second) * time.Millisecond, true}, {time.Millisecond, true},
+				}
+			}
+			candidate := dnsTrial{provider: "google", answers: answers(tc.first, tc.second)}
+			os := dnsTrial{answers: answers(tc.os, tc.os)}
+			os.answers[1].elapsed, os.answers[3].elapsed = time.Second, time.Second
+			if got := candidate.improves(&os); got != tc.want {
+				t.Fatalf("improves = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestOptimizeAvailabilityAndManualIsolation(t *testing.T) {
 	choices := map[string]string{"ai": "auto", "video": "auto", "dev": "auto", "chat": "mullvad", "games": "quad9"}
 	var mu sync.Mutex

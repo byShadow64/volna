@@ -12,15 +12,28 @@ import (
 // contain other services because each candidate is measured only once.
 func Choose(baseline probe.Report, candidates []probe.Report, service string) int {
 	before := hosts(baseline, service)
-	choice := -1
-	var best score
+	var options []score
 	for i, candidate := range candidates {
 		s, safe := assess(before, hosts(candidate, service))
-		if safe && s.gain && (choice == -1 || s.better(best)) {
-			choice, best = i, s
+		if safe && s.gain {
+			s.index = i
+			options = append(options, s)
 		}
 	}
-	return choice
+	if len(options) == 0 {
+		return -1
+	}
+
+	// Anchor each jitter margin to the best comparable observation. Comparing
+	// only adjacent candidates can accumulate several small tail regressions.
+	reliable := slices.MaxFunc(options, score.compareReliability)
+	options = slices.DeleteFunc(options, func(s score) bool { return s.compareReliability(reliable) < 0 })
+	tail := slices.MinFunc(options, func(a, b score) int { return a.worstTail - b.worstTail }).worstTail
+	options = slices.DeleteFunc(options, func(s score) bool { return s.worstTail-tail >= max(100, tail/5) })
+	median := slices.MinFunc(options, func(a, b score) int { return a.meanMedian - b.meanMedian }).meanMedian
+	// Preserve caller order when the faster median is inside the noise floor.
+	options = slices.DeleteFunc(options, func(s score) bool { return s.meanMedian-median >= max(25, s.meanMedian/10) })
+	return options[0].index
 }
 
 // Confirm requires a real gain for at least one requested service. Any
@@ -44,9 +57,34 @@ func ConfirmChanged(candidate, baseline probe.Report, services, changed []string
 	return improved
 }
 
+// HealthyRecheck allows a three-round check to keep an already verified
+// configuration. It cannot establish a gain or justify switching profiles.
+func HealthyRecheck(now, previous probe.Report, services []string) bool {
+	if len(previous.Results) == 0 || !Complete(previous, services, previous.Results[0].Attempts) ||
+		!Complete(now, services, 3) {
+		return false
+	}
+	for _, service := range services {
+		before, after := hosts(previous, service), hosts(now, service)
+		if len(before) != len(after) {
+			return false
+		}
+		for host, old := range before {
+			cur, ok := after[host]
+			// Complete accepts legacy rows. A quick check requires real
+			// counters and every request must have succeeded in both runs.
+			if !ok || old.attempts < 3 || cur.attempts != 3 || old.rate != 100 || cur.rate != 100 ||
+				slowerResponses(old, cur) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 type measurement struct {
-	working            bool
-	rate, median, tail int // Successful requests in percent, times in ms.
+	working                      bool
+	attempts, rate, median, tail int // Successful requests in percent, times in ms.
 }
 
 // Complete distinguishes a finished run with no working hosts from an
@@ -105,7 +143,7 @@ func hosts(r probe.Report, service string) map[string]measurement {
 		if row.OK && (row.Ms == 0 || row.TailMs < row.Ms) {
 			return nil
 		}
-		out[row.Host] = measurement{row.OK, 100 * row.Successes / row.Attempts, row.Ms, row.TailMs}
+		out[row.Host] = measurement{row.OK, row.Attempts, 100 * row.Successes / row.Attempts, row.Ms, row.TailMs}
 	}
 	if passed != r.Passed {
 		return nil
@@ -114,24 +152,35 @@ func hosts(r probe.Report, service string) map[string]measurement {
 }
 
 type score struct {
-	gain                                    bool
-	working, success, worstTail, meanMedian int
+	index                     int
+	gain                      bool
+	working, success, minRate int
+	worstTail, meanMedian     int
+}
+
+func slowerResponses(old, cur measurement) bool {
+	if old.working && cur.median-old.median > max(40, old.median/5) {
+		return true
+	}
+	// With a minority of successes, Ms can describe a failed attempt.
+	// TailMs still describes the successes. Protect those when losses
+	// are unchanged, but allow recovery from a few isolated replies.
+	return old.tail > 0 && (old.working || cur.rate == old.rate) && cur.tail-old.tail > max(100, old.tail/4)
 }
 
 func assess(before, after map[string]measurement) (score, bool) {
 	if len(before) == 0 || len(before) != len(after) {
 		return score{}, false
 	}
-	var s score
+	s := score{minRate: 100}
 	perfect := true
 	oldTotal := 0
 	for host, old := range before {
 		cur, ok := after[host]
-		if !ok || cur.rate < old.rate {
+		if !ok || cur.attempts < old.attempts || cur.rate < old.rate {
 			return score{}, false
 		}
-		if old.working && (!cur.working || cur.median-old.median > max(40, old.median/5) ||
-			cur.tail-old.tail > max(100, old.tail/4)) {
+		if (old.working && !cur.working) || slowerResponses(old, cur) {
 			return score{}, false
 		}
 		perfect = perfect && old.working && cur.rate == 100
@@ -149,6 +198,7 @@ func assess(before, after map[string]measurement) (score, bool) {
 		}
 		s.working++
 		s.success += cur.rate
+		s.minRate = min(s.minRate, cur.rate)
 		s.worstTail = max(s.worstTail, cur.tail)
 		s.meanMedian += cur.median
 		oldTotal += old.median
@@ -164,20 +214,16 @@ func assess(before, after map[string]measurement) (score, bool) {
 	return s, true
 }
 
-// Prefer coverage and reliability over latency. When both timings are within
-// the jitter margins, retain the earlier candidate in the caller's order.
-func (s score) better(other score) bool {
+// At equal coverage and total success, prefer fewer losses on the weakest
+// working host. A fast static endpoint cannot compensate for a flaky page.
+func (s score) compareReliability(other score) int {
 	if s.working != other.working {
-		return s.working > other.working
+		return s.working - other.working
 	}
 	if s.success != other.success {
-		return s.success > other.success
+		return s.success - other.success
 	}
-	slower, faster := max(s.worstTail, other.worstTail), min(s.worstTail, other.worstTail)
-	if slower-faster >= max(100, faster/5) {
-		return s.worstTail < other.worstTail
-	}
-	return other.meanMedian-s.meanMedian >= max(25, other.meanMedian/10)
+	return s.minRate - other.minRate
 }
 
 // NoRegression applies the same per-host limits as profile selection. A DNS

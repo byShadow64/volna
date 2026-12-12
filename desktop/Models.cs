@@ -29,6 +29,7 @@ namespace Volna
         public Selection plan { get; set; }
         public Report reference { get; set; }
         public Report[] measurements { get; set; }
+        public bool quickCheck { get; set; }
         public string[] tested { get; set; }
         public string best { get; set; }
         public Category[] categories { get; set; }

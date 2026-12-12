@@ -31,6 +31,8 @@ type Server struct {
 	client      *http.Client
 	selectRoute func(string) Route
 	workers     chan struct{}
+	mu          sync.Mutex
+	pending     map[queryKey]*pendingQuery
 }
 
 // Listen binds both transports on one loopback address or leaves neither running.
@@ -259,6 +261,56 @@ func (s *Server) stream(conn net.Conn) {
 	}
 }
 
+type queryKey struct {
+	route Route
+	host  string
+	kind  dns.Type
+}
+
+type pendingQuery struct {
+	done   chan struct{}
+	shared bool
+	reply  dns.Message
+	err    error
+}
+
+// A retransmit can arrive while a slow primary gives way to its backup.
+// Share only concurrent requests under this listener's lifetime and policy.
+// Remove the entry before waking waiters. Never cache an error or answer.
+func (s *Server) resolve(key queryKey, q dns.Message) (dns.Message, error) {
+	s.mu.Lock()
+	call := s.pending[key]
+	if call == nil {
+		call = &pendingQuery{done: make(chan struct{})}
+		if s.pending == nil {
+			s.pending = make(map[queryKey]*pendingQuery)
+		}
+		s.pending[key] = call
+		s.mu.Unlock()
+		call.reply, call.err = key.route.exchange(s.ctx, s.client, q)
+		s.mu.Lock()
+		delete(s.pending, key)
+		close(call.done)
+		s.mu.Unlock()
+	} else {
+		call.shared = true
+		s.mu.Unlock()
+		select {
+		case <-call.done:
+		case <-s.ctx.Done():
+			return dns.Message{}, s.ctx.Err()
+		}
+	}
+	reply := call.reply
+	if call.shared {
+		// Pack mutates resource headers. Each client also owns its question
+		// spelling, ID, recursion flag and (in answer) UDP payload limit.
+		reply.Answers = slices.Clone(reply.Answers)
+		reply.Questions, reply.ID, reply.RecursionDesired = q.Questions, q.ID, q.RecursionDesired
+	}
+	return reply, call.err
+}
+
 func (s *Server) answer(packet []byte, udp bool) []byte {
 	// Never answer a response, including malformed ones.
 	if len(packet) < 12 || packet[2]&0x80 != 0 {
@@ -269,14 +321,15 @@ func (s *Server) answer(packet []byte, udp bool) []byte {
 	if err == nil {
 		reply.Questions = q.Questions
 		question := q.Questions[0]
-		route := s.selectRoute(bare(question.Name))
+		host := bare(question.Name)
+		route := s.selectRoute(host)
 		switch {
 		case !route.valid():
 			reply.RCode = dns.RCodeRefused
 		case !addressType(question.Type):
 			reply.RCode = dns.RCodeNotImplemented
 		default:
-			if upstream, err := route.exchange(s.ctx, s.client, q); err == nil {
+			if upstream, err := s.resolve(queryKey{route, host, question.Type}, q); err == nil {
 				reply = upstream
 			} else {
 				reply.RCode = dns.RCodeServerFailure

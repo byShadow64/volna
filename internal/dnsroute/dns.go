@@ -83,34 +83,15 @@ func Exchange(ctx context.Context, provider string, query []byte) ([]byte, error
 }
 
 func exchange(ctx context.Context, c *http.Client, provider string, q dns.Message) (dns.Message, error) {
+	return (Route{Primary: provider}).exchange(ctx, c, q)
+}
+
+func postDNS(ctx context.Context, c *http.Client, provider string, q dns.Message, wire []byte) (dns.Message, error) {
 	var reply dns.Message
-	endpoint := providers[provider]
-	if endpoint == "" {
-		return reply, errProvider
-	}
-	question := q.Questions[0]
-	if !addressType(question.Type) {
-		return reply, errQuery
-	}
-	packet := dns.Message{Header: dns.Header{RecursionDesired: true}, Questions: q.Questions}
-	wire, err := packet.Pack()
-	if err != nil {
-		return reply, errQuery
-	}
-	// Short bursts can exceed the upstream concurrency limit. Wait for one
-	// of the running exchanges within the same overall timeout as the request.
-	ctx, cancel := context.WithTimeout(ctx, exchangeTimeout)
-	defer cancel()
-	select {
-	case slots <- struct{}{}:
-		defer func() { <-slots }()
-	case <-ctx.Done():
-		return reply, ctx.Err()
-	}
 	if err := ctx.Err(); err != nil {
 		return reply, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(wire))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, providers[provider], bytes.NewReader(wire))
 	if err != nil {
 		return reply, errDNS
 	}
@@ -132,8 +113,9 @@ func exchange(ctx context.Context, c *http.Client, provider string, q dns.Messag
 	if ctx.Err() != nil {
 		return reply, ctx.Err()
 	}
+	question := q.Questions[0]
 	if err != nil || len(body) > maxReply || reply.Unpack(body) != nil || !reply.Response || reply.Truncated ||
-		reply.OpCode != 0 || reply.ID != packet.ID || len(reply.Questions) != 1 || reply.Questions[0].Type != question.Type ||
+		reply.OpCode != 0 || reply.ID != 0 || len(reply.Questions) != 1 || reply.Questions[0].Type != question.Type ||
 		reply.Questions[0].Class != dns.ClassINET || bare(reply.Questions[0].Name) != bare(question.Name) || !validAnswers(question, reply.Answers) {
 		return dns.Message{}, errDNS
 	}

@@ -220,7 +220,8 @@ func TestNoNegativeOrZeroTTLCache(t *testing.T) {
 		return []netip.Addr{netip.MustParseAddr("8.8.8.8")}, 0, nil
 	}
 	for i := range 3 {
-		ips, _, err := r.resolve(t.Context(), "discord.com", nil)
+		answer, _, err := r.resolve(t.Context(), "discord.com", nil)
+		ips := answer.ips
 		if (i == 0) != (err != nil) {
 			t.Fatalf("%d: %v %v", i, ips, err)
 		}
@@ -269,7 +270,8 @@ func TestSecureLookupFailureAndRecovery(t *testing.T) {
 		t.Fatalf("failed lookup: connection %v, error %v, lookups %d", conn, err, calls.Load())
 	}
 	for i := range 2 {
-		ips, cached, err := r.resolve(t.Context(), "discord.com", nil)
+		answer, cached, err := r.resolve(t.Context(), "discord.com", nil)
+		ips := answer.ips
 		if err != nil || !slices.Equal(ips, []netip.Addr{v4, v6}) || cached != (i == 1) || calls.Load() != 2 {
 			t.Fatalf("recovery: addresses %v, cached %v, error %v, lookups %d", ips, cached, err, calls.Load())
 		}

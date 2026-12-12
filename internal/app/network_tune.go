@@ -15,15 +15,13 @@ import (
 
 // An active DNS selection is a constraint. Only fill unconfigured categories
 // in the same scope. Never move a browser-only choice into a Windows policy.
-func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *profiles.Selection) (string, error) {
+func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *profiles.Selection, trial *tuneTrial) (string, error) {
 	before := c.Snapshot()
-	choices := maps.Clone(r.DNS)
-	for id := range before.DNS {
-		delete(choices, id)
-	}
-	runProfiles := func(note string) (string, error) {
+	choices := remainingDNS(r, before.DNS)
+	runProfiles := func(note string, retryDNS bool) (string, error) {
+		trial.retryDNS = retryDNS
 		c.update(func(s *State) { s.Tested = r.Services })
-		msg, err := c.optimize(ctx, r.Selection, original, nil)
+		msg, err := c.optimize(ctx, r.Selection, original, trial)
 		if err != nil {
 			return "", err
 		}
@@ -38,10 +36,10 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 		return "", err
 	}
 	if len(choices) == 0 || len(before.DNS) > 0 && before.Scope != r.Scope {
-		return runProfiles("Сохранены действующие правила DNS.")
+		return runProfiles("Сохранены действующие правила DNS.", false)
 	}
 	if r.Scope == "browser" && c.sys.Proxy {
-		return runProfiles("DNS определяет внешний прокси.")
+		return runProfiles("DNS определяет внешний прокси.", false)
 	}
 	c.progress("DNS · сравниваем ответы системы и провайдеров по категориям…")
 	candidates, err := c.sys.OptimizeDNS(ctx, choices)
@@ -49,7 +47,7 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 		return "", ctx.Err()
 	}
 	if err != nil || candidates.Validate() != nil {
-		return runProfiles("Не удалось проверить DNS. Сохранены прежние правила.")
+		return runProfiles("Не удалось проверить DNS. Сохранены прежние правила.", true)
 	}
 	next := make(catalog.Plan)
 	maps.Copy(next, before.DNS)
@@ -62,7 +60,7 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 	}
 	added := len(next) - len(before.DNS)
 	if added == 0 {
-		return runProfiles("DNS без изменений. Устойчивого преимущества нет.")
+		return runProfiles("DNS без изменений. Устойчивого преимущества нет.", false)
 	}
 
 	// A public DNS answer need not be usable for HTTPS. Compare the same
@@ -82,9 +80,14 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 	})
 	if check {
 		c.progress("DNS · проверяем HTTPS с исходными настройками…")
-		baseline, err = c.probe(ctx, r.Services, 3)
-		if err != nil {
-			return "", err
+		if trial.initial != nil {
+			baseline = *trial.initial
+		} else {
+			baseline, err = c.probe(ctx, r.Services, 3)
+			if err != nil {
+				return "", err
+			}
+			trial.initial, trial.current = &baseline, &baseline
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -128,9 +131,8 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		return runProfiles("DNS без изменений. " + err.Error())
+		return runProfiles("DNS без изменений. "+err.Error(), true)
 	}
-	var direct *probe.Report
 	if check {
 		c.progress("DNS · проверяем HTTPS после смены серверов…")
 		var after probe.Report
@@ -138,7 +140,6 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 			// With no running profile this is also the first screening
 			// pass. Keep the two fresh five-round confirmations separate.
 			after, err = c.directBaseline(ctx, r.Services)
-			direct = &after
 		} else {
 			after, err = c.probe(ctx, r.Services, 3)
 		}
@@ -149,14 +150,18 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 			if err = restoreDNS(); err != nil {
 				return "", err
 			}
-			return runProfiles("Проверка HTTPS показала ухудшение. Восстановлен прежний DNS.")
+			return runProfiles("Проверка HTTPS показала ухудшение. Восстановлен прежний DNS.", true)
+		}
+		trial.current = &after
+		if original == nil {
+			trial.direct = &after
 		}
 	}
 	if ctx.Err() != nil {
 		return "", errors.Join(ctx.Err(), restoreDNS())
 	}
 	c.update(func(s *State) { s.Tested = r.Services })
-	msg, err := c.optimize(ctx, r.Selection, original, direct)
+	msg, err := c.optimize(ctx, r.Selection, original, trial)
 	// optimize commits an improved profile under the same mutex. A DNS-only
 	// improvement needs its own commit point so cancellation cannot keep it.
 	c.mu.Lock()

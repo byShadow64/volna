@@ -9,6 +9,7 @@ using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Shapes;
@@ -159,10 +160,12 @@ namespace Volna
                 data["profile"] = Current.id;
                 if (Smart(Current.id)) data["routes"] = plan.routes;
             }
-            if (action == "tune" && Get<CheckBox>("TuneDns").IsChecked == true)
+            if (action == "tune")
             {
-                var zones = TuneZones();
-                if (zones.Count != 0)
+                if (watchingNetwork) data["network"] = observationVersion;
+                if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0) data["full"] = true;
+                var zones = Get<CheckBox>("TuneDns").IsChecked == true ? TuneZones() : null;
+                if (zones?.Count > 0)
                 {
                     data["scope"] = browser ? "browser" : "windows";
                     data["dns"] = zones;
@@ -227,7 +230,7 @@ namespace Volna
                 if (!Busy && tuning)
                 {
                     tuning = false;
-                    if (!networkChanged && !observationCancelled && state.plan != null && Smart(state.best))
+                    if (!state.quickCheck && !networkChanged && !observationCancelled && state.plan != null && Smart(state.best))
                     {
                         plan = state.plan;
                         SelectServices(plan.services);

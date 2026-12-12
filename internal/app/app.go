@@ -42,9 +42,11 @@ type System struct {
 }
 
 type Request struct {
-	DNS    map[string]string `json:"dns,omitempty"`
-	Scope  string            `json:"scope,omitempty"`
-	Action string            `json:"action"`
+	Network *int              `json:"network,omitempty"` // Local generation only, never an address or SSID.
+	Full    bool              `json:"full,omitempty"`
+	DNS     map[string]string `json:"dns,omitempty"`
+	Scope   string            `json:"scope,omitempty"`
+	Action  string            `json:"action"`
 	profiles.Selection
 }
 
@@ -58,6 +60,7 @@ const Direct = "direct"
 const stoppedMessage = "Профиль и DNS Волны отключены"
 
 type State struct {
+	QuickCheck   bool                `json:"quickCheck,omitempty"`
 	Pings        []catalog.Result    `json:"pings"`
 	Preview      catalog.Plan        `json:"preview"`
 	DNS          catalog.Plan        `json:"dns"`
@@ -78,18 +81,21 @@ type State struct {
 }
 
 type Controller struct {
-	disableDNS func() error
-	mu         sync.Mutex
-	closeMu    sync.Mutex
-	sys        System
-	state      State
-	proc       Process
-	cancel     context.CancelFunc
-	done       chan struct{}
-	stopErr    error
-	closed     bool
-	canRecover bool
-	lastCheck  bool
+	disableDNS  func() error
+	mu          sync.Mutex
+	closeMu     sync.Mutex
+	sys         System
+	state       State
+	proc        Process
+	cancel      context.CancelFunc
+	done        chan struct{}
+	stopErr     error
+	closed      bool
+	canRecover  bool
+	lastCheck   bool
+	savePending bool
+	stopPending bool
+	recent      *recentTune
 }
 
 func New(sys System) *Controller {
@@ -107,6 +113,7 @@ func (c *Controller) update(f func(*State)) {
 // A check describes the currently active connection. Comparisons are
 // historical experiments and remain exportable across profile switches.
 func (s *State) clearResults() {
+	s.QuickCheck = false
 	s.Measurements, s.Tested, s.Plan, s.Best = nil, nil, nil, ""
 }
 
@@ -129,6 +136,7 @@ func (c *Controller) reapLocked() {
 			// A late exit after Stop timed out must not hide a cleanup failure.
 			c.state.Error = "Движок завершил работу"
 		}
+		c.recent = nil
 		last := c.state.Active
 		c.state.Active, c.proc, c.state.Message = nil, nil, ""
 		c.clearCheckLocked()
@@ -239,6 +247,14 @@ func (c *Controller) Start(req Request) error {
 	if req.Action == "dns-test" || req.Action == "dns" || req.Action == "dns-off" || req.Action == "stop" {
 		c.state.Preview = nil
 	}
+	// Reading DNS status does not alter the live connection. A new
+	// configuration or comparison always invalidates its previous evidence.
+	switch req.Action {
+	case "tune", "dns-test", "dns-ping", "dns-port", "reference", "start":
+		// manualStart drops the reference only when a restart is necessary.
+	default:
+		c.recent = nil
+	}
 	c.cancel = cancel
 	c.done = make(chan struct{})
 	c.state.Busy, c.state.Error, c.state.Message = req.Action, "", ""
@@ -318,18 +334,7 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 		msg = "Профиль перезапущен после сбоя"
 	case "start":
 		c.progress("Запуск профиля…")
-		if err = c.stop(); err == nil {
-			if err = c.start(ctx, r.Selection); err != nil {
-				err = errors.Join(err, c.restore(original))
-			} else {
-				c.mu.Lock()
-				c.canRecover = true
-				c.mu.Unlock()
-				if c.sys.Remember != nil && c.sys.Remember(r.Selection) != nil {
-					msg = "Профиль запущен, но сохранить выбор не удалось"
-				}
-			}
-		}
+		msg, err = c.manualStart(ctx, r.Selection, original)
 	case "reference":
 		c.progress("Контрольный замер без Волны…")
 		reference, err = c.probe(ctx, r.Services, 3)
@@ -343,11 +348,7 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 		_, err = c.measure(ctx, profile, r.Services, 1)
 		msg = "Проверка завершена"
 	case "tune":
-		if r.DNS != nil {
-			msg, err = c.optimizeNetwork(ctx, r, original)
-		} else {
-			msg, err = c.optimize(ctx, r.Selection, original, nil)
-		}
+		msg, err = c.autoTune(ctx, r, original)
 	case "compare":
 		best, err = c.compare(ctx, r.Services, original, c.candidates(r.Profile))
 		msg = "Сравнение завершено. Исходный режим восстановлен."
@@ -426,6 +427,7 @@ func (c *Controller) stop() error {
 		// particular, do not restart an unverified trial profile.
 		c.mu.Lock()
 		c.canRecover = false
+		c.stopPending = true
 		c.mu.Unlock()
 		return err
 	}
@@ -446,6 +448,7 @@ func (c *Controller) start(ctx context.Context, sel profiles.Selection) error {
 	}
 	c.mu.Lock()
 	c.proc, c.state.Active = p, &sel
+	c.stopPending = false
 	c.clearCheckLocked()
 	c.mu.Unlock()
 	if c.sys.Recover {

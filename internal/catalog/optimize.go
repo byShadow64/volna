@@ -126,6 +126,13 @@ func optimizeWith(ctx context.Context, choices map[string]string, doh measuremen
 	return plan, nil
 }
 
+// Compare the same name within each round. A cold connection or a single
+// cache hit can skew one comparison, so require a slowdown in both rounds.
+func slower(old sampleResult, current time.Duration) bool {
+	delta := current - old.elapsed
+	return old.ok && delta >= 60*time.Millisecond && 4*delta >= old.elapsed
+}
+
 // A complete candidate improves availability if the OS missed any of the
 // four lookups. Otherwise the gain must survive a repeat against warm caches.
 func (job *dnsTrial) improves(before *dnsTrial) bool {
@@ -135,6 +142,11 @@ func (job *dnsTrial) improves(before *dnsTrial) bool {
 		// Tolerate connection setup and ordinary jitter, but not a large
 		// outlier for the same name hidden by a good overall median.
 		if slow-fast > 250*time.Millisecond && slow > 4*fast {
+			return false
+		}
+		// A gain or restored connectivity on the other name must not hide
+		// a persistent regression on a name that already worked.
+		if slower(before.answers[i], a) && slower(before.answers[i+2], b) {
 			return false
 		}
 	}

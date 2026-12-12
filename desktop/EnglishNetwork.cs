@@ -37,6 +37,8 @@ namespace Volna
             map["Повтор без профиля"] = "Retest without a profile";
             map["Прежний профиль"] = "Previous profile";
             map["Автонастройка"] = "Auto-tune";
+            map["Повторная автонастройка"] = "Running Auto-tune again";
+            map["В течение 10 минут после полного подбора Волна может сначала проверить текущее подключение, если сеть, режим, сервисы и выбор DNS не изменились. Если каждый адрес ответит три раза из трёх без заметного замедления, настройки останутся прежними. Чтобы сразу запустить полный подбор, удерживайте Shift и нажмите «Автонастройка»."] = "For 10 minutes after a full comparison, Volna can check your current connection first if the network, mode, services and DNS choices are unchanged. If all three attempts succeed for every address without a significant slowdown, Volna keeps your settings. Hold Shift and click “Auto-tune” to start a full comparison immediately.";
             map["напрямую"] = "direct";
             map["DNS браузера"] = "Browser DNS";
             map["DNS Windows"] = "Windows DNS";

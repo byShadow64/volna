@@ -67,8 +67,18 @@ func (c *Controller) screen(ctx context.Context, services []string, options []pr
 
 // Optimize first discovers a route per service. The fresh confirmation pass
 // tests the combined plan, not an extrapolation from separate winners.
-func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, original *profiles.Selection, direct *probe.Report) (msg string, err error) {
+func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, original *profiles.Selection, trial *tuneTrial) (msg string, err error) {
 	services := wanted.Services
+	// Resolve DNS operations (including any pending rollback) before starting
+	// a fresh profile probe. A related DNS trial already measured this path.
+	if original != nil && trial.initial == nil {
+		c.progress("Проверяем текущее подключение · 3 попытки")
+		sample, err := c.probe(ctx, services, 3)
+		if err != nil {
+			return "", err
+		}
+		trial.initial, trial.current = &sample, &sample
+	}
 	if err = c.stop(); err != nil {
 		return "", err
 	}
@@ -81,7 +91,7 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 		}
 	}()
 	opts := c.candidates(wanted.Profile)
-	baseline, reports, err := c.screen(ctx, services, opts, direct)
+	baseline, reports, err := c.screen(ctx, services, opts, trial.direct)
 	if err != nil {
 		return "", err
 	}
@@ -98,6 +108,11 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 		}
 	}
 	if !useful {
+		if original == nil {
+			trial.proven = &baseline
+		} else {
+			trial.proven = trial.current
+		}
 		if baseline.Passed == 0 {
 			return "Нет стабильного результата. Проверьте сеть и DNS. Настройки сохранены без изменений.", nil
 		}
@@ -124,6 +139,16 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 			return "", problem
 		}
 		old = &report
+		// If the winner is already running, another stop, five probes and
+		// a rollback cannot prove a gain on a changed route. Keep it alive.
+		if sameServices(original.Services, services) && len(changedRoutes(plan, original)) == 0 {
+			if trial.preservesConnection(report, services) &&
+				tune.NoRegression(report, baseline, services) && tune.NoRegression(report, fresh, services) {
+				trial.proven = &report
+			}
+			committed = true
+			return "Профили не дали устойчивого выигрыша. Оставили прежние настройки.", nil
+		}
 		if err = c.stop(); err != nil {
 			return "", err
 		}
@@ -139,7 +164,8 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 	// If direct access deteriorated mid-test, a partial recovery must not
 	// count as a win over the initial, healthier connection.
 	changed := changedRoutes(plan, nil)
-	if !tune.ConfirmChanged(joint, baseline, services, changed) ||
+	if !trial.preservesConnection(joint, services) ||
+		!tune.ConfirmChanged(joint, baseline, services, changed) ||
 		!tune.ConfirmChanged(joint, fresh, services, changed) ||
 		(old != nil && !tune.ConfirmChanged(joint, *old, services, changedRoutes(plan, original))) {
 		return "Повторный тест не подтвердил улучшение. Вернули прежние настройки.", nil
@@ -161,9 +187,10 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 	c.canRecover = true
 	committed = true
 	c.mu.Unlock()
-	if c.sys.Remember != nil && c.sys.Remember(plan) != nil {
+	if !c.remember(plan) {
 		return "Стратегия включена, но записать настройки на диск не удалось.", nil
 	}
+	trial.proven = &joint
 	return "Автонастройка завершена. Проверенная стратегия включена и сохранена.", nil
 }
 
