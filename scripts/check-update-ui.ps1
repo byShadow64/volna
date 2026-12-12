@@ -117,15 +117,14 @@ function Test-UpdateUI {
         foreach ($restricted in $false, $true) {
             Set-UpdatePreview $restricted $null $null
             $expectedText = if ($restricted) { $checkText } else { $updateText }
-            if ($automatic.Content -cne $expectedText -or $onExit.IsVisible -ne $restricted -or
-                ($restricted -and $onExit.Content -cne $exitText)) {
+            if ($automatic.Content -cne $expectedText -or ($restricted -and $onExit.Content -cne $exitText)) {
                 throw "Incorrect update options or translation (English=$English, restricted=$restricted)."
             }
             foreach ($checks in $false, $true) {
                 foreach ($install in $false, $true) {
                     Set-UpdateChecks $checks $install
                     $prepare = $restricted -and $checks -and $install
-                    if (($restricted -and $onExit.IsEnabled -ne $checks) -or
+                    if ($onExit.IsVisible -ne $restricted -or $onExit.IsEnabled -ne ($restricted -and $checks) -or
                         $canPrepare.Invoke($desktop, $null) -ne $prepare -or
                         $canDownload.Invoke($desktop, @($false)) -ne (-not $restricted -and $checks) -or
                         $canDownload.Invoke($desktop, @($true)) -ne (-not $restricted)) {

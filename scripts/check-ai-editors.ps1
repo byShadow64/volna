@@ -9,46 +9,78 @@ if ($PSVersionTable.PSEdition -ne 'Desktop' -or ![Environment]::Is64BitProcess -
     throw 'This manual check requires Windows PowerShell on a GitHub-hosted Windows x64 runner.'
 }
 
-# Only this function body is staged for runas. Neither editor runs as the
-# privileged runner, and no editor command accepts a path from the workflow.
+function Find-Editor([string]$Relative) {
+    foreach ($base in @($env:ProgramFiles, (Join-Path $env:LOCALAPPDATA 'Programs'))) {
+        $image = Join-Path $base $Relative
+        if ([IO.File]::Exists($image)) { return $image }
+    }
+}
+
+function Get-CodeArchive([string]$Root) {
+    $zip = Join-Path $Root 'code.zip'
+    $dir = Join-Path $Root 'code'
+    $url = 'https://update.code.visualstudio.com/latest/win32-x64-archive/stable'
+    $curl = Join-Path ([Environment]::SystemDirectory) 'curl.exe'
+    & $curl -q --proto '=https' --proto-redir '=https' --fail --silent --location --max-redirs 3 `
+        --connect-timeout 15 --max-time 100 --max-filesize 536870912 --output $zip $url
+    if ($LASTEXITCODE -ne 0) { throw 'Download failed.' }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip, $dir)
+    return Join-Path $dir 'Code.exe'
+}
+
+# Verify in the host's normal trust context. Keep the executable open against
+# writes/replacement while checking it and deriving the launch digest.
+function Get-EditorDigest([string]$Image, [string]$Name, [string]$Publisher, [string[]]$Products) {
+    $stage = 'open'
+    $status = -1
+    $lock = $null
+    try {
+        $lock = [IO.File]::OpenRead($Image)
+        $stage = 'Authenticode'
+        $sig = Get-AuthenticodeSignature -LiteralPath $Image -ErrorAction Stop
+        $status = [int]$sig.Status
+        if ($sig.Status -ne 'Valid' -or !$sig.SignerCertificate) { throw 'Invalid signature.' }
+        $stage = 'publisher'
+        $signer = $sig.SignerCertificate.GetNameInfo('SimpleName', $false)
+        if ($signer -cne $Publisher) { throw 'Unexpected signer.' }
+        $stage = 'product'
+        $meta = [Diagnostics.FileVersionInfo]::GetVersionInfo($Image)
+        if ($meta.ProductName -notin $Products -and $meta.FileDescription -notin $Products) {
+            throw 'Unexpected product.'
+        }
+        $stage = 'SHA256'
+        return (Get-FileHash -InputStream $lock -Algorithm SHA256).Hash
+    } catch {
+        # Only the fixed check name, signature status and numeric system
+        # error are public. Do not copy exception text, paths or names.
+        $hr = $_.Exception.GetBaseException().HResult.ToString('X8')
+        throw "Editor verification failed at $Name $stage (signature=$status, HRESULT=0x$hr)."
+    } finally {
+        if ($lock) { $lock.Dispose() }
+    }
+}
+
+# Only this function body is staged for runas. The host passes verified
+# executable hashes and paths as data, never as command-line fragments.
 function Invoke-EditorCheck {
     $ErrorActionPreference = 'Stop'
     Set-StrictMode -Version Latest
 
-    function Find-Editor([string]$Relative) {
-        foreach ($base in @($env:ProgramFiles, (Join-Path $env:LOCALAPPDATA 'Programs'))) {
-            $image = Join-Path $base $Relative
-            if ([IO.File]::Exists($image)) { return $image }
-        }
-    }
-
-    function Get-CodeArchive {
-        $zip = Join-Path $PSScriptRoot 'code.zip'
-        $dir = Join-Path $PSScriptRoot 'code'
-        $url = 'https://update.code.visualstudio.com/latest/win32-x64-archive/stable'
-        $curl = Join-Path ([Environment]::SystemDirectory) 'curl.exe'
-        & $curl -q --proto '=https' --proto-redir '=https' --fail --silent --location --max-redirs 3 `
-            --connect-timeout 15 --max-time 100 --max-filesize 536870912 --output $zip $url
-        if ($LASTEXITCODE -ne 0) { throw 'Download failed.' }
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
-        [IO.Compression.ZipFile]::ExtractToDirectory($zip, $dir)
-        return Join-Path $dir 'Code.exe'
-    }
-
-    function Test-EditorWindow([string]$Image, [string]$Name, [string]$Publisher, [string[]]$Products) {
-        $script:stage = "$Name signature"
+    function Test-EditorWindow([string]$Image, [string]$Name, [string]$Digest) {
+        $script:stage = "$Name portable"
         # A portable data directory would silently override the isolated CLI paths.
         if (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $Image) 'data')) {
             throw 'Unexpected portable data directory.'
         }
+        $script:stage = "$Name open"
         $lock = [IO.File]::OpenRead($Image)
         $app = $null
         try {
-            $sig = Get-AuthenticodeSignature -LiteralPath $Image
-            if ($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or
-                $sig.SignerCertificate.GetNameInfo('SimpleName', $false) -cne $Publisher -or
-                [Diagnostics.FileVersionInfo]::GetVersionInfo($Image).ProductName -cnotin $Products) {
-                throw 'Untrusted image.'
+            $script:stage = "$Name digest"
+            if ($Digest -cnotmatch '\A[A-F0-9]{64}\z' -or
+                (Get-FileHash -InputStream $lock -Algorithm SHA256).Hash -cne $Digest) {
+                throw 'Image changed.'
             }
             $script:stage = "$Name profile"
             $homeDir = Join-Path $PSScriptRoot $Name
@@ -104,23 +136,19 @@ function Invoke-EditorCheck {
         if ($who.IsSystem -or $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
             throw 'Still elevated.'
         }
-        $stage = 'VSCode archive'
-        $code = Find-Editor 'Microsoft VS Code\Code.exe'
-        if (!$code) { $code = Get-CodeArchive }
-        Test-EditorWindow $code 'VSCode' 'Microsoft Corporation' @('Visual Studio Code','Microsoft Visual Studio Code')
-
-        # https://cursor.com/download lists Windows installers only. Do not
-        # run an installer, repack it, or fetch a third-party portable build.
-        $stage = 'Cursor lookup'
-        $cursor = Find-Editor 'Cursor\Cursor.exe'
-        if ($cursor) {
-            Test-EditorWindow $cursor 'Cursor' 'Anysphere, Inc.' @('Cursor')
+        $stage = 'verified input'
+        $images = [IO.File]::ReadAllLines((Join-Path $PSScriptRoot 'images.txt'))
+        if ($images.Length -notin 2,4) { throw 'Missing verified image.' }
+        Test-EditorWindow $images[0] 'VSCode' $images[1]
+        if ($images.Length -eq 4) {
+            Test-EditorWindow $images[2] 'Cursor' $images[3]
             $result = 'BOTH'
         } else {
             $result = 'CODE'
         }
     } catch {
-        $result = "FAIL $stage"
+        $hr = $_.Exception.GetBaseException().HResult.ToString('X8')
+        $result = "FAIL $stage $hr"
     }
     $file = Join-Path $PSScriptRoot 'result.txt'
     [IO.File]::WriteAllText("$file.new", $result)
@@ -130,6 +158,25 @@ function Invoke-EditorCheck {
 $root = Join-Path $env:LOCALAPPDATA ('volna-editors-' + [Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $root
 try {
+    $code = Find-Editor 'Microsoft VS Code\Code.exe'
+    if (!$code) {
+        try { $code = Get-CodeArchive $root }
+        catch {
+            $hr = $_.Exception.GetBaseException().HResult.ToString('X8')
+            throw "VS Code archive unavailable (HRESULT=0x$hr)."
+        }
+    }
+    $digest = Get-EditorDigest $code 'VSCode' 'Microsoft Corporation' @('Visual Studio Code','Microsoft Visual Studio Code')
+    $images = @($code, $digest)
+
+    # https://cursor.com/download lists Windows installers only. Do not
+    # run an installer, repack it, or fetch a third-party portable build.
+    $cursor = Find-Editor 'Cursor\Cursor.exe'
+    if ($cursor) {
+        $digest = Get-EditorDigest $cursor 'Cursor' 'Anysphere, Inc.' @('Cursor')
+        $images += @($cursor, $digest)
+    }
+    [IO.File]::WriteAllLines((Join-Path $root 'images.txt'), [string[]]$images)
     $test = Join-Path $root 'check.ps1'
     $file = Join-Path $root 'result.txt'
     [IO.File]::WriteAllText($test, ${function:Invoke-EditorCheck}.ToString())
@@ -149,8 +196,8 @@ try {
         Start-Sleep -Milliseconds 250
     }
     $status = [IO.File]::ReadAllText($file)
-    if ($status -cmatch '^FAIL (standard token|(VSCode|Cursor) (archive|lookup|signature|profile|window|shutdown))$') {
-        throw "Editor check failed at $($Matches[1])."
+    if ($status -cmatch '\AFAIL (standard token|verified input|(?:VSCode|Cursor) (?:portable|open|digest|profile|window|shutdown)) ([A-F0-9]{8})\z') {
+        throw "Editor check failed at $($Matches[1]) (HRESULT=0x$($Matches[2]))."
     }
     if ($status -cnotin 'BOTH','CODE') { throw 'Invalid editor check result.' }
     Write-Host 'PASS | Signed VS Code opened and closed a standard-user window with an empty profile.'
