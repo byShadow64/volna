@@ -170,6 +170,10 @@ try {
     Test-TrafficChart $assembly
     . "$PSScriptRoot/check-survey.ps1"
     Test-Survey $desktop
+    if ($env:VOLNA_TEST_LOCAL_PROFILE -eq '1') {
+        . "$PSScriptRoot/check-health.ps1"
+        Test-Health $desktop
+    }
     . "$PSScriptRoot/check-switch.ps1"
     Test-SwitchLayout
     . "$PSScriptRoot/check-tray.ps1"

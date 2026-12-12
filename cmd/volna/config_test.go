@@ -137,3 +137,22 @@ func TestLinkedSelectionIsIgnored(t *testing.T) {
 	expectSelection(t, path, false, "local", "youtube", "discord")
 	expectSelection(t, path, true, "split", "youtube", "discord")
 }
+
+func TestExtendedSelectionRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "selection.json")
+	sel := profiles.Selection{Profile: profiles.SmartBrowser, Routes: map[string]string{}}
+	for _, prefix := range []string{"a", "b", "c", "d"} {
+		site := "site:" + prefix + "." + strings.Repeat(strings.Repeat("x", 50)+".", 4) + "example.org"
+		sel.Services = append(sel.Services, site)
+		sel.Routes[site] = "local"
+	}
+	if err := save(path, sel); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Size() <= 1024 {
+		t.Fatalf("expected a profile above the legacy limit: %v, %v", fi, err)
+	}
+	if got := load(path, false); got.Profile != sel.Profile || !maps.Equal(got.Routes, sel.Routes) || !slices.Equal(got.Services, sel.Services) {
+		t.Fatalf("incomplete profile: %+v", got)
+	}
+}

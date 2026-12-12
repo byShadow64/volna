@@ -1,0 +1,210 @@
+# Exercise the local Windows network identity without printing the key, salt,
+# network names, or adapter identifiers. Leave the user's registry as found.
+function Test-NetworkKey([type]$Owner) {
+    $static = [Reflection.BindingFlags]'NonPublic, Static'
+    $read = $Owner.GetMethod('NetworkFingerprint', $static)
+    $path = $Owner.GetField('UpdateSettings', $static).GetRawConstantValue()
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($path)
+    try {
+        $old = $key.GetValue('NetworkSalt', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        if ($null -ne $old) { $kind = $key.GetValueKind('NetworkSalt') }
+        $first = $read.Invoke($null, $null)
+        $again = $read.Invoke($null, $null)
+        if (!$first -and !$again -and ![Net.NetworkInformation.NetworkInterface]::GetIsNetworkAvailable()) {
+            Write-Host 'No connected adapter. Network key fallback passed.'
+            return
+        }
+        if ($first -cnotmatch '^[a-f0-9]{64}$' -or $again -cne $first -or
+            $key.GetValue('NetworkSalt').Length -ne 32) {
+            throw 'Windows did not return a stable, salted network identity.'
+        }
+        Write-Host 'Stable local Windows network key passed.'
+    } finally {
+        if ($null -eq $old) { $key.DeleteValue('NetworkSalt', $false) }
+        elseif ($old -isnot [byte[]] -or $old.Length -ne 32) { $key.SetValue('NetworkSalt', $old, $kind) }
+        $key.Dispose()
+    }
+}
+
+# Run on an idle Overview. The only live profile is a loopback browser PAC
+# with automatic checks off. No website, DNS service or Windows route is used.
+function Test-Health([object]$Desktop) {
+    $type = $Desktop.GetType()
+    $flags = [Reflection.BindingFlags]'NonPublic, Instance'
+    $static = [Reflection.BindingFlags]'NonPublic, Static'
+    $state = $type.GetField('state', $flags)
+    $health = $type.GetField('health', $flags).GetValue($Desktop)
+    $attempts = $type.GetField('attempts', $flags).GetValue($Desktop)
+    $timer = $type.GetField('timer', $flags).GetValue($Desktop)
+    $generation = $type.GetField('generation', $flags)
+    $canRepair = $type.GetMethod('CanRepair', $flags)
+    $choose = $type.GetMethod('Choose', $flags)
+    $select = $type.GetMethod('SelectServices', $flags)
+    $selected = $type.GetMethod('Selected', $flags).Invoke($Desktop, $null)
+    $profile = (Get-UiElement 'Profile').SelectedItem.id
+    $watch = Get-UiElement 'AutoRepair'
+    $auto = Get-UiElement 'AutoCheck'
+    $oldWatch, $oldAuto = $watch.IsChecked, $auto.IsChecked
+    $saved = @{}
+    foreach ($name in 'state','error','lastCheck','checkedAt','observation','observationVersion','observationCancelled',
+        'completedCheckMessage','dnsFeedback','networkChanged','outdatedReference','interruptedComparison','browser',
+        'addressVersion','networkVersion','managedChoice','repairing','checkingHealth','firstFailures','forceTune') {
+        $saved[$name] = $type.GetField($name, $flags).GetValue($Desktop)
+    }
+    if ($saved.state.active -or $saved.state.dns -or $saved.state.busy -or $saved.state.autoManaged -or
+        $attempts.Count -or $health.IsEnabled) { throw 'Health test requires an idle desktop.' }
+
+    Test-NetworkKey $type
+    $started = $false
+    try {
+        $watch.IsChecked = $true
+        $auto.IsChecked = $false
+        $ids = $type.GetField('SurveyIds', $static).GetValue($null)
+        $draftType = $type.GetNestedType('SurveyDraft', [Reflection.BindingFlags]::NonPublic)
+        # A specific symptom keeps AI sites separate on the wire.
+        $record = ($ids | ForEach-Object { if ($_ -eq 'chatgpt') { "$_`tapp" } else { "$_`tauto" } }) -join "`n"
+        $draft = $draftType.GetMethod('Decode', $static).Invoke($null, @($record))
+        $all = $draftType.GetMethod('Services', $flags).Invoke($draft, $null)
+        if ($all.Count -ne 17 -or (Compare-Object $all $ids)) { throw 'The survey dropped a service.' }
+        $select.Invoke($Desktop, (,$all))
+        $choose.Invoke($Desktop, @($true,'local'))
+        Invoke-UiButton 'OverviewTab'
+        if ((Get-UiElement 'Profile').SelectedItem.id -ne 'local' -or
+            $type.GetField('powerAction',$flags).GetValue($Desktop) -ne 'start') {
+            throw 'Expected the standard browser mode for service IPC.'
+        }
+        $started = $true
+        Invoke-UiButton 'Power'
+        Wait-UiCondition { (Get-UiElement 'Power').IsEnabled } 'the local 17-service profile'
+        $live = $state.GetValue($Desktop)
+        if (!$live.active -or $live.active.profile -ne 'local' -or !$live.pac -or $live.busy -or
+            $live.active.services.Count -ne 17 -or (Compare-Object $all $live.active.services) -or
+            $live.autoManaged -or $health.IsEnabled -or $canRepair.Invoke($Desktop,$null)) {
+            throw 'Manual service selection was lost or taken over by automatic repair.'
+        }
+        foreach ($panel in 'HomeRows','DetailServices') {
+            $rows = (Get-UiElement $panel).Children
+            if ($rows.Count -ne 17 -or (Compare-Object $all @($rows | ForEach-Object { $_.Tag }))) {
+                throw "Service rows in $panel disagree with the running profile."
+            }
+        }
+        $last = (Get-UiElement 'HomeRows').Children[16]
+        $last.IsExpanded = $true
+        $last.BringIntoView()
+        Invoke-UiEvents
+        $window.UpdateLayout()
+        if (-not $last.IsVisible -or $last.Content.Children.Count -lt 2 -or $last.ActualWidth -le 0) {
+            throw 'The last selected service has no accessible detail rows.'
+        }
+        if ($type.GetField('powerAction',$flags).GetValue($Desktop) -ne 'stop') { throw 'Missing profile stop.' }
+        Invoke-UiButton 'Power'
+        Wait-UiCondition { (Get-UiElement 'Power').IsEnabled } 'release of the local profile'
+        $idle = $state.GetValue($Desktop)
+        if ($idle.active -or $idle.dns -or $idle.pac -or $idle.autoManaged) { throw 'Local profile did not stop.' }
+        $started = $false
+
+        # The remaining observations are WPF-only. Stop polling, invalidate
+        # any in-flight snapshot, and never send a real check or tune.
+        $timer.Stop()
+        $generation.SetValue($Desktop, [int]($generation.GetValue($Desktop) + 1))
+        $serializer = [System.Web.Script.Serialization.JavaScriptSerializer]::new()
+        $sample = $serializer.Deserialize($serializer.Serialize($idle), $idle.GetType())
+        $sample.autoManaged = $true
+        $sample.autoScope = 'browser'
+        $sample.autoServices = $all
+        $sample.error = ''
+        $state.SetValue($Desktop, $sample)
+        $first = $type.GetField('firstFailures', $flags)
+        $first.SetValue($Desktop, [Activator]::CreateInstance($first.FieldType))
+        $begin = $type.GetMethod('BeginObservation', $flags)
+        $finish = $type.GetMethod('CompleteObservation', $flags)
+        $after = $type.GetMethod('AfterOperation', $flags)
+        $checking = $type.GetField('checkingHealth', $flags)
+        $choice = $type.GetField('managedChoice', $flags)
+        $reportType = $type.Assembly.GetType('Volna.Report', $true)
+        function Assert-HealthDelay([int]$Seconds) {
+            $enabled = $health.IsEnabled
+            $health.Stop()
+            if (!$enabled -or $health.Interval.TotalSeconds -ne $Seconds) {
+                throw "Unexpected health schedule. Expected $Seconds seconds."
+            }
+        }
+        function Invoke-Observation([string]$Problem, [string]$Name = 'discord.com', [switch]$Manual) {
+            $begin.Invoke($Desktop, @('check'))
+            $checking.SetValue($Desktop, !$Manual)
+            $data = @{profile='direct'; total=1; results=@(@{service='discord'; host=$Name; problem=$Problem})}
+            $sample.measurements = @($serializer.Deserialize(($data | ConvertTo-Json -Compress -Depth 5), $reportType))
+            $null = $finish.Invoke($Desktop, $null)
+            $after.Invoke($Desktop, @('check'))
+        }
+        $begin.Invoke($Desktop, @('tune'))
+        $null = $finish.Invoke($Desktop, $null)
+        $after.Invoke($Desktop, @('tune'))
+        Assert-HealthDelay 300
+        if (!$canRepair.Invoke($Desktop, $null)) { throw 'Managed browser profile cannot be checked.' }
+        $watch.IsChecked = $false
+        if ($canRepair.Invoke($Desktop, $null)) { throw 'Disabled repair can still run.' }
+        $watch.IsChecked = $true
+        $sample.autoScope = 'windows'
+        if ($canRepair.Invoke($Desktop, $null)) { throw 'Repair crossed the user-selected scope.' }
+        $sample.autoScope = 'browser'
+        $sample.autoServices = @('discord')
+        if ($canRepair.Invoke($Desktop, $null)) { throw 'Repair can overwrite service edits.' }
+        $sample.autoServices = $all
+        foreach ($problem in 'region','challenge','login','certificate','content') {
+            Invoke-Observation $problem
+            Assert-HealthDelay 300
+            if ($first.GetValue($Desktop).Count) { throw "Non-network response $problem caused repair." }
+        }
+        Invoke-Observation 'timeout' -Manual
+        Assert-HealthDelay 300
+        Invoke-Observation 'dns'
+        Assert-HealthDelay 15
+        Invoke-Observation 'network' 'cdn.discordapp.com'
+        Assert-HealthDelay 15
+        # The same adapter event that invalidates stale reports must also
+        # clear the previous observation before trying again on the new link.
+        $type.GetMethod('OnAddressChanged',$flags).Invoke($Desktop, @($null,[EventArgs]::Empty))
+        if (!$type.GetMethod('SyncNetwork',$flags).Invoke($Desktop,$null) -or $first.GetValue($Desktop).Count -or
+            $type.GetField('lastCheck',$flags).GetValue($Desktop)) { throw 'Network change retained old failures.' }
+        Assert-HealthDelay 12
+        Invoke-UiEvents
+        $attempts.Enqueue([DateTime]::UtcNow)
+        $attempts.Enqueue([DateTime]::UtcNow)
+        Invoke-Observation 'blocked'
+        Assert-HealthDelay 15
+        Invoke-Observation 'timeout'
+        Assert-HealthDelay 300
+        if ($attempts.Count -ne 2) { throw 'Repair limit did not hold.' }
+        $attempts.Clear()
+        $attempts.Enqueue([DateTime]::UtcNow.AddMinutes(-16))
+        Invoke-Observation 'network'
+        Assert-HealthDelay 15
+        # Two failures now qualify. Simulate a user edit before allowing
+        # the queued dispatcher callback to run. No repair may actually start.
+        Invoke-Observation 'timeout'
+        $generation.SetValue($Desktop, [int]($generation.GetValue($Desktop) + 1))
+        $choice.SetValue($Desktop, 'changed')
+        Invoke-UiEvents
+        Assert-HealthDelay 30
+        if ($attempts.Count -or $type.GetField('repairing',$flags).GetValue($Desktop) -or
+            $canRepair.Invoke($Desktop,$null)) { throw 'A stale repair overwrote a profile edit.' }
+    } finally {
+        $health.Stop()
+        $attempts.Clear()
+        if ($started) {
+            $stopTask = $type.GetMethod('Exchange', $flags).Invoke($Desktop, @('stop'))
+            Wait-UiCondition { $stopTask.IsCompleted -and !$state.GetValue($Desktop).busy } 'local profile cleanup'
+        }
+        $timer.Stop()
+        $generation.SetValue($Desktop, [int]($generation.GetValue($Desktop) + 1))
+        foreach ($name in $saved.Keys) { $type.GetField($name,$flags).SetValue($Desktop, $saved[$name]) }
+        $auto.IsChecked = $oldAuto
+        $watch.IsChecked = $oldWatch
+        $select.Invoke($Desktop, (,$selected))
+        $choose.Invoke($Desktop, @($saved.browser, $profile))
+        Invoke-UiButton 'OverviewTab'
+        $type.GetMethod('Schedule',$flags).Invoke($Desktop,$null)
+    }
+    Write-Host '17-service IPC, manual profile protection, network events, health triage and repair cooldown passed.'
+}

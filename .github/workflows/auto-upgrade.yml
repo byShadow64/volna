@@ -24,6 +24,6 @@ jobs:
       - name: Stage the current desktop and core as version 0.0.1
         shell: pwsh
         run: ./scripts/stage-upgrade.ps1
-      - name: Verify WPF background preparation, cancellation and install on exit
+      - name: Verify background download, cancellation and deferred tray restart
         shell: powershell
         run: ./scripts/check-upgrade-auto.ps1

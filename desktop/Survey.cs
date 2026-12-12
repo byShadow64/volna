@@ -98,8 +98,9 @@ namespace Volna
             {
                 int n = draft.Selected.Count;
                 Control<TextBlock>("SurveyCount").Text = English.T("Выбрано") + "  " + n;
-                bool pendingSite = add.Tag is string id && !tiles.ContainsKey(id);
-                toggle.IsEnabled = submit.IsEnabled = !validating && n > 0 && !pendingSite;
+                bool pendingInput = !String.IsNullOrWhiteSpace(search.Text) &&
+                    (notice.Visibility == Visibility.Visible || add.Tag is string id && !draft.Selected.Contains(id));
+                toggle.IsEnabled = submit.IsEnabled = !validating && n > 0 && !pendingInput;
                 none.IsEnabled = n > 0;
                 all.IsEnabled = n < tiles.Count;
                 submit.IsDefault = inIssues || String.IsNullOrWhiteSpace(search.Text);
@@ -329,7 +330,7 @@ namespace Volna
             add.Click += async (_, args) => await Add();
             submit.Click += (_, args) =>
             {
-                if (draft.Selected.Count > 0 && !validating) dialog.DialogResult = true;
+                if (submit.IsEnabled) dialog.DialogResult = true;
             };
             list.SizeChanged += (_, args) => Resize();
             dialog.Loaded += (_, args) => { Resize(); Enter(root); search.Focus(); };

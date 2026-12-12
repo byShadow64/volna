@@ -11,9 +11,9 @@ body:
     id: behavior
     attributes:
       label: How would it work?
-      description: Describe your actions and the expected outcome. Include the relevant Volna mode.
+      description: Describe your actions and the expected outcome. For Auto-tune, specify which settings may change and which manual choices should stay in place.
   - type: textarea
     id: example
     attributes:
       label: How could we verify the improvement?
-      description: Give a short example with fictional data. Keep PAC URLs and personal information private.
+      description: Give a short example with fictional data. Keep PAC URLs, private domains, network names and personal information private.

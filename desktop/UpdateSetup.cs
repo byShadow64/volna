@@ -141,10 +141,8 @@ namespace Volna
             return result;
         }
 
-        private static bool RestartAndConfirm(string version, bool tray)
+        private static bool RestartAndConfirm(string version, bool tray, string nonce, bool modern)
         {
-            string nonce = Guid.NewGuid().ToString("N");
-            bool modern = Version.Parse(version) >= new Version(0,3,0);
             string arguments = "--updated " + version + (modern ? " " + nonce + (tray ? " tray" : "") : "");
             using (var ready = new EventWaitHandle(false, EventResetMode.ManualReset, @"Local\Volna.Ready." + nonce))
             using (var app = Process.Start(new ProcessStartInfo(Launcher, arguments) {
@@ -174,13 +172,14 @@ namespace Volna
             {
                 if (IsElevated()) return NeedStandardUser;
                 UpdateFiles.CheckDestination(Launcher);
-                UpdateFiles.InstallAndConfirm(InstallFolder, package, BuildInfo.Version + ".0", BuildInfo.CoreSHA256, () =>
+                bool modern = command != ConfirmExit && Version.Parse(package.Version) >= new Version(0,3,0);
+                UpdateFiles.InstallAndConfirm(InstallFolder, package, BuildInfo.Version + ".0", BuildInfo.CoreSHA256, nonce =>
                 {
                     if (command == ConfirmExit) return true;
                     triedStart = true;
                     restarting?.Invoke();
-                    return RestartAndConfirm(package.Version, command == ConfirmTray);
-                });
+                    return RestartAndConfirm(package.Version, command == ConfirmTray, nonce, modern);
+                }, modern);
                 return Restarted;
             }
             catch { return triedStart ? RestartFailed : InstallFailed; }

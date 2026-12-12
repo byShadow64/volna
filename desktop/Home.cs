@@ -129,8 +129,17 @@ namespace Volna
             string group = SurveyAi.Contains(id) || id == "ai" ? "ai" : id == "youtube" ? "video" :
                 id == "discord" || id == "telegram" ? "chat" :
                 id == "steam" || id == "epic" || id == "gog" ? "games" : "dev";
-            return state.dns != null && state.dns.TryGetValue(group, out var answer) ?
-                ProviderName(answer.provider) : English.T("По умолчанию");
+            if (state.dns != null && state.dns.TryGetValue(group, out var answer))
+                return ProviderName(answer.provider);
+            if (state.active?.services.Contains(id) == true)
+            {
+                var active = state.active;
+                if (id == "ai" && active.routes != null && MixedAi(active) && active.routes.Any(pair =>
+                    (pair.Key == "ai" || pair.Key.StartsWith("ai-")) && pair.Value == "secure")) return English.T("По сайтам");
+                if (active.profile == "secure" || (active.routes != null &&
+                    active.routes.TryGetValue(id, out var route) && route == "secure")) return "Google";
+            }
+            return English.T("По умолчанию");
         }
 
         private static string CheckKind(Result row)
@@ -168,7 +177,7 @@ namespace Volna
             var route = Cell(LiveRoute(id), "Muted");
             route.ToolTip = id == "ai" ? AiDetails(state.active) ?? route.Text : route.Text;
             Place(route, new GridLength(1.1, GridUnitType.Star));
-            var dns = Cell("DNS  ·  " + LiveDns(id), "Muted", 13);
+            var dns = Cell("DNS · " + LiveDns(id), "Muted", 12);
             dns.ToolTip = dns.Text;
             Place(dns, new GridLength(1.1, GridUnitType.Star));
             bool measured = rows.Length > 0;

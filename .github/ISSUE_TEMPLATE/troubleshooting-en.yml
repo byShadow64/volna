@@ -4,7 +4,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        **This issue is public.** Remove PAC URLs, IP addresses, usernames, file paths, tokens and account details from the text and any screenshots. A short excerpt is usually sufficient. Please keep full logs and reports private.
+        **This issue is public.** Remove PAC URLs, IP addresses, private domains, network names, usernames, file paths, tokens and account details from the text and any screenshots. A short excerpt is usually sufficient. Please keep full logs and reports private.
   - type: textarea
     id: problem
     attributes:
@@ -16,7 +16,7 @@ body:
     attributes:
       label: Volna and Windows versions
       description: Include the display scale for UI issues or the browser name and version for browser issues.
-      placeholder: Volna 0.2.9, Windows 11 24H2, 125% scale, Edge
+      placeholder: Volna 0.3.0, Windows 11 24H2, 125% scale, Edge
   - type: dropdown
     id: mode
     attributes:
@@ -29,6 +29,8 @@ body:
         - System
         - AI access
         - Auto-tune or profile comparison
+        - Recovery after a network change or disconnection
+        - Custom site or application name
         - DNS by category
         - Updates
         - Closing Volna
@@ -38,9 +40,15 @@ body:
       label: How can we reproduce this?
       description: List the steps in order. If Volna fails to start, check whether you extracted the entire ZIP and the app folder is next to Volna.exe.
       placeholder: |
-        1. Select Browser and YouTube.
-        2. Enable the Standard profile.
-        3. Click Open sites and play a video.
+        1. In Browser mode, click Auto-tune.
+        2. Select YouTube and the video playback issue.
+        3. Wait for the results and play a video.
+  - type: textarea
+    id: context
+    attributes:
+      label: Which settings did you use?
+      description: For Auto-tune, include the selected service, symptom, DNS mode and when the issue appeared. For updates, include both versions, the button you clicked and how Volna restarted.
+      placeholder: After switching from Wi-Fi to Ethernet, the automatic profile stays active and keeps my manual DNS choice. Discord opens but calls drop.
   - type: textarea
     id: observations
     attributes:

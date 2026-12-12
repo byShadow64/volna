@@ -149,7 +149,10 @@ namespace Volna
             if (startupConfirmation != null)
             {
                 using (var ready = EventWaitHandle.OpenExisting(@"Local\Volna.Ready." + startupConfirmation))
+                {
+                    UpdateFiles.CompleteSetup(InstallFolder, startupConfirmation, EmbeddedSetup());
                     ready.Set();
+                }
                 startupConfirmation = null;
             }
             _ = Task.Run(() =>

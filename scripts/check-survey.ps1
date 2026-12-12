@@ -66,6 +66,8 @@ function Test-Survey([object]$Desktop) {
     $timer = $type.GetField('timer', $flags).GetValue($Desktop)
     $polling = $timer.IsEnabled
     $palette = $type.GetMethod('ApplyPalette', $static)
+    $previous = $type.GetField('lastSurvey', $flags)
+    $savedDraft = $previous.GetValue($Desktop)
     try {
         $timer.Stop()
         $motion.SetValue($Desktop, $false)
@@ -102,6 +104,19 @@ function Test-Survey([object]$Desktop) {
                         $search.Text = $appName
                         Invoke-SurveyAction 'SurveyAdd'
                     }
+                    # Delete both fixture sites from the list as a user would.
+                    # The group is rebuilt after each removal.
+                    foreach ($domain in 'example.com','example.org') {
+                        $group = $dialog.FindName('SurveyTiles').Children[1]
+                        $remove = $group.Children[0].Children[0]
+                        if ([System.Windows.Automation.AutomationProperties]::GetAutomationId($remove) -cne "Remove-site:$domain") {
+                            throw 'Unexpected custom site removal control.'
+                        }
+                        $remove.RaiseEvent([System.Windows.RoutedEventArgs]::new(
+                            [System.Windows.Controls.Primitives.ButtonBase]::ClickEvent, $remove))
+                        Invoke-UiEvents
+                    }
+                    if ($write.Invoke($draft, $null) -match 'site:') { throw 'Removed site was retained in the draft.' }
                     $dialog.FindName('SurveyScroll').ScrollToTop()
                     Invoke-UiEvents
                     Save-SurveyView "survey-$lang"
@@ -117,9 +132,13 @@ function Test-Survey([object]$Desktop) {
                     }
                     $rows[0].Child.Children[0].SelectedIndex = 3
                     $dialog.Width = 525
-                    $dialog.Height = 435
+                    $dialog.Height = 538
                     Invoke-UiEvents
                     Save-SurveyView "survey-issues-$lang"
+                    $dialog.Height = 435
+                    Invoke-UiEvents
+                    $dialog.UpdateLayout()
+                    if ($dialog.FindName('SurveyScroll').ScrollableHeight -le 0) { throw 'Small window lost the symptom scrollbar.' }
                     if (!$write.Invoke($draft, $null).Contains("youtube`tvideo")) { throw 'Symptom was not persisted.' }
                     if ($lang -eq 'en') { Invoke-SurveyAction 'SurveyStart' }
                 } catch { $capture.Error = $_ }
@@ -130,7 +149,40 @@ function Test-Survey([object]$Desktop) {
             if ($null -ne $capture.Error) { throw $capture.Error }
             if (($answer -eq $true) -ne ($lang -eq 'en')) { throw 'Survey confirmation or cancellation failed.' }
         }
+
+        # Exercise the actual launch buttons and repeated tuning. Cancel edits to a saved
+        # in-memory example without writing preferences or starting any probes.
+        $previous.SetValue($Desktop, $read.Invoke($null, @($record)))
+        $choices = [object[]]::new(1)
+        $choices[0] = [string[]]@('youtube','discord','chatgpt','ai')
+        $issues = $type.GetMethod('SurveySymptoms', $flags).Invoke($Desktop, $choices)
+        if ($issues.Count -ne 2 -or $issues['discord'] -ne 'voice' -or $issues['chatgpt'] -ne 'app') {
+            throw 'Lost or incorrectly propagated a service symptom.'
+        }
+        $language.SetValue($null, $true, $null)
+        foreach ($entryPoint in 'Tune','Tune','ChooseServices') {
+            $capture = @{ Error = $null; Shown = $false }
+            $dismiss = [Action]{
+                $dialog = $window.OwnedWindows[0]
+                try {
+                    if ($dialog.FindName('SurveyCount').Text -notmatch '3$') { throw 'Cancelled choices were retained.' }
+                    if ($entryPoint -eq 'ChooseServices' -and $dialog.FindName('SurveyStart').Content -cne 'Save') {
+                        throw 'Manual service editing was presented as an automatic tune.'
+                    }
+                    Invoke-SurveyAction 'SurveyNone'
+                    $capture.Shown = $true
+                } catch { $capture.Error = $_ }
+                finally { if ($dialog.IsVisible) { $dialog.Close() } }
+            }
+            $null = $dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Background, $dismiss)
+            Invoke-UiButton $entryPoint
+            if ($null -ne $capture.Error) { throw $capture.Error }
+            if (!$capture.Shown -or $write.Invoke($previous.GetValue($Desktop), $null) -cne $record) {
+                throw 'Missing survey or unexpected change after dismissal.'
+            }
+        }
     } finally {
+        $previous.SetValue($Desktop, $savedDraft)
         $language.SetValue($null, $oldLanguage, $null)
         $dark.SetValue($Desktop, $oldDark)
         $motion.SetValue($Desktop, $oldMotion)

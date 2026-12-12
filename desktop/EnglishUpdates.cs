@@ -38,6 +38,7 @@ namespace Volna
             map["Не удалось проверить обновление"] = "Could not check for updates";
             map["Волна · Установка "] = "Volna · Installing ";
             map["Не удалось установить обновление. Закройте другие копии Волны и проверьте доступ к папке приложения. При необходимости распакуйте последний выпуск целиком."] = "Could not install the update. Close other copies of Volna and check write access to the app folder. If needed, extract all files from the latest release.";
+            map["Не удалось запустить новую версию. Проверьте восстановление предыдущей версии."] = "Could not start the new version. Check that the previous version was restored.";
             map["Обновление Волны"] = "Volna update";
 
             // Release checks and file replacement

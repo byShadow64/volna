@@ -181,6 +181,91 @@ function Test-UpdateFiles([Reflection.Assembly]$Assembly) {
             throw 'Cleanup did not preserve exactly the expected files.'
         }
 
+        # Verified caches are bound to one exact offer and Windows account.
+        $hidden = [Reflection.BindingFlags]'Static,NonPublic'
+        $writeCache = $type.GetMethod('PutCache', $hidden)
+        $readCache = $type.GetMethod('ReadCache', $hidden)
+        $cache = Join-Path $root '.volna-update.cache'
+        $binding = 'a' * 64
+        $data = [Text.Encoding]::ASCII.GetBytes('verified package placeholder')
+        $writeCache.Invoke($null, @($root.PSObject.BaseObject, $binding, $data))
+        $hit = $readCache.Invoke($null, @($root.PSObject.BaseObject, $binding))
+        if ([Convert]::ToBase64String($hit) -ne [Convert]::ToBase64String($data) -or
+            $readCache.Invoke($null, @($root.PSObject.BaseObject, ('b' * 64)))) {
+            throw 'An update cache was not bound to the exact offer.'
+        }
+        $writeCache.Invoke($null, @($root.PSObject.BaseObject, ('b' * 64), $null))
+        if (![IO.File]::Exists($cache)) { throw 'Another offer removed this cache.' }
+        $writeCache.Invoke($null, @($root.PSObject.BaseObject, $binding, $null))
+        if ([IO.File]::Exists($cache)) { throw 'Cache cleanup failed.' }
+
+        $setup = Join-Path $appDir 'Volna.Setup.exe'
+        $journal = Join-Path $root '.volna-update.transaction'
+        $ensure = $type.GetMethod('EnsureSetup', $hidden)
+        $finishSetup = $type.GetMethod('CompleteSetup', $hidden)
+        $commit = $type.GetMethod('InstallAndConfirm', $hidden)
+        $recover = $type.GetMethod('Recover', $hidden)
+        $previousSetup = [Text.Encoding]::ASCII.GetBytes('old-setup')
+        $stream = $Assembly.GetManifestResourceStream('Volna.Setup.exe')
+        $buffer = [IO.MemoryStream]::new()
+        try {
+            $stream.CopyTo($buffer)
+            $nextSetup = $buffer.ToArray()
+        } finally { $stream.Dispose(); $buffer.Dispose() }
+        $ensure.Invoke($null, @($root.PSObject.BaseObject, $previousSetup, $null))
+        $refused = $false
+        try { $ensure.Invoke($null, @($root.PSObject.BaseObject, $nextSetup, $null)) }
+        catch { $refused = $_.Exception.GetBaseException() -is [IO.IOException] }
+        if (!$refused -or [IO.File]::ReadAllText($setup) -ne 'old-setup') {
+            throw 'An existing unrelated installer could be replaced.'
+        }
+
+        # Simulate a child failing before or after provisioning its installer.
+        # The locked case leaves a journal for a subsequent ordinary launch.
+        $scenario = @{ Step = ''; Entered = $false; Lock = $null }
+        $confirm = [Func[string,bool]]{
+            param([string]$nonce)
+            $scenario.Entered = $true
+            if ($scenario.Step -eq 'before') { return $false }
+            $finishSetup.Invoke($null, @($root.PSObject.BaseObject, $nonce, $nextSetup))
+            if ($scenario.Step -eq 'locked') { $scenario.Lock = [IO.File]::OpenRead($setup) }
+            return $scenario.Step -eq 'healthy'
+        }
+        foreach ($step in 'before','after','locked','healthy') {
+            $scenario.Step = $step
+            $scenario.Entered = $false
+            $installed = $false
+            try {
+                $commit.Invoke($null, @($root.PSObject.BaseObject, $payload.PSObject.BaseObject,
+                    $Assembly.GetName().Version.ToString(), (Get-ImageDigest $core), $confirm, $true))
+                $installed = $true
+            } catch {
+                if ($step -eq 'healthy' -or !$scenario.Entered) { throw }
+            } finally {
+                if ($scenario.Lock) { $scenario.Lock.Dispose(); $scenario.Lock = $null }
+            }
+            if ($installed -ne ($step -eq 'healthy')) { throw "Incorrect commit result for $step." }
+            if ($step -eq 'locked') {
+                if (![IO.File]::Exists($journal)) { throw 'A partial rollback did not leave a recovery journal.' }
+                $null = $recover.Invoke($null, @($root.PSObject.BaseObject))
+            }
+            $cleanup.Invoke($null, @($root.PSObject.BaseObject))
+            if ([IO.File]::Exists($journal) -or [IO.Directory]::GetFiles($appDir).Length -ne 2 -or
+                [IO.Directory]::GetFiles($root).Length -ne 2 -or
+                (Get-ImageDigest $exe) -ne (Get-ImageDigest $source) -or
+                (Get-ImageDigest $core) -ne (Get-ImageDigest $sourceCore)) {
+                throw "Unexpected desktop, core or backup files after $step."
+            }
+            $expected = if ($installed) { [Convert]::ToBase64String($nextSetup) } else { [Convert]::ToBase64String($previousSetup) }
+            if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($setup)) -ne $expected) {
+                throw "Unexpected installer after $step."
+            }
+        }
+        if ([Diagnostics.FileVersionInfo]::GetVersionInfo($setup).FileVersion -ne $Assembly.GetName().Version.ToString()) {
+            throw 'Embedded installer has the wrong version.'
+        }
+        Write-Host 'Cache, installer identity, startup acknowledgement, rollback and journal recovery passed.'
+
         # A foreign receipt must not trigger deletion or be overwritten.
         [IO.File]::WriteAllText($marker, 'not a Volna receipt')
         $null = $cleanup.Invoke($null, @($root.PSObject.BaseObject))

@@ -262,6 +262,56 @@ namespace Volna
             }
         }
 
+        // A modern replacement must provide its own exact installer before
+        // announcing healthy startup. The old installer creates a zero-length
+        // file and journals its identity before changing either executable.
+        // On interruption even that new installer can be rolled back safely.
+        internal static void CompleteSetup(string root, string nonce, byte[] expected)
+        {
+            using (var folders = new Folders(root))
+            {
+                var journal = Path.Combine(root, JournalName);
+                var token = ReadOwned(journal, 4096, out var identity);
+                Require(token != null && Guid.TryParseExact(nonce, "N", out _));
+                var fields = Encoding.ASCII.GetString(Unprotect(journal, token)).Split('|');
+                string setup = SetupPath(root);
+                string staging = setup + "." + nonce + ".tmp";
+                Require(fields.Length == 7 && fields[0] == nonce && Id(folders.Desktop) == fields[2] &&
+                    Id(folders.Core) == fields[4] && Id(setup + "." + nonce + ".bak") == fields[5] &&
+                    Id(setup) == null && fields[6].Length == 24);
+                const uint write = 0x40000000;
+                using (var handle = Open(staging, write | ReadAttributes))
+                {
+                    Require(Identify(handle) == fields[6]);
+                    using (var file = new FileStream(handle, FileAccess.Write))
+                    {
+                        Require(file.Length == 0);
+                        file.Write(expected, 0, expected.Length);
+                        file.Flush(true);
+                    }
+                }
+                Require(Id(staging) == fields[6] && Id(journal) == identity);
+                File.Move(staging, setup);
+                EnsureSetup(root, expected, null);
+            }
+        }
+
+        private static bool RestoreSetup(string path, string nonce, string original, string replacement)
+        {
+            if (original == null) return true;
+            try
+            {
+                string backup = path + "." + nonce + ".bak";
+                string id = Id(path);
+                if (id == original) return true;
+                Require(Id(backup) == original);
+                if (id != null) Require(id == replacement && RemoveOwned(path, replacement));
+                File.Move(backup, path);
+                return Id(path) == original;
+            }
+            catch { return false; }
+        }
+
         private sealed class Image
         {
             public readonly string Target, Backup, Staging, Original;
@@ -338,7 +388,7 @@ namespace Volna
             => InstallAndConfirm(root, payload, sourceVersion, sourceCoreHash, null);
 
         internal static void InstallAndConfirm(string root, UpdatePayload payload, string sourceVersion,
-            string sourceCoreHash, Func<bool> confirm)
+            string sourceCoreHash, Func<string, bool> confirm, bool needSetup = false)
         {
             if (payload == null) throw new ArgumentNullException(nameof(payload));
             using (var folders = new Folders(root))
@@ -352,7 +402,8 @@ namespace Volna
                 string setup = SetupPath(root);
                 string setupId = confirm == null ? null : Id(setup);
                 string setupBackup = setup + "." + nonce + ".bak";
-                string journalId = null;
+                string setupStaging = setup + "." + nonce + ".tmp";
+                string journalId = null, stagedSetupId = null;
                 Require(Id(journal) == null && Id(setupBackup) == null);
                 using (var desktopFile = Open(desktop.Target, ReadData))
                 using (var coreFile = Open(core.Target, ReadData))
@@ -377,7 +428,13 @@ namespace Volna
                     if (confirm != null)
                     {
                         Require(setupId != null);
-                        var transaction = String.Join("|", nonce, desktop.Original, desktop.Staged, core.Original, core.Staged, setupId);
+                        if (needSetup)
+                        {
+                            using (var file = new FileStream(setupStaging, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+                                stagedSetupId = Identify(file.SafeFileHandle);
+                        }
+                        var transaction = String.Join("|", nonce, desktop.Original, desktop.Staged, core.Original,
+                            core.Staged, setupId, stagedSetupId ?? "");
                         WriteNew(journal, Protect(journal, Encoding.ASCII.GetBytes(transaction)));
                         journalId = Id(journal);
                     }
@@ -394,7 +451,8 @@ namespace Volna
                         {
                             Require(Id(setup) == setupId);
                             File.Move(setup, setupBackup);
-                            Require(confirm());
+                            Require(confirm(nonce));
+                            Require(!needSetup || Id(setup) == stagedSetupId);
                             // A complete, verified installation may now replace
                             // the original pair. Failure to clear a journal
                             // cannot silently invalidate a working installation.
@@ -405,9 +463,8 @@ namespace Volna
                     {
                         bool coreRestored = core.Restore();
                         bool desktopRestored = desktop.Restore();
-                        if (setupId != null && Id(setup) == null && Id(setupBackup) == setupId)
-                            File.Move(setupBackup, setup);
-                        if (!coreRestored || !desktopRestored)
+                        bool setupRestored = RestoreSetup(setup, nonce, setupId, stagedSetupId);
+                        if (!coreRestored || !desktopRestored || !setupRestored)
                             throw new IOException(English.T("Не удалось вернуть предыдущую версию. Сохраните файлы .bak и распакуйте выпуск в новую папку."), ex);
                         if (journalId != null) RemoveOwned(journal, journalId);
                         throw;
@@ -417,6 +474,7 @@ namespace Volna
                 {
                     RemoveOwned(desktop.Staging, desktop.Staged);
                     RemoveOwned(core.Staging, core.Staged);
+                    RemoveOwned(setupStaging, stagedSetupId);
                 }
 
                 RemoveOwned(core.Backup, core.Original);
@@ -440,16 +498,17 @@ namespace Volna
                 if (token == null) return false;
                 string[] fields = Encoding.ASCII.GetString(Unprotect(path, token)).Split('|');
                 Guid parsed;
-                Require(fields.Length == 6 && Guid.TryParseExact(fields[0], "N", out parsed));
+                Require(fields.Length == 7 && Guid.TryParseExact(fields[0], "N", out parsed));
                 var nonce = fields[0];
                 var desktop = new Image(folders.Desktop, nonce, fields[1], fields[2]);
                 var core = new Image(folders.Core, nonce, fields[3], fields[4]);
                 string setup = SetupPath(root);
                 string backup = setup + "." + nonce + ".bak";
-                Require(Id(setup) == fields[5] || (Id(setup) == null && Id(backup) == fields[5]));
+                Require(Id(setup) == fields[5] || ((Id(setup) == null || Id(setup) == fields[6]) && Id(backup) == fields[5]));
                 bool changed = Id(desktop.Target) != desktop.Original;
                 Require(core.Restore() && desktop.Restore());
-                if (Id(setup) == null && Id(backup) == fields[5]) File.Move(backup, setup);
+                Require(RestoreSetup(setup, nonce, fields[5], fields[6]));
+                RemoveOwned(setup + "." + nonce + ".tmp", fields[6]);
                 RemoveOwned(desktop.Staging, desktop.Staged);
                 RemoveOwned(core.Staging, core.Staged);
                 Require(RemoveOwned(path, identity));

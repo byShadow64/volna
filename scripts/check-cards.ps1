@@ -105,11 +105,21 @@ function Test-Cards {
                 throw 'Regional responses need one localized explanation naming both affected AI sites.'
             }
             $panel = Get-UiElement 'ResultsPanel'
-            if ($advice.TranslatePoint($origin, $cards).Y -lt $panel.TranslatePoint($origin, $cards).Y + $panel.ActualHeight - 1) {
-                throw 'Regional guidance overlaps the network check results.'
+            if ($advice.TranslatePoint($origin, $cards).Y + $advice.ActualHeight -gt $panel.TranslatePoint($origin, $cards).Y + 1) {
+                throw 'Regional guidance must appear above the network check results without overlapping them.'
             }
             $advice.BringIntoView()
             if ($english) { Save-UiView 'checks-compact-en' } else { Save-UiView 'checks-compact' }
+            # Only regional guidance takes priority over results. Ordinary
+            # connectivity advice returns below the last result.
+            foreach ($index in 6,7) { $sample.measurements[0].results[$index].problem = 'timeout' }
+            $render.Invoke($desktop, $null)
+            Invoke-UiEvents
+            $window.UpdateLayout()
+            if (-not $advice.IsVisible -or
+                $advice.TranslatePoint($origin, $cards).Y -lt $panel.TranslatePoint($origin, $cards).Y + $panel.ActualHeight - 1) {
+                throw 'Ordinary advice must appear below the network check results.'
+            }
         }
         finally {
             $ai.IsChecked = $wasChecked
