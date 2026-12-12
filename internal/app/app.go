@@ -268,7 +268,7 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 		preview, err = c.sys.SelectDNS(ctx, r.DNS)
 		msg = "Проверка DNS завершена. Настройки не изменены."
 	case "dns":
-		// Retry failed startup maintenance before replacing any working DNS.
+		// Retry pending cleanup before replacing any working DNS.
 		// Once successful, never sweep rules while this session owns a lease.
 		if r.Scope == "windows" && c.sys.RetryDNSCleanup != nil {
 			c.progress("Проверяем временные правила DNS Windows…")
@@ -282,7 +282,7 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 		err = c.configureDNS(ctx, r)
 		msg = "DNS по категориям включён"
 	case "dns-off":
-		err = c.stopDNS()
+		err = c.releaseDNS()
 		msg = "Правила DNS Волны отключены"
 	case "stop":
 		err = c.stopAll()

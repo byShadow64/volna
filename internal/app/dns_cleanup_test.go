@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/byShadow64/volna/internal/catalog"
+	"github.com/byShadow64/volna/internal/probe"
 )
 
 func TestStopAndCloseRetryPendingDNSCleanup(t *testing.T) {
@@ -160,5 +161,122 @@ func TestCancelDNSCleanupRetry(t *testing.T) {
 	close(release)
 	if s := finish(t, c); s.Error != "" || s.Scope != "" || len(s.DNS) != 0 {
 		t.Fatalf("unexpected state after cancellation: %+v", s)
+	}
+}
+
+func TestWindowsTunePendingRollback(t *testing.T) {
+	for _, mode := range []string{"initial", "replacement", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			failed := errors.New("installation failed")
+			stale := errors.New("rules still present")
+			entered, resume := make(chan struct{}), make(chan struct{})
+			retries, installs, searches := 0, 0, 0
+			c, e := setup(t, System{
+				Supported: true, SelectDNS: dnsPlan,
+				OptimizeDNS: func(ctx context.Context, choices map[string]string) (catalog.Plan, error) {
+					searches++
+					return networkPlan(ctx, choices)
+				},
+				EnableDNS: func(plan catalog.Plan, scope string) (func() error, error) {
+					installs++
+					if plan["games"].Provider == "" {
+						return func() error { return nil }, nil
+					}
+					if mode == "cancel" {
+						close(entered)
+						<-resume
+					}
+					return nil, errors.Join(failed, &DNSCleanupError{Err: stale, Retry: func() error {
+						retries++
+						if retries == 1 {
+							return stale
+						}
+						return nil
+					}})
+				},
+				Probe: func(context.Context, []string, int) probe.Report {
+					t.Error("profile tests started with unconfirmed rollback")
+					return paired(3, 100, 100)
+				},
+			})
+			startOriginal(t, c)
+			want := 1
+			if mode == "replacement" {
+				begin(t, c, dnsRequest("windows", "google"))
+				finish(t, c)
+				want++
+			}
+			begin(t, c, networkRequest("windows", "games"))
+			if mode == "cancel" {
+				wait(t, entered)
+				begin(t, c, Request{Action: "cancel"})
+				close(resume)
+			}
+			s := finish(t, c)
+			requireOriginal(t, s)
+			if !strings.Contains(s.Error, failed.Error()) || !strings.Contains(s.Error, stale.Error()) ||
+				s.DNS != nil || s.Scope != "" || s.Message != "" || len(e.launches) != 1 || retries != 0 || installs != want {
+				t.Fatalf("unsafe fallback or hidden cleanup error: %+v, retries=%d installs=%d", s, retries, installs)
+			}
+			begin(t, c, networkRequest("windows", "dev"))
+			if s = finish(t, c); s.Error != stale.Error() || retries != 1 || installs != want || searches != 1 {
+				t.Fatalf("cleanup did not block tuning: %+v, retries=%d installs=%d searches=%d", s, retries, installs, searches)
+			}
+			begin(t, c, dnsRequest("windows", "quad9"))
+			if s = finish(t, c); s.Error != "" || s.Scope != "windows" || retries != 2 || installs != want+1 {
+				t.Fatalf("failed to resume after cleanup: %+v, retries=%d installs=%d", s, retries, installs)
+			}
+			if err := c.Close(); err != nil || retries != 2 {
+				t.Fatalf("repeated cleanup with an active lease: %v, retries=%d", err, retries)
+			}
+		})
+	}
+}
+
+func TestWindowsApplyPendingRollback(t *testing.T) {
+	for _, action := range []string{"stop", "dns-off", "close"} {
+		t.Run(action, func(t *testing.T) {
+			retries, installs := 0, 0
+			stale := errors.New("cleanup failed")
+			c, _ := setup(t, System{
+				Supported: true, SelectDNS: dnsPlan,
+				EnableDNS: func(_ catalog.Plan, scope string) (func() error, error) {
+					installs++
+					if scope == "browser" {
+						return func() error { return nil }, nil
+					}
+					return nil, &DNSCleanupError{Err: stale, Retry: func() error {
+						retries++
+						if retries == 1 {
+							return stale
+						}
+						return nil
+					}}
+				},
+			})
+			begin(t, c, dnsRequest("browser", "google"))
+			finish(t, c)
+			begin(t, c, dnsRequest("windows", "quad9"))
+			s := finish(t, c)
+			if s.Error != stale.Error() || s.Scope != "browser" || s.DNS["ai"].Provider != "google" || retries != 0 || installs != 3 {
+				t.Fatalf("browser DNS not restored: %+v, retries=%d installs=%d", s, retries, installs)
+			}
+			if action == "close" {
+				if err := c.Close(); !errors.Is(err, stale) {
+					t.Fatalf("unreported close failure: %v", err)
+				}
+			} else {
+				begin(t, c, Request{Action: action})
+				if s = finish(t, c); s.Error != stale.Error() || s.Message != "" {
+					t.Fatalf("unreported cleanup failure: %+v", s)
+				}
+			}
+			if s = c.Snapshot(); retries != 1 || s.DNS != nil || s.Scope != "" {
+				t.Fatalf("pending cleanup not attempted: %+v, retries=%d", s, retries)
+			}
+			if err := c.Close(); err != nil || retries != 2 {
+				t.Fatalf("retry on close: %v, retries=%d", err, retries)
+			}
+		})
 	}
 }

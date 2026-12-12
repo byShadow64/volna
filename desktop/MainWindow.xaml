@@ -503,7 +503,7 @@
           <Border Style="{StaticResource Card}">
             <StackPanel>
               <DockPanel Margin="0,0,0,7">
-                <Button Name="AutoAll" DockPanel.Dock="Right" Content="Авто для всех" ToolTip="Проверить два имени из каждой категории у всех операторов DNS"/>
+                <Button Name="AutoAll" DockPanel.Dock="Right" Content="Авто для всех" ToolTip="Выбрать «Авто» для всех категорий. Затем нажмите «Проверить и применить»."/>
                 <Button Name="DnsPing" DockPanel.Dock="Right" Margin="0,0,10,0" ToolTip="Три запроса DNS через HTTPS к каждому серверу" AutomationProperties.Name="Пинг DNS">
                   <StackPanel Orientation="Horizontal">
                     <Path Style="{StaticResource Icon}" Data="M2 12 H7 L10 3 14 21 17 12 H22"/>
@@ -542,7 +542,7 @@
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/>
           </Grid.ColumnDefinitions>
-          <Border Style="{StaticResource Card}">
+          <Border Style="{StaticResource Card}" Padding="24,15,24,16">
             <DockPanel>
               <Button Name="Compare" DockPanel.Dock="Bottom" MinHeight="42" Margin="0,8,0,0" AutomationProperties.Name="Сравнить профили">
                 <StackPanel Orientation="Horizontal">
@@ -557,7 +557,7 @@
                   <Path Style="{StaticResource Icon}" Stroke="{DynamicResource Accent}" Width="19" Height="19" Data="M2 7 H6 M11 7 H22 M2 17 H13 M18 17 H22 M6 7 A2.5 2.5 0 1 0 6 6.99 M13 17 A2.5 2.5 0 1 0 13 16.99"/>
                   <TextBlock Style="{StaticResource Title}" Text="Подключение"/>
                 </DockPanel>
-                <Border Background="{DynamicResource Soft}" CornerRadius="11" Padding="4" Margin="0,15,0,9">
+                <Border Background="{DynamicResource Soft}" CornerRadius="11" Padding="4" Margin="0,11,0,6">
                   <UniformGrid Rows="1">
                     <Button Name="BrowserMode" Style="{StaticResource Mode}" AutomationProperties.Name="Браузер">
                       <StackPanel Orientation="Horizontal">
@@ -624,10 +624,10 @@
                     </StackPanel>
                   </StackPanel>
                 </CheckBox>
-                <TextBlock Text="Профиль" FontWeight="SemiBold" Style="{StaticResource Small}" Margin="0,11,0,8"/>
+                <TextBlock Text="Профиль" FontWeight="SemiBold" Style="{StaticResource Small}" Margin="0,7,0,6"/>
                 <ComboBox Name="Profile" AutomationProperties.Name="Профиль"/>
                 <TextBlock Name="Hint" Style="{StaticResource Small}" Visibility="Collapsed" Margin="0,8,0,4"/>
-                <DockPanel Margin="0,10,0,0">
+                <DockPanel Margin="0,7,0,0">
                   <Button Name="Reference" Content="Контрольный замер" Style="{StaticResource Quiet}" MinHeight="28" Padding="0,4"
                           Foreground="{DynamicResource Accent}" HorizontalAlignment="Left" FontSize="13" ToolTipService.ShowOnDisabled="True"/>
                   <CheckBox Name="AutoCheck" Content="Автопроверка" IsChecked="False" FontSize="13" Height="34"
@@ -636,7 +636,7 @@
               </StackPanel>
             </DockPanel>
           </Border>
-          <Border Grid.Column="2" Style="{StaticResource Card}">
+          <Border Grid.Column="2" Style="{StaticResource Card}" Padding="24,15,24,16">
             <DockPanel>
               <Button Name="Check" DockPanel.Dock="Bottom" Style="{StaticResource Primary}" Margin="0,12,0,0" AutomationProperties.Name="Проверить сейчас">
                 <StackPanel Orientation="Horizontal">
@@ -645,7 +645,7 @@
                 </StackPanel>
               </Button>
               <StackPanel>
-                <DockPanel Height="34" Margin="0,0,0,15">
+                <DockPanel Height="34" Margin="0,0,0,11">
                   <Button Name="Export" Style="{StaticResource Quiet}" MinHeight="32" DockPanel.Dock="Right" Padding="7,3"
                           ToolTip="Сохранить отчёт в JSON" AutomationProperties.Name="Сохранить отчёт" ToolTipService.ShowOnDisabled="True">
                     <Path Style="{StaticResource Icon}" Data="M12 3 V14 M7 10 L12 15 17 10 M4 16 V20 H20 V16" Margin="0"/>

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/byShadow64/volna/internal/app"
 	"github.com/byShadow64/volna/internal/catalog"
 	"github.com/byShadow64/volna/internal/dnsroute"
 	"github.com/byShadow64/volna/internal/native"
@@ -41,13 +42,22 @@ func enableDNS(h *native.Hub, admin bool, plan catalog.Plan, scope string) (func
 	}
 	undo, err := nrpt.Apply(plan.Domains(), dns.Addr())
 	if err != nil {
-		_ = dns.Close()
-		return nil, err
+		if !nrpt.IsCleanupError(err) {
+			_ = dns.Close()
+			return nil, err
+		}
+		// The guard exited but Windows may still point at this listener.
+		// Keep it bound until our own remaining rules have been removed.
+		undo = cleanupDNS
 	}
-	return func() error {
+	release := func() error {
 		if err := undo(); err != nil {
 			return err
 		}
 		return dns.Close()
-	}, nil
+	}
+	if err != nil {
+		return nil, &app.DNSCleanupError{Err: err, Retry: release}
+	}
+	return release, nil
 }

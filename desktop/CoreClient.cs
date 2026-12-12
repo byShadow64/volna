@@ -57,7 +57,8 @@ namespace Volna
                         RedirectStandardOutput = true,
                         RedirectStandardError = true,
                         StandardOutputEncoding = Utf8,
-                        StandardErrorEncoding = new UTF8Encoding(false)
+                        StandardErrorEncoding = new UTF8Encoding(false),
+                        EnvironmentVariables = { ["VOLNA_LANGUAGE"] = English.Enabled ? "en" : "ru" }
                     });
                 }
             }

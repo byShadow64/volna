@@ -97,6 +97,7 @@ namespace Volna
         {
             if (windows != windowsDns)
                 foreach (var row in dnsRows.Values) row.Stale = true;
+            dnsScopeEdited = true;
             windowsDns = windows;
             RenderDns();
         }
@@ -104,7 +105,7 @@ namespace Volna
         // Depending on the WPF host, SelectionChanged can fire before
         // SelectedValue is committed. Read the actual items and coalesce a
         // batch of changes (such as AutoAll) before updating the buttons.
-        private bool dnsUpdatePending, dnsEdited, dnsListener;
+        private bool dnsUpdatePending, dnsEdited, dnsListener, dnsScopeEdited, syncingDns;
 
         private Dictionary<string,string> Zones()
         {
@@ -144,10 +145,11 @@ namespace Volna
 
         private void DnsSelectionChanged(DnsRow row)
         {
-            dnsEdited = true;
             // Manually selecting the winning server is still a different
             // choice from Auto, which can include a fallback provider.
             row.Stale = true;
+            if (syncingDns) return;
+            dnsEdited = true;
             if (dnsUpdatePending) return;
             dnsUpdatePending = true;
             Window.Dispatcher.InvokeAsync(() =>
@@ -155,6 +157,28 @@ namespace Volna
                 dnsUpdatePending = false;
                 if (!closing && !disconnected) { RenderDns(); RenderTuneDns(); }
             }, System.Windows.Threading.DispatcherPriority.DataBind);
+        }
+
+        private void SyncDnsSelection()
+        {
+            // A trial plan may disappear on rollback. Only reflect committed
+            // settings, and never replace the user's pending scope or choices.
+            if (Busy || state.dns == null) return;
+            if (!dnsScopeEdited) windowsDns = state.scope == "windows";
+            if (dnsEdited) return;
+
+            // Before the first edit Auto-tune can add categories whose boxes
+            // still say "off". Apply sends a complete plan. Carry these rows
+            // forward as Auto, including backup selection, without making
+            // the next tuning run forget the rest of the catalog.
+            syncingDns = true;
+            try
+            {
+                foreach (var id in state.dns.Keys)
+                    if (dnsRows.TryGetValue(id, out var row) && row.Server.SelectedValue as string == "off")
+                        row.Server.SelectedValue = "auto";
+            }
+            finally { syncingDns = false; }
         }
 
         private void AutoAll()
@@ -245,6 +269,7 @@ namespace Volna
 
         private void RenderDns()
         {
+            SyncDnsSelection();
             Show("DnsDot", state.dns != null);
             Mark("DnsWindows", windowsDns);
             Mark("DnsBrowser", !windowsDns);

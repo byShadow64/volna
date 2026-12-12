@@ -1,4 +1,5 @@
 """Opt-in live checks on a disposable GitHub Windows runner. No account. The system driver requires explicit opt-in."""
+import ctypes
 import http.client
 import ipaddress
 import json
@@ -7,6 +8,7 @@ import re
 import socket
 import subprocess
 import time
+from contextlib import ExitStack
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -363,18 +365,33 @@ function Get-PolicyHash($row) {
     }
     Get-Digest $data
 }
+function Get-Server($rule) {
+    $addr = @($rule.NameServers) -join ','
+    if ($addr -cmatch '^(?:0{1,4}:){7}0{0,3}1\z') { return '::1' }
+    return $addr
+}
 $owned = 0
+$ipv6Names = @()
 $foreign = @(
     foreach ($rule in Get-DnsClientNrptRule) {
         if ($rule.DisplayName -ceq 'Volna temporary DNS' -and
-            $rule.Comment -cmatch '^github[.]com/byShadow64/volna/nrpt/(?:v1|v2/(127[.]0[.]0[.][234]))/[0-9a-f]{32}\z') {
-            $server = if ($Matches[1]) { $Matches[1] } else { '127.0.0.1' }
-            if ((@($rule.NameServers) -join ',') -ne $server) { throw 'Unexpected lease target' }
+            $rule.Comment -cmatch '^github[.]com/byShadow64/volna/nrpt/(?:v1|v2/(127[.]0[.]0[.][234])|v3/(::1))/[0-9a-f]{32}\z') {
+            $server = if ($Matches[2]) { '::1' } elseif ($Matches[1]) { $Matches[1] } else { '127.0.0.1' }
+            if ((Get-Server $rule) -ne $server) { throw 'Unexpected lease target' }
+            if ($server -eq '::1') { $ipv6Names = @($rule.Namespace) }
             $owned++
         } else { Get-PolicyHash $rule }
     }
 )
-$effective = @(Get-DnsClientNrptPolicy -Effective | ForEach-Object { Get-PolicyHash $_ })
+$policy = @(Get-DnsClientNrptPolicy -Effective)
+$effective = @($policy | ForEach-Object { Get-PolicyHash $_ })
+$ipv6Count = 0
+if ($ipv6Names.Count) {
+    $names = @(foreach ($r in $policy) { if ((Get-Server $r) -eq '::1') { $r.Namespace } })
+    foreach ($n in 'chatgpt.com','.youtube.com','discord.com','github.com','.steampowered.com') {
+        if ($ipv6Names -contains $n -and $names -contains $n) { $ipv6Count++ }
+    }
+}
 $dns = [ordered]@{
     adapters = @(Get-DnsClientServerAddress | Sort-Object InterfaceIndex, AddressFamily |
         Select-Object InterfaceIndex, AddressFamily, ServerAddresses)
@@ -408,6 +425,7 @@ foreach ($hive in 'HKCU:', 'HKLM:') {
 }
 [ordered]@{
     owned = $owned
+    ipv6 = $ipv6Count
     dns = Get-Digest $dns
     proxy = Get-Digest $proxy
     nrpt = Get-Digest @($foreign | Sort-Object)
@@ -420,7 +438,7 @@ foreach ($hive in 'HKCU:', 'HKLM:') {
         snapshot = json.loads(proc.stdout)
     except (OSError, ValueError, subprocess.SubprocessError):
         raise RuntimeError("Could not verify local Windows settings") from None
-    if not isinstance(snapshot, dict) or set(snapshot) != {"dns", "proxy", "nrpt", "effective", "owned"}:
+    if not isinstance(snapshot, dict) or set(snapshot) != {"dns", "proxy", "nrpt", "effective", "owned", "ipv6"}:
         raise RuntimeError("Incomplete Windows settings snapshot")
     return snapshot
 
@@ -435,11 +453,102 @@ def verify_windows(before, phase, active=False):
             continue
         if current[key] != before[key]:
             raise RuntimeError(f"Windows {key} settings changed {phase}")
+    return current
 
 
 def verify_stopped(state):
     if state["active"] or state["pac"] or state["dns"] or state["scope"]:
         raise RuntimeError("Stop left a profile, PAC or DNS configuration active")
+
+
+def uncached_windows_a(host):
+    """Use Windows NRPT without reusing answers cached by earlier Edge checks."""
+    class Record(ctypes.Structure):
+        # DNS_RECORDW header followed by DNS_A_DATA.
+        _fields_ = [("next", ctypes.c_void_p), ("name", ctypes.c_void_p),
+                    ("type", ctypes.c_uint16), ("size", ctypes.c_uint16),
+                    ("flags", ctypes.c_uint32), ("ttl", ctypes.c_uint32),
+                    ("reserved", ctypes.c_uint32), ("address", ctypes.c_ubyte * 4)]
+
+    api = ctypes.WinDLL("dnsapi.dll")
+    api.DnsQuery_W.argtypes = [ctypes.c_wchar_p, ctypes.c_uint16, ctypes.c_uint32, ctypes.c_void_p,
+                               ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
+    api.DnsFree.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    api.DnsFree.restype = None
+    head = ctypes.c_void_p()
+    try:
+        # DNS_QUERY_BYPASS_CACHE | DNS_QUERY_NO_HOSTS_FILE. Leave the server
+        # parameter unset so the Windows resolver itself selects the route.
+        if api.DnsQuery_W(host + ".", 1, 0x08 | 0x40, None, ctypes.byref(head), None):
+            return False
+        address = head.value
+        while address:
+            row = Record.from_address(address)
+            if row.type == 1 and row.size == 4 and ipaddress.IPv4Address(bytes(row.address)).is_global:
+                return True
+            address = row.next
+        return False
+    finally:
+        if head.value:
+            api.DnsFree(head, 1)  # DnsFreeRecordList
+
+
+def windows_dns_conflicts(session, results, before):
+    if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true" or
+            os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or
+            os.environ.get("VOLNA_LIVE_SYSTEM") != "true"):
+        raise RuntimeError("Port tests require the opted-in hosted Windows runner")
+    samples = {"ai": "chatgpt.com", "video": "www.youtube.com", "chat": "discord.com",
+               "dev": "github.com", "games": "store.steampowered.com"}
+    with ExitStack() as listeners:
+        def reserve(address, family):
+            sock = listeners.enter_context(socket.socket(family, socket.SOCK_STREAM))
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            if family == socket.AF_INET6:
+                sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            sock.bind((address, 53))
+            sock.listen(1)
+
+        for i in range(1, 5):
+            reserve(f"127.0.0.{i}", socket.AF_INET)
+        try:
+            state = session.perform("dns", scope="windows", dns=dict.fromkeys(samples, "auto"))
+            if (state["error"] or state["scope"] != "windows" or state["active"] or state["pac"] or
+                    set(state["dns"] or {}) != set(samples)):
+                raise RuntimeError("Could not activate all five categories on IPv6 loopback")
+            current = verify_windows(before, "during IPv6 fallback", active=True)
+            if current["ipv6"] != len(samples):
+                raise RuntimeError("Missing IPv6 loopback routes in the effective Windows policy")
+            for name in samples.values():
+                results.record("Windows IPv6 DNS / " + name, uncached_windows_a(name),
+                               "Uncached Windows A lookup, effective NRPT on ::1")
+        finally:
+            verify_stopped(session.perform("stop"))
+            verify_windows(before, "after IPv6 fallback")
+        results.record("Windows IPv6 fallback", True, "Five categories on ::1, settings restored on stop")
+
+        # Rebinding also confirms that Volna released the IPv6 listener.
+        reserve("::1", socket.AF_INET6)
+        choices = {"dev": state["dns"]["dev"]["provider"]}
+        try:
+            blocked = session.perform("dns", scope="windows", dns=choices)
+            verify_stopped(blocked)
+            if "53" not in blocked["error"]:
+                raise RuntimeError("Missing DNS port conflict diagnostic")
+            owners = re.findall(r"\bTCP[46] PID (\d+)\b", blocked["error"])
+            if owners and str(os.getpid()) not in owners:
+                raise RuntimeError("Incorrect TCP port owner")
+            results.record("Windows DNS port conflict", True, "No rule installed, test PID confirmed"
+                           if owners else "No rule installed, process information unavailable")
+            verify_windows(before, "after conflict on both IP versions")
+            if not state["proxy"]:
+                browser = session.perform("dns", scope="browser", dns=choices)
+                if browser["error"] or browser["scope"] != "browser" or set(browser["dns"] or {}) != {"dev"}:
+                    raise RuntimeError("Browser DNS failed while local port 53 was occupied")
+                dns_recovery(results, browser["pac"], {samples["dev"]: choices["dev"]})
+        finally:
+            verify_stopped(session.perform("stop"))
+            verify_windows(before, "after port conflict recovery")
 
 
 def windows_dns(session, results, before, full_stop):
@@ -706,9 +815,10 @@ def run():
         print("Core version", initial["version"])
         # A workflow run can also download the previous public release.
         full_stop = initial["version"] not in ("0.1.0", "0.2.0", "0.2.1")
+        version = tuple(map(int, initial["version"].split(".")))
         params = dict(profile="local", services=["youtube", "discord"])
         capture(results, "Baseline", session.perform("check", **params))
-        if tuple(map(int, initial["version"].split("."))) >= (0, 2, 3):
+        if version >= (0, 2, 3):
             ai_discord(session, results)
         active = session.perform("start", **params)
         if active["active"] != params:
@@ -773,6 +883,8 @@ def run():
         tune(session, results, params, combined=full_stop)
         if os.environ.get("VOLNA_LIVE_SYSTEM") == "true":
             system_profile(session, results)
+            if initial["supported"] and version >= (0, 2, 3):
+                windows_dns_conflicts(session, results, before_windows)
         if initial["supported"]:
             windows_dns(session, results, before_windows, full_stop)
             quit_with_dns = True

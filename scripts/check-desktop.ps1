@@ -168,6 +168,8 @@ try {
     Invoke-UiButton 'DnsTab'
     Assert-UiButton 'DnsPing'
     Save-UiView 'dns'
+    . "$PSScriptRoot/check-dns-selection.ps1"
+    Test-DnsSelection
     if ($env:VOLNA_TEST_DNS_PING -eq '1') {
         Invoke-UiButton 'DnsPing'
         Wait-UiCondition { (Get-UiElement 'DnsPing').IsEnabled } 'DNS latency probes'

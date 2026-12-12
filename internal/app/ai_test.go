@@ -144,3 +144,65 @@ func TestNetworkTuneAIRegression(t *testing.T) {
 		})
 	}
 }
+
+func TestNetworkTuneAIBaseline(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		original, includeAI bool
+		extra               int
+	}{
+		{"unselected", false, false, 0}, // No HTTPS probes for an unselected service.
+		{"direct", false, true, 1},      // The second DNS probe is the direct baseline.
+		{"active", true, true, 2},       // A running profile cannot provide a direct baseline.
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := networkRequest("windows", "ai")
+			if tc.includeAI {
+				req.Services = append(req.Services, "ai")
+			}
+			var e *engine
+			var probes, checks int
+			c, e := setup(t, System{
+				Supported: true, OptimizeDNS: networkPlan,
+				EnableDNS: func(catalog.Plan, string) (func() error, error) {
+					return func() error { return nil }, nil
+				},
+				Preflight: func() error {
+					checks++
+					if current(e) != Direct || probes != tc.extra {
+						t.Errorf("preflight saw %s after %d probes", current(e), probes)
+					}
+					return nil
+				},
+				Probe: func(_ context.Context, services []string, rounds int) probe.Report {
+					probes++
+					if !slices.Equal(req.Services, services) || rounds != 3 {
+						t.Errorf("unexpected probe %v x%d", services, rounds)
+					}
+					if !tc.includeAI {
+						return paired(rounds, 120, 120)
+					}
+					if tc.original && probes <= 2 {
+						if current(e) != "reverse" {
+							t.Errorf("original stopped before DNS checks")
+						}
+						return threeServices(rounds, 200, 200, 200)
+					}
+					return threeServices(rounds, 120, 120, 120)
+				},
+			})
+			if tc.original {
+				startOriginal(t, c)
+			}
+			begin(t, c, req)
+			s := finish(t, c)
+			if tc.original {
+				requireOriginal(t, s)
+			}
+			if s.Error != "" || s.DNS["ai"].Provider == "" || checks != 1 || probes != len(s.Measurements)+tc.extra ||
+				len(s.Measurements) != len(profiles.Options)+1 || s.Measurements[0].Profile != Direct || s.Measurements[0].MedianMs != 120 {
+				t.Fatalf("preflight=%d probes=%d state=%+v", checks, probes, s)
+			}
+		})
+	}
+}

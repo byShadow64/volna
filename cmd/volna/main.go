@@ -27,7 +27,11 @@ var version = "dev"
 
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		msg := err.Error()
+		if os.Getenv("VOLNA_LANGUAGE") == "en" {
+			msg = panel.English(msg)
+		}
+		fmt.Fprintln(os.Stderr, msg)
 		os.Exit(1)
 	}
 }

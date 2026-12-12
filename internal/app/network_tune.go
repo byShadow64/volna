@@ -29,12 +29,6 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 		}
 		return note + " " + msg, nil
 	}
-	if len(choices) == 0 || len(before.DNS) > 0 && before.Scope != r.Scope {
-		return runProfiles("Сохранены действующие правила DNS.")
-	}
-	if r.Scope == "browser" && c.sys.Proxy {
-		return runProfiles("DNS определяет внешний прокси.")
-	}
 	if r.Scope == "windows" && c.sys.RetryDNSCleanup != nil {
 		if err := c.retryDNSCleanup(); err != nil {
 			return "", err
@@ -42,6 +36,12 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
+	}
+	if len(choices) == 0 || len(before.DNS) > 0 && before.Scope != r.Scope {
+		return runProfiles("Сохранены действующие правила DNS.")
+	}
+	if r.Scope == "browser" && c.sys.Proxy {
+		return runProfiles("DNS определяет внешний прокси.")
 	}
 	c.progress("DNS · сравниваем ответы системы и провайдеров по категориям…")
 	candidates, err := c.sys.OptimizeDNS(ctx, choices)
@@ -115,6 +115,11 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 		return nil
 	}
 	if err = c.applyDNS(next, r.Scope); err != nil {
+		if r.Scope == "windows" && c.sys.RetryDNSCleanup != nil {
+			// Neither cancellation nor a profile-only fallback can resolve
+			// a partially applied Windows policy. Report the full failure.
+			return "", err
+		}
 		if r.Scope == "windows" && len(before.DNS) > 0 {
 			if undo := restoreDNS(); undo != nil {
 				return "", errors.Join(err, undo)

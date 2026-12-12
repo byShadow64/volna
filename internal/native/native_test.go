@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -210,19 +211,19 @@ func TestSmartBrowserRoutes(t *testing.T) {
 				t.Fatal(err)
 			}
 			// A running session must not retain caller-owned route maps.
+			routes := maps.Clone(sel.Routes)
 			clear(sel.Routes)
 			var wantDirect []string
-			for service, mode := range map[string]string{"youtube": tc.youtube, "discord": tc.discord, "ai": tc.ai} {
-				if mode == "" {
-					continue
-				}
+			wantResolvers := make(map[string]int)
+			for _, service := range sel.Services {
+				mode := routes[service]
 				domains := profiles.Selection{Services: []string{service}}.Domains()
 				wantCode, wantCall := http.StatusBadGateway, mode
 				if mode == "direct" {
 					wantDirect = append(wantDirect, domains...)
 					wantCode, wantCall = http.StatusForbidden, ""
-				} else if created[mode] != 1 {
-					t.Errorf("expected a single resolver for %s, got %v", mode, created)
+				} else {
+					wantResolvers[mode] = 1
 				}
 				for _, domain := range domains {
 					for _, host := range []string{domain, "www." + domain} {
@@ -235,17 +236,16 @@ func TestSmartBrowserRoutes(t *testing.T) {
 					}
 				}
 			}
+			if !maps.Equal(created, wantResolvers) {
+				t.Fatalf("resolvers = %v, want %v", created, wantResolvers)
+			}
 			got := h.DirectHosts()
 			if !slices.Equal(got, wantDirect) {
 				t.Fatalf("direct hosts = %v, want %v", got, wantDirect)
 			}
 			if len(got) > 0 {
 				got[0] = "changed"
-				wantResolvers := 1
-				if tc.ai != "" {
-					wantResolvers = 2
-				}
-				if !slices.Equal(h.DirectHosts(), wantDirect) || len(created) != wantResolvers {
+				if !slices.Equal(h.DirectHosts(), wantDirect) {
 					t.Fatal("direct routes must be isolated and use no resolver")
 				}
 			}

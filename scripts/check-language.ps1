@@ -19,6 +19,7 @@ function Test-EnglishLayout {
         (Get-UiElement 'TuneDnsHint').Text -notmatch 'Browser') {
         throw 'Missing localized overview or profile names.'
     }
+    Wait-UiCondition { (Get-UiElement 'DownloadRate').Text -match '[0-9]' } 'English network counters'
     Save-UiView 'panel-en'
     Invoke-UiButton 'DnsTab'
     Save-UiView 'dns-en'
@@ -28,6 +29,7 @@ function Test-EnglishLayout {
     Save-UiView 'settings-en'
     Invoke-UiButton 'OverviewTab'
     Invoke-UiButton 'Theme'
+    Wait-UiCondition { (Get-UiElement 'UploadRate').Text -match '[0-9]' } 'English upload counter'
     Save-UiView 'dark-en'
     Invoke-UiButton 'Theme'
     Set-UiLanguage $false

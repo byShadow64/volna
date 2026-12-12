@@ -8,6 +8,16 @@ import (
 	"github.com/byShadow64/volna/internal/catalog"
 )
 
+// DNSCleanupError means a failed Windows activation may have left rules
+// behind. Retry owns the associated listener until cleanup succeeds.
+type DNSCleanupError struct {
+	Err   error
+	Retry func() error
+}
+
+func (e *DNSCleanupError) Error() string { return e.Err.Error() }
+func (e *DNSCleanupError) Unwrap() error { return e.Err }
+
 func pingSummary(pings []catalog.Result) string {
 	responded := 0
 	for _, result := range pings {
@@ -46,7 +56,10 @@ func (c *Controller) configureDNS(ctx context.Context, r Request) error {
 	if err = c.stopDNS(); err != nil {
 		return err
 	}
-	if err = c.applyDNS(plan, r.Scope); err != nil && len(old) > 0 {
+	err = c.applyDNS(plan, r.Scope)
+	// Browser rules are independent, but never start a second Windows
+	// lease while cleanup of the failed replacement is pending.
+	if err != nil && len(old) > 0 && (scope != "windows" || c.sys.RetryDNSCleanup == nil) {
 		if problem := c.applyDNS(old, scope); problem != nil {
 			return errors.Join(err, fmt.Errorf("не удалось восстановить DNS: %w", problem))
 		}
@@ -57,6 +70,10 @@ func (c *Controller) configureDNS(ctx context.Context, r Request) error {
 func (c *Controller) applyDNS(plan catalog.Plan, scope string) error {
 	off, err := c.sys.EnableDNS(plan, scope)
 	if err != nil {
+		var pending *DNSCleanupError
+		if scope == "windows" && errors.As(err, &pending) {
+			c.sys.RetryDNSCleanup = pending.Retry
+		}
 		return err
 	}
 	c.disableDNS = off
@@ -81,7 +98,7 @@ func (c *Controller) stopDNS() error {
 	return nil
 }
 
-// Startup recovery is independent of browser DNS. Never sweep stale rules
+// Pending cleanup is independent of browser DNS. Never sweep stale rules
 // while the current session owns a Windows lease, even if its undo fails.
 func (c *Controller) releaseDNS() error {
 	if c.state.Scope == "windows" {

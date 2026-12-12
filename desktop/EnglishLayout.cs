@@ -26,7 +26,7 @@ namespace Volna
             map["Браузер"] = "Browser";
             map["Система"] = "System";
             map["Авто для всех"] = "Auto for all";
-            map["Проверить два имени из каждой категории у всех операторов DNS"] = "Test two domains per category with all DNS providers";
+            map["Выбрать «Авто» для всех категорий. Затем нажмите «Проверить и применить»."] = "Select Auto for all categories. Then click Check and apply.";
             map["Три запроса DNS через HTTPS к каждому серверу"] = "Send three DNS over HTTPS queries to each server";
             map["Пинг DNS"] = "Test DNS";
             map["Категории"] = "Categories";
