@@ -152,7 +152,8 @@ try {
         }
         Invoke-UiEvents
         if ((Get-UiElement 'DnsApply').IsEnabled -or (Get-UiElement 'DnsTest').IsEnabled) {
-            throw 'An empty DNS selection must disable both actions.'
+            $options = @($boxes | ForEach-Object { $_.SelectedValue }) -join ','
+            throw "An empty DNS selection must disable both actions. Current choices: $options"
         }
         foreach ($provider in 'google', 'cloudflare', 'quad9') {
             $boxes[0].SelectedValue = $provider

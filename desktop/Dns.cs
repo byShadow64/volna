@@ -25,8 +25,30 @@ namespace Volna
             RenderDns();
         }
 
-        private Dictionary<string,string> Zones() => servers.Where(s => (string)s.Value.SelectedValue != "off")
-            .ToDictionary(s => s.Key, s => (string)s.Value.SelectedValue);
+        // Depending on the WPF host, SelectionChanged can fire before
+        // SelectedValue is committed. Read the actual items and coalesce a
+        // batch of changes (such as AutoAll) before updating the buttons.
+        private bool dnsUpdatePending;
+
+        private Dictionary<string,string> Zones()
+        {
+            var zones = new Dictionary<string,string>();
+            foreach (var row in servers)
+                if (row.Value.SelectedItem is KeyValuePair<string,string> option && option.Key != "off")
+                    zones.Add(row.Key, option.Key);
+            return zones;
+        }
+
+        private void DnsSelectionChanged(object sender, SelectionChangedEventArgs args)
+        {
+            if (dnsUpdatePending) return;
+            dnsUpdatePending = true;
+            Window.Dispatcher.InvokeAsync(() =>
+            {
+                dnsUpdatePending = false;
+                if (!closing && !disconnected) RenderDns();
+            }, System.Windows.Threading.DispatcherPriority.DataBind);
+        }
 
         private void AutoAll()
         {
@@ -83,7 +105,7 @@ namespace Volna
                 items.Children.Add(separator);
                 servers.Add(category.id, box);
                 answers.Add(category.id, info);
-                box.SelectionChanged += (_, args) => { if (!changing && servers.Count == state.categories.Length) RenderDns(); };
+                box.SelectionChanged += DnsSelectionChanged;
             }
         }
 
