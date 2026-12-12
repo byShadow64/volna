@@ -11,8 +11,8 @@ import (
 	"github.com/byShadow64/volna/internal/netguard"
 )
 
-// Optimize returns only the categories worth overriding. The caller must
-// remove its own OS-level rules before taking the system DNS measurements.
+// Optimize returns only the categories worth overriding. The caller excludes
+// categories already covered by its own active DNS rules.
 func Optimize(ctx context.Context, choices map[string]string) (Plan, error) {
 	return optimizeWith(ctx, choices, measure, net.DefaultResolver.LookupNetIP)
 }

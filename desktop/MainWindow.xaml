@@ -399,7 +399,7 @@
       </DockPanel>
     </Border>
     <ScrollViewer Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-      <StackPanel Name="Pages" Margin="26,20,26,22" MaxWidth="1250" IsEnabled="False">
+      <StackPanel Name="Pages" Margin="26,18,26,16" MaxWidth="1250" IsEnabled="False">
         <Border Name="Hero" Background="{StaticResource Blue}" CornerRadius="19">
           <Grid>
             <Border Name="ActiveOcean" Background="{StaticResource Ocean}" CornerRadius="19" Opacity="0" IsHitTestVisible="False"/>
@@ -599,7 +599,7 @@
                   </StackPanel>
                 </CheckBox>
                 <Border Background="{DynamicResource Line}" Height="1"/>
-                <CheckBox Name="TuneDns" Height="52" IsChecked="True" AutomationProperties.Name="Подбирать DNS при автонастройке">
+                <CheckBox Name="TuneDns" Height="48" IsChecked="True" AutomationProperties.Name="Подбирать DNS при автонастройке">
                   <StackPanel Orientation="Horizontal">
                     <Border Background="{DynamicResource Tint}" CornerRadius="7" Width="26" Height="26" Margin="0,0,12,0">
                       <Path Width="16" Height="16" Margin="0" Style="{StaticResource Icon}" Stroke="{DynamicResource Accent}"

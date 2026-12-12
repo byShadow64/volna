@@ -55,7 +55,7 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 	for id, candidate := range candidates {
 		provider, requested := choices[id]
 		if requested && (provider == "auto" || provider == candidate.Provider) &&
-			candidate.Total >= 2 && candidate.Passed == candidate.Total {
+			candidate.Total == 4 && candidate.Passed == candidate.Total {
 			next[id] = candidate
 		}
 	}
@@ -67,8 +67,8 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 	// A public DNS answer need not be usable for HTTPS. Compare the same
 	// profile on both sides of the DNS change, before testing new profiles.
 	var baseline probe.Report
-	check := len(next["video"].Provider) > 0 && before.DNS["video"].Provider == "" ||
-		len(next["chat"].Provider) > 0 && before.DNS["chat"].Provider == ""
+	check := next["video"].Provider != "" && before.DNS["video"].Provider == "" ||
+		next["chat"].Provider != "" && before.DNS["chat"].Provider == ""
 	if check {
 		c.progress("DNS · проверяем HTTPS с исходными настройками…")
 		baseline, err = c.probe(ctx, r.Services, 3)

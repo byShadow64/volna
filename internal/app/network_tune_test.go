@@ -96,7 +96,7 @@ func TestNetworkTuneKeepsExistingDNS(t *testing.T) {
 	optimizations, activations, probes := 0, 0, 0
 	missing := map[string]string{"dev": "auto", "games": "auto"}
 	c, _ := setup(t, System{
-		SelectDNS: dnsPlan,
+		Supported: true, SelectDNS: dnsPlan,
 		OptimizeDNS: func(ctx context.Context, choices map[string]string) (catalog.Plan, error) {
 			optimizations++
 			if !maps.Equal(choices, missing) {
@@ -128,10 +128,17 @@ func TestNetworkTuneKeepsExistingDNS(t *testing.T) {
 			t.Fatalf("pass %d: %+v, optimizations=%d activations=%d probes=%d", i, s, optimizations, activations, probes)
 		}
 	}
+	// A browser-only rule must never be promoted to system-wide DNS.
+	begin(t, c, networkRequest("windows", "video"))
+	s := finish(t, c)
+	if s.Error != "" || s.Scope != "browser" || !maps.Equal(s.DNS, want) ||
+		optimizations != 1 || activations != 2 || len(s.Measurements) == 0 {
+		t.Fatalf("cross-scope tuning: %+v, optimizations=%d activations=%d", s, optimizations, activations)
+	}
 }
 
 func TestNetworkTuneDNSFallback(t *testing.T) {
-	for _, failure := range []string{"lookup", "empty", "partial", "install"} {
+	for _, failure := range []string{"lookup", "empty", "partial", "one-pass", "install"} {
 		t.Run(failure, func(t *testing.T) {
 			var e *engine
 			installs := 0
@@ -142,6 +149,8 @@ func TestNetworkTuneDNSFallback(t *testing.T) {
 						return nil, errors.New("DNS unavailable")
 					case "empty":
 						return catalog.Plan{}, nil
+					case "one-pass":
+						return catalog.Plan{"dev": {Provider: "google", Passed: 2, Total: 2, Ms: 12}}, nil
 					case "partial":
 						return catalog.Plan{"dev": {Provider: "google", Passed: 1, Total: 2, Ms: 12}}, nil
 					}
@@ -160,8 +169,12 @@ func TestNetworkTuneDNSFallback(t *testing.T) {
 			})
 			begin(t, c, networkRequest("browser", "dev"))
 			s := finish(t, c)
+			wantInstalls := 0
+			if failure == "install" {
+				wantInstalls = 1
+			}
 			if s.Error != "" || s.DNS != nil || s.Scope != "" || s.Best != profiles.SmartBrowser ||
-				!strings.Contains(s.Message, "DNS") || (installs == 1) != (failure == "install") {
+				!strings.Contains(s.Message, "DNS") || installs != wantInstalls {
 				t.Fatalf("profile fallback: %+v, installs=%d", s, installs)
 			}
 		})
