@@ -14,7 +14,7 @@ namespace Volna
     internal sealed partial class Desktop
     {
         private const string UpdateSettings = @"Software\byShadow64\Volna";
-        private const string UpdatePreference = "AutoUpdate";
+        private string UpdatePreference => updateRestricted ? "AdminUpdateChecks" : "AutoUpdate";
         private readonly DispatcherTimer updateTimer = new DispatcherTimer();
         private CancellationTokenSource updateRequest;
         private UpdatePayload pendingUpdate;
@@ -45,7 +45,9 @@ namespace Volna
             updateTimer.Tick += (s,e) =>
             {
                 updateTimer.Stop();
-                if (auto.IsChecked == true && pendingUpdate == null && updateRequest == null) _ = CheckUpdates();
+                if (auto.IsChecked != true || pendingUpdate != null || updateRequest != null) return;
+                if (decidingClose) { ScheduleUpdateCheck(60); return; }
+                _ = CheckUpdates();
             };
             // An elevated process must never deploy a downloaded program.
             // A user preference can disable checks but cannot grant permissions.
@@ -54,34 +56,27 @@ namespace Volna
             {
                 updateRestricted = state.supported || IsElevated();
                 using (var key = Registry.CurrentUser.OpenSubKey(UpdateSettings))
-                    auto.IsChecked = (key?.GetValue(UpdatePreference) ?? 1).Equals(1);
+                    // Do not introduce background requests for elevated launches
+                    // until this user explicitly opts in to release checks.
+                    auto.IsChecked = (key?.GetValue(UpdatePreference) ?? (updateRestricted ? 0 : 1)).Equals(1);
             }
             catch (Exception) { auto.IsChecked = false; }
-            auto.IsEnabled = !updateRestricted;
-            if (updateRestricted) auto.IsChecked = false;
             auto.Click += (sender,args) =>
             {
-                manualOffer = null;
                 bool enabled = auto.IsChecked == true;
                 if (!enabled) StopUpdateCheck();
-                bool saved = false;
-                try
-                {
-                    using (var key = Registry.CurrentUser.CreateSubKey(UpdateSettings))
-                        key.SetValue(UpdatePreference, enabled ? 1 : 0, RegistryValueKind.DWord);
-                    saved = true;
-                }
-                catch (Exception) { /* Current window still honors this choice. */ }
-                UpdateState(saved ? English.T("Версия ") + BuildInfo.Version : English.T("Настройка действует до закрытия окна"));
+                bool saved = Remember(UpdatePreference, enabled);
+                UpdateState(saved ? OfferLabel() : English.T("Настройка действует до закрытия окна"));
                 if (enabled && !closing) ScheduleUpdateCheck(1);
             };
             RefreshUpdateLabel();
             if (!updateRestricted)
-            {
                 _ = Task.Run(() => { try { UpdateFiles.Cleanup(InstallFolder); } catch (Exception) { } });
-                if (initialOffer == null && auto.IsChecked == true) ScheduleUpdateCheck(5);
-            }
+            if (initialOffer == null && auto.IsChecked == true) ScheduleUpdateCheck(5);
         }
+
+        private bool CanDownloadUpdate(bool approved)
+            => !updateRestricted && (approved || Get<CheckBox>("AutoUpdate").IsChecked == true);
 
         private void UpdateState(string message)
         {
@@ -96,11 +91,20 @@ namespace Volna
             if (manualOffer != null) return English.T("Доступна версия ") + manualOffer;
             if (updateRequest != null)
                 return downloading == null ? English.T("Проверка выпуска…") : English.T("Загрузка ") + downloading + "…";
-            return updateRestricted ? English.T("Проверка вручную · версия ") + BuildInfo.Version :
-                English.T("Версия ") + BuildInfo.Version;
+            return English.T("Версия ") + BuildInfo.Version +
+                (updateRestricted ? English.T(" · Установка с подтверждением") : "");
         }
 
-        private void RefreshUpdateLabel() => UpdateState(OfferLabel());
+        private void RefreshUpdateLabel()
+        {
+            var auto = Get<CheckBox>("AutoUpdate");
+            auto.Content = updateRestricted ? English.T("Автопроверка") : English.T("Автообновление");
+            auto.ToolTip = updateRestricted
+                ? English.T("Искать новые версии на GitHub. Для установки нажмите «Обновить».")
+                : English.T("Загружать стабильные выпуски с GitHub и устанавливать при выходе");
+            System.Windows.Automation.AutomationProperties.SetHelpText(auto, (string)auto.ToolTip);
+            UpdateState(OfferLabel());
+        }
 
         private void RenderUpdateControls()
         {
@@ -125,7 +129,7 @@ namespace Volna
         private void ScheduleUpdateCheck(double seconds)
         {
             updateTimer.Stop();
-            if (closing || updateRestricted || Get<CheckBox>("AutoUpdate").IsChecked != true || pendingUpdate != null) return;
+            if (closing || disconnected || Get<CheckBox>("AutoUpdate").IsChecked != true || pendingUpdate != null) return;
             updateTimer.Interval = TimeSpan.FromSeconds(seconds);
             updateTimer.Start();
         }
@@ -151,7 +155,7 @@ namespace Volna
                         throw new InvalidOperationException(English.T("Выпуск изменился. Проверьте обновления заново."));
                     if (next == null)
                         message = English.T("Установлена последняя версия · ") + BuildInfo.Version;
-                    else if (updateRestricted || (approved == null && offerKey == null && Get<CheckBox>("AutoUpdate").IsChecked != true))
+                    else if (!CanDownloadUpdate(approved != null || offerKey != null))
                     {
                         manualOffer = next;
                         message = OfferLabel();

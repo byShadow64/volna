@@ -15,7 +15,8 @@ namespace Volna
             map["Позже"] = "Later";
             map["Скопировать сообщение"] = "Copy message";
             map["Доступна версия "] = "Version available · ";
-            map["Проверка вручную · версия "] = "Manual checks · version ";
+            map[" · Установка с подтверждением"] = " · Installation requires confirmation";
+            map["Искать новые версии на GitHub. Для установки нажмите «Обновить»."] = "Check GitHub for new versions. Click “Update” to install.";
             map["Обновить Волну до версии "] = "Update Volna to version ";
             map["Волна остановит профиль, отключит свои правила DNS и перезапустится без прав администратора. После обновления подключение можно включить вручную."] = "Volna will stop the profile, remove its DNS rules and restart without administrator rights. You can reconnect manually after the update.";
             map["Обновление установлено. Откройте Волну вручную."] = "Update installed. Open Volna manually.";

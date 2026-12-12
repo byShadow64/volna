@@ -63,6 +63,10 @@ function Test-UpdateUI {
     foreach ($name in $fields.Keys) { $saved[$name] = $fields[$name].GetValue($desktop) }
     $timerEnabled = $updateTimer.IsEnabled
     $interval = $updateTimer.Interval
+    $automatic = Get-UiElement 'AutoUpdate'
+    $originalAuto = $automatic.IsChecked
+    $canDownload = $type.GetMethod('CanDownloadUpdate', $flags)
+    $schedule = $type.GetMethod('ScheduleUpdateCheck', $flags)
     $status = Get-UiElement 'UpdateStatus'
     $originalText = $status.Text
     $rights = Get-UiElement 'Rights'
@@ -108,6 +112,18 @@ function Test-UpdateUI {
     $updateTimer.Stop()
     try {
         Set-UpdatePreview $true $null $null
+        # Change only the in-memory checkbox. Never touch the real preferences.
+        $automatic.IsChecked = $true
+        $schedule.Invoke($desktop, @([double]3600))
+        if (-not $automatic.IsEnabled -or -not $updateTimer.IsEnabled -or
+            $canDownload.Invoke($desktop, @($false)) -or $canDownload.Invoke($desktop, @($true))) {
+            throw 'An elevated user must be able to schedule release checks but never download packages.'
+        }
+        $updateTimer.Stop()
+        $automatic.IsChecked = $false
+        $schedule.Invoke($desktop, @([double]3600))
+        if ($updateTimer.IsEnabled) { throw 'Disabled release checks were scheduled.' }
+        $automatic.IsChecked = $true
         if ($dot.IsVisible -or $header.IsVisible -or -not $badge.IsVisible) { throw 'Unexpected idle update notice.' }
         $origin = $tab.TranslatePoint([System.Windows.Point]::new(0,0), $window)
         Set-UpdatePreview $true $version $null
@@ -136,6 +152,11 @@ function Test-UpdateUI {
         Invoke-UiButton 'Theme'
 
         Set-UpdatePreview $false $null $package
+        if (-not $canDownload.Invoke($desktop, @($false))) { throw 'Ordinary auto-update was blocked.' }
+        $automatic.IsChecked = $false
+        if ($canDownload.Invoke($desktop, @($false)) -or -not $canDownload.Invoke($desktop, @($true))) {
+            throw 'Incorrect manual download policy.'
+        }
         Set-UiLanguage $true
         if ($label.Text -cne 'Update' -or -not $header.IsVisible -or $badge.IsVisible) {
             throw 'Missing English header update button.'
@@ -162,6 +183,7 @@ function Test-UpdateUI {
         $updateTimer.Stop()
         foreach ($name in $fields.Keys) { $fields[$name].SetValue($desktop, $saved[$name]) }
         try {
+            $automatic.IsChecked = $originalAuto
             $rights.Visibility = $rightsVisibility
             if ($window.Title -eq 'Volna') { Set-UiLanguage $false }
             if ($type.GetField('dark', $flags).GetValue($desktop)) { Invoke-UiButton 'Theme' }
