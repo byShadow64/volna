@@ -361,21 +361,40 @@ def system_media(results):
             context.close()
             page = browser.new_context().new_page()
             try:
+                # WebCodecs needs a secure context. Serve a blank loopback origin
+                # entirely inside Playwright, with no listener or HTTP traffic.
+                page.route("**/*", lambda route: route.fulfill(content_type="text/html", body="<!doctype html>"))
+                page.goto("http://127.0.0.1/")
                 stats = page.evaluate("""async () => {
                     const a = new RTCPeerConnection({iceServers: []});
                     const b = new RTCPeerConnection({iceServers: []});
-                    // Render without an audio device on headless Windows. Pull the
-                    // remote stream through an analyser even with no speakers.
-                    const sound = new AudioContext({sinkId: {type: "none"}, sampleRate: 48000});
-                    const analyser = sound.createAnalyser();
-                    const samples = new Float32Array(analyser.fftSize);
-                    const quiet = sound.createGain();
-                    quiet.gain.value = 0;
-                    analyser.connect(quiet).connect(sound.destination);
-                    const out = sound.createMediaStreamDestination();
-                    const tone = sound.createOscillator();
-                    tone.connect(out);
-                    tone.start();
+                    // Feed 20 ms frames of 500 Hz PCM without any audio hardware.
+                    const source = new MediaStreamTrackGenerator({kind: "audio"});
+                    const writer = source.writable.getWriter();
+                    const tone = Float32Array.from({length: 960}, (_, i) => 0.5 * Math.sin(i * Math.PI / 48));
+                    const wait = n => new Promise(resolve => setTimeout(resolve, n));
+                    let running = true, reader, sending, receiving, energy = 0;
+                    async function sendAudio() {
+                        for (let timestamp = 0; running; timestamp += 20000) {
+                            const pcm = new AudioData({format: "f32", sampleRate: 48000,
+                                numberOfFrames: tone.length, numberOfChannels: 1, timestamp, data: tone});
+                            try { await writer.write(pcm); }
+                            finally { pcm.close(); }
+                            await wait(20);
+                        }
+                    }
+                    async function readAudio(track) {
+                        reader = new MediaStreamTrackProcessor({track}).readable.getReader();
+                        while (running) {
+                            const {value: pcm, done} = await reader.read();
+                            if (done) break;
+                            try {
+                                const channel = new Float32Array(pcm.numberOfFrames);
+                                pcm.copyTo(channel, {planeIndex: 0, format: "f32-planar"});
+                                for (const sample of channel) energy += sample * sample;
+                            } finally { pcm.close(); }
+                        }
+                    }
                     const canvas = document.createElement('canvas');
                     canvas.width=160; canvas.height=90;
                     const ctx = canvas.getContext("2d");
@@ -385,35 +404,28 @@ def system_media(results):
                         ctx.fillRect(0,0,160,90);
                     }, 65);
                     const stream = canvas.captureStream(15);
-                    const wait = n => new Promise(resolve => setTimeout(resolve, n));
                     async function description(pc, offer) {
                         await pc.setLocalDescription(offer);
                         for (let n=0; n<40 && pc.iceGatheringState!=="complete"; n++) await wait(50);
                         return pc.localDescription;
                     }
                     try {
-                        await sound.resume();
-                        a.addTrack(out.stream.getAudioTracks()[0]);
+                        a.addTrack(source);
+                        sending = sendAudio();
                         a.addTrack(stream.getVideoTracks()[0]);
                         const sink = document.createElement('video');
                         sink.muted = true; sink.autoplay = true;
                         sink.srcObject = new MediaStream();
-                        let receiver;
                         b.ontrack = e => {
                             if (e.track.kind === "video") sink.srcObject.addTrack(e.track);
-                            else {
-                                receiver = sound.createMediaStreamSource(new MediaStream([e.track]));
-                                receiver.connect(analyser);
-                            }
+                            else receiving = readAudio(e.track);
                         };
                         await b.setRemoteDescription(await description(a,await a.createOffer()));
                         await a.setRemoteDescription(await description(b,await b.createAnswer()));
-                        let audio=0, video=0, udp=false, energy=0;
+                        let audio=0, video=0, udp=false;
                         for (let n=0;n<40;n++) {
                             await wait(250);
                             const stats = await b.getStats();
-                            analyser.getFloatTimeDomainData(samples);
-                            for (const sample of samples) energy += sample * sample;
                             for (const r of stats.values()) {
                                 if (r.type==="inbound-rtp" && r.kind==="audio")
                                     audio=r.packetsReceived;
@@ -425,9 +437,13 @@ def system_media(results):
                         }
                         return {audio, video, udp, energy};
                     } finally {
-                        clearInterval(paint); tone.stop(); a.close(); b.close();
+                        running = false;
+                        clearInterval(paint);
+                        if (reader) await reader.cancel();
+                        await Promise.all([sending, receiving]);
+                        await writer.close();
+                        a.close(); b.close();
                         stream.getTracks().forEach(t=>t.stop());
-                        await sound.close();
                     }
                 }""")
                 passed = stats["audio"] >= 50 and stats["energy"] > 0 and stats["video"] >= 20 and stats["udp"]

@@ -123,10 +123,20 @@ try {
     $mainTitle = $window.Title
     $window.Width = 1080
     $window.Height = 820
-    $window.Show()
-    $task = $type.GetMethod('InitializeAsync').Invoke($desktop, $null)
+    # Exercise the real startup path even on a headless runner that has
+    # reduced motion enabled. Override only this window's in-memory settings.
+    $flags = [Reflection.BindingFlags]'NonPublic, Instance'
+    $type.GetField('wantsMotion', $flags).SetValue($desktop, $true)
+    $type.GetMethod('ConfigureMotion', $flags).Invoke($desktop, @($true))
+    (Get-UiElement 'ShowIntro').IsChecked = $true
+    $task = $type.GetMethod('LaunchAsync', $flags).Invoke($desktop, $null)
+    if ($window.IsVisible -or @($app.Windows | Where-Object { $_.GetType().Name -eq 'Intro' -and $_.IsVisible }).Count -ne 1) {
+        throw 'Expected only the intro during startup.'
+    }
     Wait-UiCondition { $task.IsCompleted } 'desktop initialization'
     $null = $task.GetAwaiter().GetResult()
+    if (-not $window.IsVisible -or $app.Windows.Count -ne 1) { throw 'Intro did not hand off to the main window.' }
+    Write-Host 'Startup handed off from the animated intro to the main window.'
     $core = Find-VolnaCore $PID
     if ($null -eq $core) { throw 'Cannot find the WPF test backend.' }
 
@@ -340,8 +350,10 @@ try {
             $app.MainWindow = $window
             $window.Width = 1080
             $window.Height = 930
-            $window.Show()
-            $task = $type.GetMethod('InitializeAsync').Invoke($desktop, $null)
+            $type.GetMethod('ConfigureMotion', $flags).Invoke($desktop, @($false))
+            (Get-UiElement 'ShowIntro').IsChecked = $true
+            $task = $type.GetMethod('LaunchAsync', $flags).Invoke($desktop, $null)
+            if (-not $window.IsVisible -or $app.Windows.Count -ne 1) { throw 'Reduced motion started the intro.' }
             Wait-UiCondition { $task.IsCompleted } 'diagnostic initialization'
             $null = $task.GetAwaiter().GetResult()
         } finally {
