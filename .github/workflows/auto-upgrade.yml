@@ -23,11 +23,7 @@ jobs:
           dotnet-version: '10.0.405'
       - name: Stage the current desktop and core as version 0.0.1
         shell: pwsh
-        run: |
-          $build = Join-Path $env:RUNNER_TEMP 'build-auto-upgrade.go'
-          $code = Get-Content -Raw scripts/build.go
-          ($code -replace 'version  = "[0-9.]+"', 'version  = "0.0.1"') | Set-Content $build -Encoding utf8NoBOM
-          go run $build -stage
+        run: ./scripts/stage-upgrade.ps1
       - name: Verify WPF background preparation, cancellation and install on exit
         shell: powershell
         run: ./scripts/check-upgrade-auto.ps1

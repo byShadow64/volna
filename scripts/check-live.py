@@ -63,8 +63,16 @@ class Session:
             raise RuntimeError(f"Core failed to complete {action}" + suffix)
         if action in ("dns", "dns-test") and not state["error"]:
             plan = state["preview"] if action == "dns-test" else state["dns"]
-            if any(row["total"] != dns_samples(state, category) for category, row in (plan or {}).items()):
-                raise RuntimeError("Unexpected DNS sample count")
+            choices = data["dns"]
+            if set(plan or {}) != set(choices):
+                raise RuntimeError("Successful DNS response does not cover the requested categories")
+            for category, row in plan.items():
+                if row["total"] != dns_samples(state, category) or not 0 < row["passed"] <= row["total"]:
+                    raise RuntimeError("Unexpected DNS sample count")
+                provider, backup = row["provider"], row.get("backup")
+                if (provider not in PROVIDERS or (backup and (backup not in PROVIDERS or backup == provider))
+                        or (choices[category] != "auto" and (provider != choices[category] or backup))):
+                    raise RuntimeError("Unexpected DNS provider or backup")
         return state
 
     def close(self):
@@ -352,7 +360,7 @@ def discord_gateway(context, results, label):
             };
             ws.onerror = () => done(false);
         })""")
-        results.record(label, hello, "Gateway HELLO without login")
+        results.record(label, hello, "Gateway HELLO without login" if hello else "No valid Gateway HELLO")
     except BrowserError as error:
         results.record(label, False, type(error).__name__)
     finally:
@@ -692,13 +700,11 @@ def windows_dns(session, results, before, full_stop):
     try:
         active = enable("auto")
         provider = active["dns"]["ai"]["provider"]
+        # Browser checks have already resolved these names. A cached answer
+        # would not exercise the newly installed Windows policy.
         for host in ai_hosts(active):
-            try:
-                addrs = socket.getaddrinfo(host + ".", 443, type=socket.SOCK_STREAM)
-                ok = any(ipaddress.ip_address(a[4][0]).is_global for a in addrs)
-            except socket.gaierror:
-                ok = False
-            results.record("Windows DNS / " + host, ok, "Temporary AI rule, public address")
+            results.record("Windows DNS / " + host, uncached_windows_a(host),
+                           "Uncached Windows A lookup with the temporary AI rule")
     finally:
         verify_stopped(session.perform("dns-off"))
         verify_windows(before, "after dns-off")
@@ -1021,7 +1027,9 @@ def system_profile(session, results, combined=False):
 
 
 def run():
-    if os.environ.get("GITHUB_ACTIONS") != "true" or os.name != "nt":
+    if (os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true"
+            or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
+            or os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch"):
         raise RuntimeError("Only run this script in the dedicated hosted Windows job")
     results = Results()
     before_windows = windows_settings()
@@ -1089,8 +1097,9 @@ def run():
             results.record("DNS / " + key, bool(item and item["passed"] == item["total"]), info)
         if not initial["proxy"] and test.get("preview"):
             state = session.perform("dns", **plan)
-            ok = state["scope"] == "browser" and set(state["dns"] or {}) == set(plan["dns"])
-            results.record("Browser DNS applied", ok, "All five categories")
+            ok = (not state["error"] and state["scope"] == "browser"
+                  and set(state["dns"] or {}) == set(plan["dns"]))
+            results.record("Browser DNS applied", ok, "All five categories" if ok else "Application failed")
             if ok:
                 capture(results, "Category DNS", session.perform("check", **params))
                 stopped = session.perform("stop")

@@ -5,7 +5,7 @@ on:
       from:
         description: Installed version
         type: choice
-        options: ['0.2.4', '0.2.5', '0.2.6', '0.2.7']
+        options: ['0.2.4', '0.2.5', '0.2.6', '0.2.7', '0.2.8']
         default: '0.2.4'
       worker:
         description: Test recovery after an elevated launch (0.2.4) or installation on exit (0.2.5). Later versions use their published workers.
@@ -36,13 +36,10 @@ jobs:
       - if: inputs.worker && (inputs.from == '0.2.4' || inputs.from == '0.2.5')
         name: Stage a test build that can accept the current public release
         shell: pwsh
-        run: |
-          $code = Get-Content -Raw scripts/build.go
-          ($code -replace 'version  = "[0-9.]+"', 'version  = "0.0.1"') | Set-Content scripts/build.go -Encoding utf8NoBOM
-          go run ./scripts/build.go -stage
+        run: ./scripts/stage-upgrade.ps1
       - name: Verify the updater, installed files and restart behavior
         shell: powershell
         env:
           FROM_VERSION: ${{ inputs.from }}
-          TEST_WORKER: ${{ inputs.worker || inputs.from == '0.2.6' || inputs.from == '0.2.7' }}
+          TEST_WORKER: ${{ inputs.worker }}
         run: ./scripts/check-upgrade-live.ps1 -FromVersion $env:FROM_VERSION -Worker:($env:TEST_WORKER -eq 'true')

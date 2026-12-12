@@ -1,10 +1,11 @@
 # Exercise the old WPF entry point and its real in-place update on a disposable
 # GitHub Windows runner. Run with Windows PowerShell 5.1, without a GitHub token.
-param([ValidateSet('0.2.4', '0.2.5', '0.2.6', '0.2.7')][string]$FromVersion = '0.2.4', [switch]$Worker)
+param([ValidateSet('0.2.4', '0.2.5', '0.2.6', '0.2.7', '0.2.8')][string]$FromVersion = '0.2.4', [switch]$Worker)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
+if ($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or
+    $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
     $env:RUNNER_OS -ne 'Windows' -or $PSVersionTable.PSEdition -ne 'Desktop' -or
     -not [Environment]::Is64BitProcess) {
     throw 'This live test requires a GitHub-hosted runner and 64-bit Windows PowerShell.'
@@ -15,10 +16,11 @@ $pins = @{
     '0.2.5' = 'a1b43a8c83adda0ae2e2d5dff989868a0073b7995c7da9887438a06c82110b51'
     '0.2.6' = '86f9a305fb838607feec9900521c4a023ee751be99f5f627f02afbec0a30fead'
     '0.2.7' = '919f02699aa82673f717092e329c620b29270b715a603e5f3cba48832dd3cf20'
+    '0.2.8' = 'd312cd9367c7359bad0067d4b250b2d7fa06c80977ad769604ff3a7d04bfcb06'
 }
 # 0.2.6 shipped --prepare. Only earlier releases need a local test build
 # when explicitly exercising the worker instead of their --update entry point.
-$publishedWorker = $FromVersion -in '0.2.6', '0.2.7'
+$publishedWorker = $FromVersion -in '0.2.6', '0.2.7', '0.2.8'
 $useWorker = $publishedWorker -or $Worker
 $testElevatedShell = $Worker -and $FromVersion -eq '0.2.4'
 $installOnExit = $Worker -and $FromVersion -eq '0.2.5'
@@ -152,7 +154,7 @@ function Show-UpgradeState($process) {
             if ($id -in @('Version','UpdateStatus','CheckUpdate','UpdateNow','Message','Status') -or
                 $c.Current.ClassName -in @('Static','#32770') -or $c.Current.FrameworkId -eq 'Win32') {
                 if ($label -and $label.Length -lt 400 -and $label -notmatch 'https?://') {
-                    $safe = $label -replace '[a-zA-Z]:[\/][^''"]+','(path)' -replace '[0-9a-f]{24,}', '(hash)'
+                    $safe = $label -replace '[a-zA-Z]:[\\/][^''"]+','(path)' -replace '[0-9a-f]{24,}', '(hash)'
                     Write-Host "Control $id | $safe"
                 }
             }
@@ -304,7 +306,8 @@ try {
     $start.Arguments = "--update $OfferKey"
     if ($Nonce -cmatch '^[a-f0-9]{32}$') { $start.Arguments = "--prepare $OfferKey $Nonce" }
     $app = [Diagnostics.Process]::Start($start)
-    [IO.File]::WriteAllText($ack, [string]$app.Id)
+    [IO.File]::WriteAllText("$ack.new", [string]$app.Id)
+    [IO.File]::Move("$ack.new", $ack)
     # Keep the new user's profile loaded through the second WPF launch.
     if ($Nonce -eq 'legacy') { Start-Sleep -Seconds 180 }
 } catch { [IO.File]::WriteAllText($ack, 'refused') }
