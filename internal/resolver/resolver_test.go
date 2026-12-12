@@ -142,9 +142,9 @@ func TestSharedQuery(t *testing.T) {
 	first := make(chan error, 1)
 	second := make(chan error, 1)
 	const host = "discord.com"
-	go func() { _, err := r.resolve(ctx, host); first <- err }()
+	go func() { _, _, err := r.resolve(ctx, host, nil); first <- err }()
 	<-started
-	go func() { _, err := r.resolve(t.Context(), host); second <- err }()
+	go func() { _, _, err := r.resolve(t.Context(), host, nil); second <- err }()
 	for deadline := time.Now().Add(time.Second); ; {
 		r.mu.Lock()
 		p := r.flights[host]
@@ -166,7 +166,7 @@ func TestSharedQuery(t *testing.T) {
 	if err := <-second; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.resolve(t.Context(), host); err != nil {
+	if _, _, err := r.resolve(t.Context(), host, nil); err != nil {
 		t.Fatal(err)
 	}
 	if count.Load() != 1 {
@@ -180,7 +180,7 @@ func TestSharedQuery(t *testing.T) {
 	cached.expires = time.Time{}
 	r.cache[host] = cached
 	r.mu.Unlock()
-	if _, err := r.resolve(t.Context(), host); err != nil {
+	if _, _, err := r.resolve(t.Context(), host, nil); err != nil {
 		t.Fatal(err)
 	}
 	if count.Load() != 2 {
@@ -221,7 +221,7 @@ func TestNoNegativeOrZeroTTLCache(t *testing.T) {
 		return []netip.Addr{netip.MustParseAddr("8.8.8.8")}, 0, nil
 	}
 	for i := range 3 {
-		ips, err := r.resolve(t.Context(), "discord.com")
+		ips, _, err := r.resolve(t.Context(), "discord.com", nil)
 		if (i == 0) != (err != nil) {
 			t.Fatalf("%d: %v %v", i, ips, err)
 		}
@@ -284,7 +284,7 @@ func TestParallelDNS(t *testing.T) {
 		})}}
 		r := New(true)
 		r.lookup = d.lookup
-		ips, err := r.resolve(t.Context(), "discord.com")
+		ips, _, err := r.resolve(t.Context(), "discord.com", nil)
 		if lookups.Load() != 2 {
 			t.Fatal(lookups.Load())
 		}
@@ -326,7 +326,7 @@ func TestPreferredAddressIsScopedToCurrentLookup(t *testing.T) {
 		t.Fatalf("unexpected default order %v", ips)
 	}
 	expires := time.Now().Add(time.Minute)
-	r.cache[host] = entry{ips, expires}
+	r.cache[host] = entry{ips: ips, expires: expires}
 	r.prefer(host, ips, v6)
 	if got := r.cache[host]; !slices.Equal(got.ips, []netip.Addr{v6, v4, other}) || got.expires != expires {
 		t.Fatalf("unexpected preferred entry %v", got)
@@ -334,7 +334,7 @@ func TestPreferredAddressIsScopedToCurrentLookup(t *testing.T) {
 	if ips[0] != v4 {
 		t.Fatal("address order changed under a concurrent caller")
 	}
-	r.cache[host] = entry{[]netip.Addr{v4}, expires}
+	r.cache[host] = entry{ips: []netip.Addr{v4}, expires: expires}
 	r.prefer(host, ips, other)
 	if got := r.cache[host].ips; !slices.Equal(got, []netip.Addr{v4}) {
 		t.Fatalf("late winner changed fresh DNS answer %v", got)

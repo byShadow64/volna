@@ -189,6 +189,7 @@ func (h *Hub) reserve(r *http.Request) (*lease, int) {
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &lease{policy: p, ctx: ctx, dial: dial}
 	h.active[l] = cancel
+	h.tunnels.Add(1)
 	return l, 0
 }
 
@@ -198,4 +199,5 @@ func (h *Hub) release(l *lease) {
 	h.active[l]()
 	delete(h.active, l)
 	<-h.slots
+	h.tunnels.Done()
 }

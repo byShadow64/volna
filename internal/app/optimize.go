@@ -94,15 +94,15 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 	if err = plan.Validate(); err != nil {
 		return "", err
 	}
-	// A changing network can make the first baseline artificially slow. Repeat
-	// it and, when available, the user's current configuration before switching.
+	// Recheck direct access and any active profile covering a requested
+	// service. Adding a service must not remove protection for existing ones.
 	c.progress("Повторная проверка без профиля · 5 попыток")
 	fresh, err := c.measure(ctx, "verify-direct", services, 5)
 	if err != nil {
 		return "", err
 	}
 	var old *probe.Report
-	if original != nil && len(services) == len(original.Services) && slices.Contains(services, original.Services[0]) {
+	if original != nil && slices.ContainsFunc(services, func(id string) bool { return original.Route(id) != Direct }) {
 		c.progress("Проверяем исходный профиль · 5 попыток")
 		if err = c.start(ctx, *original); err != nil {
 			return "", err
@@ -124,7 +124,12 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 	if err != nil {
 		return "", err
 	}
-	if !tune.Confirm(joint, fresh, services) || (old != nil && !tune.Confirm(joint, *old, services)) {
+	// If direct access deteriorated mid-test, a partial recovery must not
+	// count as a win over the initial, healthier connection.
+	changed := changedRoutes(plan, nil)
+	if !tune.ConfirmChanged(joint, baseline, services, changed) ||
+		!tune.ConfirmChanged(joint, fresh, services, changed) ||
+		(old != nil && !tune.ConfirmChanged(joint, *old, services, changedRoutes(plan, original))) {
 		return "Повторный тест не подтвердил улучшение. Вернули прежние настройки.", nil
 	}
 	c.mu.Lock()
@@ -141,11 +146,25 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 	c.state.Busy = "committing"
 	c.state.Plan = &plan
 	c.state.Best = plan.Profile
-	c.restarted = false
+	c.canRecover = true
 	committed = true
 	c.mu.Unlock()
 	if c.sys.Remember != nil && c.sys.Remember(plan) != nil {
 		return "Стратегия включена, но записать настройки на диск не удалось.", nil
 	}
 	return "Автонастройка завершена. Проверенная стратегия включена и сохранена.", nil
+}
+
+func changedRoutes(plan profiles.Selection, original *profiles.Selection) []string {
+	var changed []string
+	for _, id := range plan.Services {
+		before := Direct
+		if original != nil {
+			before = original.Route(id)
+		}
+		if plan.Route(id) != before {
+			changed = append(changed, id)
+		}
+	}
+	return changed
 }

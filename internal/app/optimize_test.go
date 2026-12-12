@@ -128,7 +128,8 @@ func TestTuneSavesOnlyVerifiedCombination(t *testing.T) {
 			again = true
 			begin(t, c, req)
 			s = finish(t, c)
-			if s.Error != "" || !reflect.DeepEqual(s.Active, &want) || len(saved) != 1 || !e.last.running() {
+			if s.Error != "" || !reflect.DeepEqual(s.Active, &want) || len(saved) != 1 || !e.last.running() ||
+				s.Plan != nil || s.Best != "" {
 				t.Fatalf("lost previous combination: %+v", s)
 			}
 		})

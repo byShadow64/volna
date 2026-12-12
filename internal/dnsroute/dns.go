@@ -18,9 +18,11 @@ import (
 )
 
 const (
-	maxQuery = 4096
-	maxReply = 16384
-	wireType = "application/dns-message"
+	maxQuery        = 4096
+	maxReply        = 16384
+	wireType        = "application/dns-message"
+	exchangeTimeout = 3 * time.Second
+	partialTTL      = 5 // seconds, at most, until we retry a failed address family
 )
 
 var (
@@ -33,7 +35,7 @@ var (
 	errQuery    = errors.New("недопустимый запрос DNS")
 	errProvider = errors.New("неизвестный провайдер DNS")
 	slots       = make(chan struct{}, 32)
-	client      = &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client      = &http.Client{Timeout: exchangeTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 )
 
 func bare(name dns.Name) string { return strings.ToLower(strings.TrimSuffix(name.String(), ".")) }
@@ -81,11 +83,18 @@ func exchange(ctx context.Context, c *http.Client, provider string, q dns.Messag
 	if err != nil {
 		return reply, errQuery
 	}
+	// Short bursts can exceed the upstream concurrency limit. Wait for one
+	// of the running exchanges within the same overall timeout as the request.
+	ctx, cancel := context.WithTimeout(ctx, exchangeTimeout)
+	defer cancel()
 	select {
 	case slots <- struct{}{}:
 		defer func() { <-slots }()
-	default:
-		return reply, errDNS
+	case <-ctx.Done():
+		return reply, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return reply, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(wire))
 	if err != nil {
@@ -106,6 +115,9 @@ func exchange(ctx context.Context, c *http.Client, provider string, q dns.Messag
 		return reply, errDNS
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
+	if ctx.Err() != nil {
+		return reply, ctx.Err()
+	}
 	if err != nil || len(body) > maxReply || reply.Unpack(body) != nil || !reply.Response || reply.Truncated ||
 		reply.OpCode != 0 || reply.ID != packet.ID || len(reply.Questions) != 1 || reply.Questions[0].Type != question.Type ||
 		reply.Questions[0].Class != dns.ClassINET || bare(reply.Questions[0].Name) != bare(question.Name) || !validAnswers(question, reply.Answers) {
@@ -188,6 +200,9 @@ func lookup(ctx context.Context, c *http.Client, provider, host string) ([]netip
 	if err != nil {
 		return nil, 0, errQuery
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	answers := make(chan dns.Message, 2)
@@ -211,9 +226,15 @@ collect:
 			return nil, 0, ctx.Err()
 		case <-grace:
 			// Retry the missing family soon, without extending short TTLs.
-			ttl = min(ttl, 5)
+			ttl = min(ttl, partialTTL)
 			break collect
 		case reply := <-answers:
+			// A transport failure, invalid answer or DNS error is as temporary as
+			// a timeout. Valid NOERROR/NODATA responses retain their normal TTL.
+			if !reply.Response {
+				ttl = min(ttl, partialTTL)
+				continue
+			}
 			for _, a := range reply.Answers {
 				ttl = min(ttl, a.Header.TTL)
 				switch v := a.Body.(type) {

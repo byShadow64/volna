@@ -11,6 +11,7 @@ import (
 	"github.com/byShadow64/volna/internal/catalog"
 	"github.com/byShadow64/volna/internal/probe"
 	"github.com/byShadow64/volna/internal/profiles"
+	"github.com/byShadow64/volna/internal/tune"
 )
 
 type Process interface {
@@ -69,13 +70,15 @@ type State struct {
 type Controller struct {
 	disableDNS func() error
 	mu         sync.Mutex
+	closeMu    sync.Mutex
 	sys        System
 	state      State
 	proc       Process
 	cancel     context.CancelFunc
 	done       chan struct{}
 	closed     bool
-	restarted  bool
+	canRecover bool
+	lastCheck  bool
 }
 
 func New(sys System) *Controller {
@@ -86,6 +89,19 @@ func (c *Controller) update(f func(*State)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	f(&c.state)
+}
+
+// A check describes the currently active connection. Comparisons are
+// historical experiments and remain exportable across profile switches.
+func (s *State) clearResults() {
+	s.Measurements, s.Tested, s.Plan, s.Best = nil, nil, nil, ""
+}
+
+func (c *Controller) clearCheckLocked() {
+	if c.lastCheck {
+		c.state.clearResults()
+		c.lastCheck = false
+	}
 }
 
 func (c *Controller) reapLocked() {
@@ -100,8 +116,9 @@ func (c *Controller) reapLocked() {
 		}
 		last := c.state.Active
 		c.state.Active, c.proc, c.state.Message = nil, nil, ""
-		if c.sys.Recover && !c.restarted && !c.closed && last != nil && !profiles.Native(last.Profile) {
-			c.restarted = true
+		c.clearCheckLocked()
+		if c.sys.Recover && c.canRecover && !c.closed && last != nil && !profiles.Native(last.Profile) {
+			c.canRecover = false
 			c.state.Busy, c.state.Error, c.state.Progress = "recover", "", "Перезапускаем профиль после сбоя…"
 			ctx, cancel := context.WithCancel(context.Background())
 			c.cancel, c.done = cancel, make(chan struct{})
@@ -125,8 +142,12 @@ func (c *Controller) Start(req Request) error {
 	if c.closed {
 		return errors.New("Приложение завершает работу")
 	}
+	// A stop racing with a crash takes priority over automatic recovery.
+	if req.Action == "stop" && c.state.Busy == "" {
+		c.canRecover = false
+	}
 	c.reapLocked()
-	if req.Action == "cancel" {
+	if req.Action == "cancel" || (req.Action == "stop" && c.state.Busy == "recover") {
 		if c.state.Busy == "dns-test" || c.state.Busy == "dns" || c.state.Busy == "tune" || c.state.Busy == "reference" || c.state.Busy == "compare" || c.state.Busy == "check" || c.state.Busy == "install" || c.state.Busy == "recover" {
 			c.cancel()
 			c.state.Progress = "Отмена операции…"
@@ -156,8 +177,8 @@ func (c *Controller) Start(req Request) error {
 		if err := req.Selection.Validate(); err != nil {
 			return err
 		}
-		if c.proc != nil {
-			return errors.New("Для контрольного замера остановите профиль Волны")
+		if c.proc != nil || len(c.state.DNS) != 0 {
+			return errors.New("Для контрольного замера отключите профиль и DNS Волны")
 		}
 	case "start", "compare", "check", "tune":
 		if err := req.Selection.Validate(); err != nil {
@@ -176,9 +197,6 @@ func (c *Controller) Start(req Request) error {
 	if req.Action == "dns-test" || req.Action == "dns" || req.Action == "dns-off" {
 		c.state.Preview = nil
 	}
-	if req.Action == "start" {
-		c.restarted = false
-	}
 	c.cancel = cancel
 	c.done = make(chan struct{})
 	c.state.Busy, c.state.Error, c.state.Message = req.Action, "", ""
@@ -187,8 +205,9 @@ func (c *Controller) Start(req Request) error {
 		req.Services = c.state.Active.Services
 	}
 	if req.Action == "compare" || req.Action == "check" || req.Action == "tune" {
+		c.state.clearResults()
+		c.lastCheck = req.Action == "check"
 		c.state.Tested = req.Services
-		c.state.Measurements, c.state.Best = nil, ""
 	}
 	go c.run(ctx, req, c.state.Active)
 	return nil
@@ -198,16 +217,14 @@ func (c *Controller) progress(msg string) { c.update(func(s *State) { s.Progress
 
 func (c *Controller) run(ctx context.Context, r Request, original *profiles.Selection) {
 	var err error
-	var msg string
+	var msg, best string
+	var preview catalog.Plan
+	var reference probe.Report
 	switch r.Action {
 	case "dns-test":
 		c.progress("Проверяем DNS без изменения настроек…")
-		var preview catalog.Plan
 		preview, err = c.sys.SelectDNS(ctx, r.DNS)
-		if err == nil && ctx.Err() == nil {
-			c.update(func(s *State) { s.Preview = preview })
-			msg = "Проверка DNS завершена. Настройки не изменены."
-		}
+		msg = "Проверка DNS завершена. Настройки не изменены."
 	case "dns":
 		err = c.configureDNS(ctx, r)
 		msg = "DNS по категориям включён"
@@ -233,17 +250,19 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 		if err = c.stop(); err == nil {
 			if err = c.start(ctx, r.Selection); err != nil {
 				err = errors.Join(err, c.restore(original))
-			} else if c.sys.Remember != nil && c.sys.Remember(r.Selection) != nil {
-				msg = "Профиль запущен, но сохранить выбор не удалось"
+			} else {
+				c.mu.Lock()
+				c.canRecover = true
+				c.mu.Unlock()
+				if c.sys.Remember != nil && c.sys.Remember(r.Selection) != nil {
+					msg = "Профиль запущен, но сохранить выбор не удалось"
+				}
 			}
 		}
 	case "reference":
 		c.progress("Контрольный замер без Волны…")
-		ref := c.sys.Probe(ctx, r.Services, 3)
-		if err = ctx.Err(); err == nil {
-			c.update(func(s *State) { s.Reference = &ref })
-			msg = "Контрольный замер сохранён до выхода из Волны"
-		}
+		reference, err = c.probe(ctx, r.Services, 3)
+		msg = "Контрольный замер сохранён до выхода из Волны"
 	case "check":
 		c.progress("Проверяем доступ по HTTPS…")
 		profile := Direct
@@ -255,15 +274,35 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 	case "tune":
 		msg, err = c.optimize(ctx, r.Selection, original)
 	case "compare":
-		err = c.compare(ctx, r.Services, original, c.candidates(r.Profile))
+		best, err = c.compare(ctx, r.Services, original, c.candidates(r.Profile))
 		msg = "Сравнение завершено. Исходный режим восстановлен."
 	}
 	ready := c.sys.Ready()
 	c.mu.Lock()
+	if r.Action == "recover" && err == nil && ctx.Err() != nil {
+		// Cancellation may have arrived just after Launch succeeded.
+		c.mu.Unlock()
+		err = c.stop()
+		c.mu.Lock()
+	}
 	defer c.mu.Unlock()
 	if ctx.Err() != nil && cancelled(err) && c.state.Busy != "committing" {
 		msg = "Операция отменена"
 		err = nil
+		if r.Action == "check" {
+			c.clearCheckLocked()
+		}
+	} else if err == nil {
+		// Publish recommendations only after successful restoration, with
+		// cancellation excluded by the same lock used in Start.
+		switch r.Action {
+		case "compare":
+			c.state.Best = best
+		case "reference":
+			c.state.Reference = &reference
+		case "dns-test":
+			c.state.Preview = preview
+		}
 	}
 	if err != nil {
 		c.state.Error = err.Error()
@@ -285,21 +324,31 @@ func (c *Controller) stop() error {
 		return nil
 	}
 	if err := p.Stop(); err != nil {
+		// A delayed exit after a requested stop is not a crash. In
+		// particular, do not restart an unverified trial profile.
+		c.mu.Lock()
+		c.canRecover = false
+		c.mu.Unlock()
 		return err
 	}
 	c.mu.Lock()
 	c.proc, c.state.Active = nil, nil
+	c.clearCheckLocked()
 	c.mu.Unlock()
 	return nil
 }
 
 func (c *Controller) start(ctx context.Context, sel profiles.Selection) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	p, err := c.sys.Launch(ctx, sel)
 	if err != nil {
 		return err
 	}
 	c.mu.Lock()
 	c.proc, c.state.Active = p, &sel
+	c.clearCheckLocked()
 	c.mu.Unlock()
 	if c.sys.Recover {
 		go func() {
@@ -328,10 +377,24 @@ func (c *Controller) restore(original *profiles.Selection) error {
 	return nil
 }
 
-func (c *Controller) measure(ctx context.Context, profile string, services []string, rounds int) (probe.Report, error) {
+func (c *Controller) probe(ctx context.Context, services []string, rounds int) (probe.Report, error) {
+	if err := ctx.Err(); err != nil {
+		return probe.Report{}, err
+	}
 	report := c.sys.Probe(ctx, services, rounds)
 	if ctx.Err() != nil {
 		return probe.Report{}, ctx.Err()
+	}
+	if !tune.Complete(report, services, rounds) {
+		return probe.Report{}, errors.New("Получены неполные данные проверки. Повторите замер")
+	}
+	return report, nil
+}
+
+func (c *Controller) measure(ctx context.Context, profile string, services []string, rounds int) (probe.Report, error) {
+	report, err := c.probe(ctx, services, rounds)
+	if err != nil {
+		return probe.Report{}, err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -346,9 +409,9 @@ func (c *Controller) measure(ctx context.Context, profile string, services []str
 	return report, nil
 }
 
-func (c *Controller) compare(ctx context.Context, services []string, original *profiles.Selection, options []profiles.Option) (err error) {
+func (c *Controller) compare(ctx context.Context, services []string, original *profiles.Selection, options []profiles.Option) (choice string, err error) {
 	if err = c.stop(); err != nil {
-		return err
+		return "", err
 	}
 	defer func() {
 		if problem := c.restore(original); problem != nil {
@@ -357,7 +420,7 @@ func (c *Controller) compare(ctx context.Context, services []string, original *p
 	}()
 	baseline, reports, err := c.screen(ctx, services, options)
 	if err != nil {
-		return err
+		return "", err
 	}
 	best, choice := baseline, Direct
 	for i, candidate := range reports {
@@ -368,12 +431,13 @@ func (c *Controller) compare(ctx context.Context, services []string, original *p
 	if best.Passed == 0 {
 		choice = "none"
 	}
-	c.update(func(s *State) { s.Best = choice })
-	return nil
+	return choice, nil
 }
 
 // Close cancels outstanding work and never restarts a profile on shutdown.
 func (c *Controller) Close() error {
+	c.closeMu.Lock()
+	defer c.closeMu.Unlock()
 	c.mu.Lock()
 	c.closed = true
 	done := c.done

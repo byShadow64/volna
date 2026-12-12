@@ -169,3 +169,25 @@ func TestLegacyCounts(t *testing.T) {
 		t.Fatal("old rows without counters should still compare")
 	}
 }
+
+func TestLiveReportCompleteness(t *testing.T) {
+	full := row(page, 5, 5, 100, 120)
+	short := row(page, 3, 3, 100, 120)
+	badResponse := full
+	badResponse.Problem = "content"
+	services := []string{"youtube"}
+	if !Complete(report(full), services, 5) || !Complete(report(row(page, 0, 5, 4000, 0)), services, 5) {
+		t.Fatal("a completed test is valid even when every request failed")
+	}
+	for _, incomplete := range []probe.Report{
+		{}, report(short), report(full, full), report(row(chat, 5, 5, 100, 120)), report(badResponse),
+		report(full, probe.Result{Service: "youtube", Host: image, OK: true, Ms: 70}),
+		report(row(page, 5, 5, 100, 0)), report(row(page, 0, 5, 4000, 5)),
+		{Total: 1, Passed: 0, Results: []probe.Result{full}},
+		{Total: 0, Passed: 1, Results: []probe.Result{full}},
+	} {
+		if Complete(incomplete, services, 5) {
+			t.Errorf("accepted incomplete report: %+v", incomplete)
+		}
+	}
+}

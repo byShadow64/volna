@@ -22,8 +22,8 @@ namespace Volna
         {
             var set = state.measurements ?? Array.Empty<Report>();
             var selected = Selected();
-            var key = json.Serialize(new { set, selected, state.reference, state.best, state.busy, state.plan });
-            Enable("Recommend", !Busy);
+            var key = json.Serialize(new { set, selected, state.reference, state.best, state.busy, state.plan, networkChanged, outdatedReference });
+            Enable("Recommend", !Busy && !networkChanged);
             if (reportKey == key) return;
             reportKey = key;
             var rows = Get<StackPanel>("Results");
@@ -33,7 +33,7 @@ namespace Volna
             var baseline = state.reference;
             Show("Baseline", baseline != null);
             if (baseline != null)
-                Text("Baseline", baseline.results.Select(r => r.host).SequenceEqual(hosts) ?
+                Text("Baseline", outdatedReference ? "Контрольный замер выполнен до смены сети" : baseline.results.Select(r => r.host).SequenceEqual(hosts) ?
                     "Контрольный замер   ·   " + Score(baseline) : "Контрольный замер выполнен для других сервисов");
             bool compare = set.Length > 1 || state.busy == "compare" || state.busy == "tune";
             Show("Metrics", !compare);
@@ -63,6 +63,11 @@ namespace Volna
                 expander.SetResourceReference(Control.BorderBrushProperty, "Line");
                 expander.SetResourceReference(Control.ForegroundProperty, "Ink");
                 rows.Children.Add(expander);
+            }
+            if (networkChanged)
+            {
+                Text("Caption", "Сравнение выполнено до смены сети. Повторите замеры для новой рекомендации.");
+                return;
             }
             if (Smart(state.best) && state.plan != null)
             {
@@ -106,7 +111,7 @@ namespace Volna
                 Child = symbol, Margin = new Thickness(0,0,9,0) };
             mark.SetResourceReference(Border.BackgroundProperty, "Soft");
             panel.Children.Add(mark);
-            string label = r == null ? "Нет замеров" : r.ok ? r.ms + " мс" : r.detail?.Split('·').Last().Trim() ?? "Ошибка";
+            string label = r == null ? "Нет замеров" : r.ok ? r.ms + " мс" : ShortProblem(r);
             var result = new TextBlock { Text = label, FontSize = 13, MaxWidth = 115, TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right };
             DockPanel.SetDock(result, Dock.Right);
@@ -129,7 +134,7 @@ namespace Volna
 
         private void ApplyRecommended()
         {
-            if (Busy || state.tested == null || !state.Native.Concat(state.System).Any(c => c.id == state.best)) return;
+            if (Busy || networkChanged || state.tested == null || !state.Native.Concat(state.System).Any(c => c.id == state.best)) return;
             SelectServices(state.tested);
             Choose(IsBrowser(state.best), state.best);
             _ = Exchange("start");
@@ -138,7 +143,7 @@ namespace Volna
         private void SaveReport()
         {
             var report = new { state.version, state.engine, state.tested, state.measurements, state.best,
-                state.reference, state.plan, state.dns, state.scope, state.preview };
+                state.reference, state.plan, state.dns, state.scope, state.preview, networkChanged, outdatedReference };
             var dialog = new SaveFileDialog { Filter = "JSON (*.json)|*.json", DefaultExt = ".json",
                 FileName = "volna-report.json", Title = "Сохранить отчёт" };
             if (dialog.ShowDialog(Window) != true) return;

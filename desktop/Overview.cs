@@ -119,6 +119,7 @@ namespace Volna
             Enable("Power", !Busy && (powerAction != "start" || valid) && (powerAction != "elevate" || state.dns == null));
             Enable("Tune", !Busy && valid && available);
             Enable("Compare", !Busy && valid && available);
+            Enable("AutoCheck", !Busy);
             Enable("Check", !Busy && valid);
             Enable("Reference", !Busy && valid && !running && state.dns == null);
             Get<Button>("Reference").ToolTip = running || state.dns != null ? "Сначала отключите профиль и DNS Волны" :
@@ -138,9 +139,12 @@ namespace Volna
             string message = !String.IsNullOrEmpty(problem) ? problem : !String.IsNullOrEmpty(state.progress) ? state.progress :
                 page == "Overview" && !valid ? "Выберите хотя бы один сервис." :
                 page == "Overview" && changed && available ? "Нажмите «Применить», чтобы сменить настройки." : state.message;
+            if (networkChanged && page == "Overview" && !Busy && String.IsNullOrEmpty(problem))
+                message = "Изменилось сетевое подключение. Нажмите «Проверить сейчас», чтобы обновить результаты.";
             Notice(message, !String.IsNullOrEmpty(problem), Busy);
             RenderDns();
             Reports();
+            RenderObservation();
         }
 
         private void Notice(string message, bool problem, bool busy)
@@ -213,6 +217,7 @@ namespace Volna
             Block("В приложениях Windows", "Для настольных приложений и голосовой связи Discord выберите «Система». При необходимости перезапустите Волну от имени администратора и установите zapret2. Если загрузка недоступна, заранее положите официальный ZIP рядом с Volna.exe. Волна проверяет контрольные суммы.");
             Block("Автонастройка", "Волна проверяет каждый профиль и собирает стратегию по сервисам. Если новая серия из пяти попыток подтверждает выигрыш без ухудшения стабильности, стратегия включается и сохраняется. Во время подбора возможны краткие разрывы соединений.");
             Block("DNS по категориям", "Выберите браузер или Windows и укажите нужные категории. Можно сначала проверить доступность DNS и затем применить настройки. Для Windows нужны права администратора. Отключайте DNS отдельно на этой же вкладке.");
+            Block("Проверка соединения", "«Профиль активен» означает, что движок запущен. Для проверки сайтов нажмите «Проверить сейчас». Счётчик рядом с сервисом показывает число доступных адресов по HTTPS на момент замера. Чтобы запускать проверку после каждого ручного включения или смены профиля, включите «Автопроверку». Выбор действует до закрытия окна. При смене сети Волна предложит повторить замер.");
             Block("Сравнение и отчёты", "Отключите профиль и DNS Волны. Выполните контрольный замер с другой программой, остановите её и нажмите «Сравнить профили». Строки результатов раскрываются по нажатию. Значок загрузки в разделе проверки сохраняет отчёт JSON. Тест HTTPS не оценивает качество видео и голосовой связи.");
         }
     }

@@ -136,25 +136,131 @@ try {
     if (-not (Get-UiElement 'Guide').IsVisible) { throw 'Help page is not visible.' }
     Invoke-UiButton 'OverviewTab'
     if ($env:VOLNA_TEST_LOCAL_PROFILE -eq '1') {
-        # No browser window or external connection is needed to validate PAC.
-        $profile = Get-UiElement 'Profile'
-        $profile.SelectedIndex = 0
-        Invoke-UiButton 'Power'
-        Wait-UiCondition { (Get-UiElement 'Power').IsEnabled -and (Get-UiElement 'Running').IsVisible } 'local profile activation'
-        $pac = (Get-UiElement 'Pac').Text
-        if ($pac -notmatch '^http://127[.]0[.]0[.]1:[0-9]+/volna[.]pac$') { throw 'Unexpected PAC address.' }
-        $web = [Net.WebClient]::new()
-        try {
-            $web.Proxy = $null
-            $script = $web.DownloadString($pac)
-            if (-not ($script.Contains('FindProxyForURL') -and $script.Contains('youtube.com') -and $script.Contains('discord.com'))) {
-                throw 'Expected both service rules in PAC.'
+        # Inspect the controls without applying DNS or sending test queries.
+        Invoke-UiButton 'DnsTab'
+        Invoke-UiButton 'DnsBrowser'
+        $rows = (Get-UiElement 'Zones').Children
+        $boxes = @(foreach ($row in $rows) {
+            foreach ($control in $row.Child.Children) {
+                if ($control -is [System.Windows.Controls.ComboBox]) { $control }
             }
-        } finally { $web.Dispose() }
-        Invoke-UiButton 'Power'
-        Wait-UiCondition { (Get-UiElement 'Power').IsEnabled -and -not (Get-UiElement 'Running').IsVisible } 'local profile stop'
-        if ((Get-UiElement 'Pac').Text.Length -ne 0) { throw 'PAC still active after stop.' }
-        Write-Host 'Local browser profile and PAC checks passed.'
+        })
+        if ($boxes.Count -eq 0 -or $boxes.Count -ne $rows.Count) { throw 'Missing DNS selectors.' }
+        foreach ($box in $boxes) {
+            if ($box.SelectedValue -ne 'auto') { throw 'AutoAll missed a category.' }
+            $box.SelectedValue = 'off'
+        }
+        Invoke-UiEvents
+        if ((Get-UiElement 'DnsApply').IsEnabled -or (Get-UiElement 'DnsTest').IsEnabled) {
+            throw 'An empty DNS selection must disable both actions.'
+        }
+        foreach ($provider in 'google', 'cloudflare', 'quad9') {
+            $boxes[0].SelectedValue = $provider
+            Invoke-UiEvents
+            if ($boxes[0].SelectedValue -ne $provider) { throw "Cannot select $provider." }
+            Assert-UiButton 'DnsApply'
+            Assert-UiButton 'DnsTest'
+        }
+        Invoke-UiButton 'HelpTab'
+        $guide = Get-UiElement 'Guide'
+        if (-not $guide.IsVisible -or $guide.Children.Count -eq 0 -or (Get-UiElement 'DnsPage').IsVisible) {
+            throw 'Help did not replace the DNS view.'
+        }
+        Invoke-UiButton 'DnsTab'
+        if ($guide.IsVisible -or $boxes[0].SelectedValue -ne 'quad9') { throw 'Lost DNS choice on navigation.' }
+        Invoke-UiButton 'AutoAll'
+        foreach ($box in $boxes) {
+            if ($box.SelectedValue -ne 'auto') { throw 'AutoAll did not replace manual choices.' }
+        }
+        if ((Get-UiElement 'DnsOff').IsEnabled) { throw 'Editing a choice must not apply DNS.' }
+        Invoke-UiButton 'OverviewTab'
+        Write-Host 'DNS selectors and help navigation passed without applying settings.'
+
+        # The PAC URL is stable across profile changes. Read fresh rules at the
+        # actual loopback endpoint, without following redirects or using a proxy.
+        Add-Type -AssemblyName System.Net.Http
+        $handler = [Net.Http.HttpClientHandler]::new()
+        $handler.UseProxy = $false
+        $handler.AllowAutoRedirect = $false
+        $http = [Net.Http.HttpClient]::new($handler)
+        $http.Timeout = [TimeSpan]::FromSeconds(5)
+        $http.MaxResponseContentBufferSize = 65536
+
+        function Assert-LocalPac([string]$Address, [bool]$Discord, [switch]$Inactive) {
+            if ($Address -notmatch '^http://127[.]0[.]0[.]1:[0-9]{1,5}/volna[.]pac\z') {
+                throw 'Unexpected PAC address.'
+            }
+            $reply = $http.GetAsync($Address).GetAwaiter().GetResult()
+            try {
+                if ($Inactive) {
+                    if ([int]$reply.StatusCode -ne 503) { throw 'PAC still served after stop.' }
+                    return
+                }
+                $null = $reply.EnsureSuccessStatusCode()
+                $body = $reply.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                if (-not $body.Contains('FindProxyForURL') -or -not $body.Contains("PROXY $(([uri]$Address).Authority)")) {
+                    throw 'PAC does not point at the local proxy.'
+                }
+                # Check the proxy list specifically, not mentions in the bypass list.
+                $domains = [regex]::Match($body, '\bdomains\s*=\s*(\[[^\]]*\])')
+                if (-not $domains.Success) { throw 'Missing PAC domain list.' }
+                $routed = ConvertFrom-Json -InputObject $domains.Groups[1].Value
+                if ($routed -notcontains 'youtube.com' -or ($routed -contains 'discord.com') -ne $Discord) {
+                    throw "PAC does not match the applied selection (Discord=$Discord)."
+                }
+            } finally { $reply.Dispose() }
+        }
+
+        function Invoke-LocalPower {
+            if ((Get-UiElement 'BrowserMode').Tag -ne 'selected' -or (Get-UiElement 'Profile').SelectedIndex -ne 0) {
+                throw 'Expected the standard browser profile.'
+            }
+            Invoke-UiButton 'Power'
+            Wait-UiCondition { (Get-UiElement 'Power').IsEnabled } 'local profile change'
+        }
+
+        # A failed assertion with an active profile would normally prompt the
+        # user on close. Only in that case, leave teardown to the outer finally.
+        $closing = $type.GetMethod('Closing', [Reflection.BindingFlags]'NonPublic, Instance')
+        $onClose = [Delegate]::CreateDelegate([ComponentModel.CancelEventHandler], $desktop, $closing)
+        try {
+            foreach ($name in 'Youtube', 'Discord') {
+                $service = Get-UiElement $name
+                if (-not $service.IsChecked) {
+                    $service.IsChecked = $true
+                    Invoke-UiButton $name
+                }
+            }
+            (Get-UiElement 'Profile').SelectedIndex = 0
+            Invoke-LocalPower
+            if (-not (Get-UiElement 'Running').IsVisible -or (Get-UiElement 'Reference').IsEnabled) {
+                throw 'Profile did not reach the running state.'
+            }
+            $pac = (Get-UiElement 'Pac').Text
+            Assert-LocalPac $pac $true
+
+            # Raising Click alone does not toggle a CheckBox. Change its value
+            # first, then raise the same routed event the desktop handles.
+            foreach ($selected in $false, $true) {
+                (Get-UiElement 'Discord').IsChecked = $selected
+                Invoke-UiButton 'Discord'
+                Assert-LocalPac $pac (-not $selected)
+                Invoke-LocalPower
+                if ((Get-UiElement 'Pac').Text -ne $pac) { throw 'PAC URL lost on profile switch.' }
+                Assert-LocalPac $pac $selected
+            }
+            Invoke-LocalPower
+            if ((Get-UiElement 'Running').IsVisible -or (Get-UiElement 'Pac').Text.Length -ne 0) {
+                throw 'Profile controls still active after stop.'
+            }
+            Assert-UiButton 'Reference'
+            Assert-UiButton 'Tune'
+            Assert-LocalPac $pac $false -Inactive
+            Write-Host 'Local activation, service changes, PAC refresh and stop passed.'
+        } catch {
+            $window.remove_Closing($onClose)
+            throw
+        } finally { $http.Dispose() }
     }
     $window.Width = 800
     $window.Height = 540
@@ -165,6 +271,85 @@ try {
     Wait-UiCondition { -not $window.IsVisible } 'the WPF window to close'
     Assert-CleanExit $core
     Write-Host 'WPF controls, rendering and graceful shutdown passed.'
+    if ($env:VOLNA_TEST_LOCAL_PROFILE -eq '1') {
+        # A second desktop with a loopback-only fake upstream. Exercise the
+        # actual automatic check from the UI through all four CONNECT calls.
+        $core.Dispose()
+        $core = $null
+        $prevProxy = $env:HTTPS_PROXY
+        $prevNoProxy = $env:NO_PROXY
+        $server = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+        $server.Start()
+        try {
+            $env:HTTPS_PROXY = "http://127.0.0.1:$($server.LocalEndpoint.Port)"
+            $env:NO_PROXY = 'localhost,127.0.0.1'
+            $desktop = [Activator]::CreateInstance($type, $true)
+            $window = $type.GetProperty('Window').GetValue($desktop, $null)
+            $app.MainWindow = $window
+            $window.Width = 1080
+            $window.Height = 930
+            $window.Show()
+            $task = $type.GetMethod('InitializeAsync').Invoke($desktop, $null)
+            Wait-UiCondition { $task.IsCompleted } 'diagnostic initialization'
+            $null = $task.GetAwaiter().GetResult()
+        } finally {
+            $env:HTTPS_PROXY = $prevProxy
+            $env:NO_PROXY = $prevNoProxy
+        }
+        $core = Find-VolnaCore $PID
+        if ($null -eq $core) { throw 'Diagnostic core is missing.' }
+        $onClose = [Delegate]::CreateDelegate([ComponentModel.CancelEventHandler], $desktop, $closing)
+        try {
+            Invoke-UiButton 'BrowserMode'
+            if ((Get-UiElement 'AutoCheck').IsChecked) { throw 'Diagnostic requests must be opt-in.' }
+            (Get-UiElement 'AutoCheck').IsChecked = $true
+            Invoke-UiButton 'Power'
+            $requests = @{}
+            Wait-UiCondition {
+                while ($server.Pending()) {
+                    $peer = $server.AcceptTcpClient()
+                    try {
+                        $peer.ReceiveTimeout = 1500
+                        $wire = $peer.GetStream()
+                        $reader = [IO.StreamReader]::new($wire)
+                        $first = $reader.ReadLine()
+                        if ($first -notmatch '^CONNECT (www\.youtube\.com|i\.ytimg\.com|discord\.com|cdn\.discordapp\.com):443 ') {
+                            throw 'Unexpected probe target.'
+                        }
+                        $requests[$Matches[1]] = 1
+                        while ($reader.ReadLine()) {}
+                        $reply = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 403 Forbidden`r`nContent-Length: 0`r`nConnection: close`r`n`r`n")
+                        $wire.Write($reply, 0, $reply.Length)
+                    } finally { $peer.Close() }
+                }
+                (Get-UiElement 'Power').IsEnabled
+            } 'automatic HTTPS checks'
+            if ($requests.Count -ne 4 -or -not (Get-UiElement 'AdviceBox').IsVisible) {
+                throw 'Expected a clear diagnosis for all four blocked requests.'
+            }
+            foreach ($badge in 'YoutubeHealth', 'DiscordHealth') {
+                if ((Get-UiElement $badge).Text -ne '0/2 HTTPS') { throw "Expected a failed result in $badge." }
+            }
+            $rows = (Get-UiElement 'Results').Children
+            if ($rows.Count -ne 4 -or $rows[0].Child.ToolTip -notmatch 'CONNECT 403') {
+                throw 'The core lost the upstream status.'
+            }
+            $changed = $type.GetMethod('OnAddressChanged', [Reflection.BindingFlags]'NonPublic, Instance')
+            $null = $changed.Invoke($desktop, @($null, [EventArgs]::Empty))
+            Invoke-UiEvents
+            if ((Get-UiElement 'YoutubeHealth').Text -eq '0/2 HTTPS' -or (Get-UiElement 'AdviceBox').IsVisible) {
+                throw 'Network change left stale status badges.'
+            }
+            Invoke-LocalPower
+            $window.Close()
+            Wait-UiCondition { -not $window.IsVisible } 'the diagnostic window to close'
+            Assert-CleanExit $core
+            Write-Host 'Auto-check, upstream 403 and network-change warning passed.'
+        } catch {
+            $window.remove_Closing($onClose)
+            throw
+        } finally { $server.Stop() }
+    }
 } catch {
     # Preserve the nested exception, including any XAML line and position.
     throw $_.Exception.ToString()

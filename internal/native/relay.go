@@ -1,9 +1,13 @@
 package native
 
 import (
+	"errors"
 	"io"
+	"net"
+	"os"
 	"runtime"
 	"sync"
+	"time"
 )
 
 // Keep native socket-to-socket fast paths (including Linux splice) where
@@ -25,4 +29,23 @@ func bufferedRelay(dst io.Writer, src io.Reader) (int64, error) {
 	clear(buf[:])
 	relayBuffers.Put(buf)
 	return n, err
+}
+
+// Keep the normal transfer on the platform fast path. The only post-handshake
+// deadline is set by the other direction after a successful TCP half-close.
+// Continue receiving as long as the peer keeps sending response data.
+func relayResponse(client, upstream net.Conn) {
+	_, err := relay(client, upstream)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		bufferedRelay(client, drainingReader{upstream})
+	}
+}
+
+type drainingReader struct{ conn net.Conn }
+
+func (r drainingReader) Read(p []byte) (int, error) {
+	if err := r.conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return 0, err
+	}
+	return r.conn.Read(p)
 }

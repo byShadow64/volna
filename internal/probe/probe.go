@@ -4,12 +4,9 @@ package probe
 
 import (
 	"context"
-	"crypto/tls"
-	"errors"
 	"fmt"
 	"io"
 	"mime"
-	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -32,6 +29,7 @@ type Result struct {
 	OK        bool   `json:"ok"`
 	Ms        int    `json:"ms"`
 	Detail    string `json:"detail"`
+	Problem   string `json:"problem,omitempty"` // Last failure category on unsuccessful rows.
 	Attempts  int    `json:"attempts"`
 	Successes int    `json:"successes"`
 	TailMs    int    `json:"tailMs"` // Slowest successful response. Zero if none succeeded.
@@ -78,6 +76,7 @@ func ViaExcept(ctx context.Context, services []string, rounds int, addr string, 
 func route(t *http.Transport, addr netip.AddrPort, directHosts []string) {
 	normal := t.Proxy
 	local := &url.URL{Scheme: "http", Host: addr.String()}
+	t.OnProxyConnectResponse = tunnelCheck(local)
 	t.Proxy = func(req *http.Request) (*url.URL, error) {
 		host := strings.ToLower(strings.TrimSuffix(req.URL.Hostname(), "."))
 		for _, suffix := range directHosts {
@@ -93,6 +92,7 @@ func route(t *http.Transport, addr netip.AddrPort, directHosts []string) {
 func newTransport() *http.Transport {
 	return &http.Transport{
 		Proxy:                  http.ProxyFromEnvironment,
+		OnProxyConnectResponse: tunnelCheck(nil),
 		MaxResponseHeaderBytes: 64 << 10,
 		DisableKeepAlives:      true, // Exercise a new connection for every measurement.
 		ForceAttemptHTTP2:      true,
@@ -137,23 +137,26 @@ func run(ctx context.Context, services []string, rounds int, transport http.Roun
 
 func measure(ctx context.Context, client *http.Client, target endpoint, rounds int) Result {
 	var times, failed []int
-	var detail string
+	var last issue
 	for i := 0; i < rounds && ctx.Err() == nil; i++ {
 		start := time.Now()
 		problem := check(ctx, client, target)
 		ms := max(1, int(time.Since(start).Milliseconds()))
-		if problem == "" {
+		if problem.code == "" {
 			times = append(times, ms)
 		} else {
 			failed = append(failed, ms)
-			detail = problem
+			last = problem
 		}
 	}
 	ok := len(times) > rounds/2
 	ms := median(times)
+	code := ""
 	if !ok {
 		ms = median(failed)
+		code = last.code
 	}
+	detail := last.text
 	if detail == "" {
 		detail = "HTTP 200"
 	}
@@ -164,14 +167,14 @@ func measure(ctx context.Context, client *http.Client, target endpoint, rounds i
 	if len(times) > 0 {
 		tail = slices.Max(times)
 	}
-	return Result{Service: target.service, Host: target.host, OK: ok, Ms: ms, Detail: detail,
+	return Result{Service: target.service, Host: target.host, OK: ok, Ms: ms, Detail: detail, Problem: code,
 		Attempts: len(times) + len(failed), Successes: len(times), TailMs: tail}
 }
 
-func check(ctx context.Context, client *http.Client, target endpoint) string {
+func check(ctx context.Context, client *http.Client, target endpoint) issue {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+target.host+target.path, nil)
 	if err != nil {
-		return "Ошибка адреса"
+		return issue{"invalid", "Ошибка адреса"}
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -179,11 +182,11 @@ func check(ctx context.Context, client *http.Client, target endpoint) string {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Sprintf("HTTP %d", resp.StatusCode)
+		return issue{fmt.Sprintf("http_%d", resp.StatusCode), fmt.Sprintf("HTTP %d", resp.StatusCode)}
 	}
 	kind, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if err != nil || kind != target.mediaType {
-		return "Неожиданный тип ответа"
+		return issue{"content", "Неожиданный тип ответа"}
 	}
 	// A headers-only response can succeed even on a broken connection.
 	prefix, err := io.ReadAll(io.LimitReader(resp.Body, 512))
@@ -191,31 +194,15 @@ func check(ctx context.Context, client *http.Client, target endpoint) string {
 		return describe(err)
 	}
 	if len(prefix) == 0 {
-		return "Пустой ответ"
+		return issue{"empty", "Пустой ответ"}
 	}
-	if kind != "text/html" && http.DetectContentType(prefix) != kind {
-		return "Неожиданный формат изображения"
+	if kind == "text/html" {
+		return checkPage(prefix)
 	}
-	return ""
-}
-
-// Avoid including addresses, proxy credentials or certificate names in reports.
-func describe(err error) string {
-	var dns *net.DNSError
-	var cert *tls.CertificateVerificationError
-	var network net.Error
-	switch {
-	case errors.Is(err, context.Canceled):
-		return "Проверка отменена"
-	case errors.As(err, &network) && network.Timeout():
-		return "Время ожидания истекло"
-	case errors.As(err, &dns):
-		return "Ошибка DNS"
-	case errors.As(err, &cert):
-		return "Ошибка сертификата TLS"
-	default:
-		return "Ошибка соединения"
+	if http.DetectContentType(prefix) != kind {
+		return issue{"content", "Неожиданный формат изображения"}
 	}
+	return issue{}
 }
 
 func median(values []int) int {
@@ -238,7 +225,12 @@ func Better(candidate, baseline Report) bool {
 		if cur.Service != old.Service || cur.Host != old.Host {
 			return false
 		}
-		if old.OK && (!cur.OK || cur.Ms-old.Ms > max(100, old.Ms/4)) {
+		// A faster median cannot offset a less reliable connection.
+		if old.Attempts > 0 && (cur.Attempts <= 0 || cur.Successes*old.Attempts < old.Successes*cur.Attempts) {
+			return false
+		}
+		if old.OK && (!cur.OK || cur.Ms-old.Ms > max(100, old.Ms/4) ||
+			old.TailMs > 0 && cur.TailMs-old.TailMs > max(100, old.TailMs/4)) {
 			return false
 		}
 	}

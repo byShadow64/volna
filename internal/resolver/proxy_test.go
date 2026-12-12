@@ -3,6 +3,8 @@ package resolver
 import (
 	"bufio"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -34,11 +36,23 @@ func testProxy(t *testing.T, addr string, secure bool) *Resolver {
 }
 
 func TestProxy(t *testing.T) {
-	for _, reply := range []string{"200 OK\r\n\r\nhello", "403 Forbidden\r\n\r\n", "200 OK\r\nX-Large: " + strings.Repeat("x", 20<<10) + "\r\n\r\n"} {
+	for _, tc := range []struct {
+		reply  string
+		status int
+	}{
+		{"200 OK\r\n\r\nhello", 0},
+		{"403 Forbidden\r\n\r\n", 403},
+		{"407 secret\r\nProxy-Authenticate: Basic realm=private\r\n\r\n", 407},
+		{"502 Bad Gateway\r\n\r\n", 502},
+		{"999 Invalid\r\n\r\n", 0},
+		{"200 OK\r\nX-Large: " + strings.Repeat("x", 20<<10) + "\r\n\r\n", 0},
+	} {
 		r := testProxy(t, "http://proxy.example:8080", false)
 		done := make(chan struct{})
+		attempts := 0
 		r.dial = func(_ context.Context, network, addr string) (net.Conn, error) {
-			if network != "tcp" || addr != "proxy.example:8080" {
+			attempts++
+			if attempts != 1 || network != "tcp" || addr != "proxy.example:8080" {
 				t.Fatal(network, addr)
 			}
 			client, server := net.Pipe()
@@ -50,13 +64,16 @@ func TestProxy(t *testing.T) {
 					t.Errorf("%v %v", req, err)
 					return
 				}
-				io.WriteString(server, "HTTP/1.1 "+reply)
+				io.WriteString(server, "HTTP/1.1 "+tc.reply)
 				io.Copy(io.Discard, server)
 			}()
 			return client, nil
 		}
 		c, err := r.Dial(t.Context(), "Discord.COM")
-		if strings.HasSuffix(reply, "hello") {
+		if status := ProxyStatus(err); status != tc.status {
+			t.Fatalf("status %d, want %d", status, tc.status)
+		}
+		if strings.HasSuffix(tc.reply, "hello") {
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -65,8 +82,8 @@ func TestProxy(t *testing.T) {
 				t.Fatal(string(b), err)
 			}
 			c.Close()
-		} else if err != errProxy {
-			t.Fatal(err)
+		} else if !errors.Is(err, errProxy) || err.Error() != errProxy.Error() || ProxyStatus(fmt.Errorf("wrapped: %w", err)) != tc.status {
+			t.Fatal("proxy rejection not sanitized or lost while wrapping")
 		}
 		<-done
 	}

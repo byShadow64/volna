@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -28,14 +29,16 @@ var (
 )
 
 type entry struct {
-	ips     []netip.Addr
-	expires time.Time
+	ips          []netip.Addr
+	expires      time.Time
+	refreshAfter time.Time
 }
 
 type pending struct {
 	done    chan struct{}
 	cancel  context.CancelFunc
 	waiters int
+	refresh bool
 	ips     []netip.Addr
 	err     error
 }
@@ -94,15 +97,37 @@ func (r *Resolver) Dial(ctx context.Context, hostname string) (net.Conn, error) 
 	if proxy != nil {
 		return r.tunnel(ctx, proxy, req)
 	}
-	ips, err := r.resolve(ctx, host)
+	ips, canRefresh, err := r.resolve(ctx, host, nil)
 	if err != nil {
 		return nil, err
 	}
+	conn, err := r.race(ctx, host, ips, nil)
+	if err != errDial || !canRefresh {
+		return conn, err
+	}
+	// A site can move while a DNS answer is cached. Refresh at most once,
+	// through the same resolver and within the original connection budget.
+	fresh, _, err := r.resolve(ctx, host, ips)
+	if err != nil {
+		return nil, err
+	}
+	return r.race(ctx, host, fresh, ips)
+}
+
+func (r *Resolver) race(ctx context.Context, host string, ips, tried []netip.Addr) (net.Conn, error) {
 	// Also stagger candidates within a family: a single unresponsive IPv4
 	// endpoint should not block an IPv4-only site for the full dial timeout.
 	// Allow two attempts per connection and share the global dial budget.
 	results := make(chan attempt)
 	remaining := ips
+	if len(tried) != 0 {
+		// Keep the cached list immutable and leave its identity intact for
+		// prefer. Neither overlapping records nor a reordered answer warrant
+		// dialing the same address twice.
+		remaining = slices.DeleteFunc(slices.Clone(ips), func(ip netip.Addr) bool {
+			return slices.Contains(tried, ip)
+		})
+	}
 	active := 0
 	for ctx.Err() == nil {
 		if len(remaining) > 0 {
@@ -179,25 +204,30 @@ func (r *Resolver) prefer(host string, ips []netip.Addr, winner netip.Addr) {
 	r.cache[host] = cached
 }
 
-// Each browser tab may open several connections at once. Share the DNS query,
-// but cancel it promptly if all waiters have left.
-func (r *Resolver) resolve(ctx context.Context, host string) ([]netip.Addr, error) {
+// Share the DNS query, but cancel it promptly if all waiters have left.
+// Only a cache hit can trigger an early refresh. If another dial replaced
+// the failed entry first, use that newer answer or join its pending query.
+func (r *Resolver) resolve(ctx context.Context, host string, failed []netip.Addr) ([]netip.Addr, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	r.mu.Lock()
-	if cached, ok := r.cache[host]; ok && time.Now().Before(cached.expires) {
-		r.mu.Unlock()
-		return cached.ips, nil
+	now := time.Now()
+	if cached, ok := r.cache[host]; ok && now.Before(cached.expires) {
+		if len(failed) == 0 || &failed[0] != &cached.ips[0] {
+			r.mu.Unlock()
+			return cached.ips, !now.Before(cached.refreshAfter), nil
+		}
+		delete(r.cache, host)
 	}
 	p := r.flights[host]
 	if p == nil {
 		if len(r.flights) >= maxLookups {
 			r.mu.Unlock()
-			return nil, errDNS
+			return nil, false, errDNS
 		}
 		query, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		p = &pending{done: make(chan struct{}), cancel: cancel}
+		p = &pending{done: make(chan struct{}), cancel: cancel, refresh: len(failed) != 0}
 		r.flights[host] = p
 		go r.fill(query, host, p)
 	}
@@ -206,7 +236,7 @@ func (r *Resolver) resolve(ctx context.Context, host string) ([]netip.Addr, erro
 
 	select {
 	case <-p.done:
-		return p.ips, p.err
+		return p.ips, false, p.err
 	case <-ctx.Done():
 		r.mu.Lock()
 		p.waiters--
@@ -215,7 +245,7 @@ func (r *Resolver) resolve(ctx context.Context, host string) ([]netip.Addr, erro
 			p.cancel()
 		}
 		r.mu.Unlock()
-		return nil, ctx.Err()
+		return nil, false, ctx.Err()
 	}
 }
 
@@ -245,7 +275,13 @@ func (r *Resolver) fill(ctx context.Context, host string, p *pending) {
 			break
 		}
 	}
-	r.cache[host] = entry{ips, time.Now().Add(min(ttl, 2*time.Minute))}
+	now := time.Now()
+	cached := entry{ips: ips, expires: now.Add(min(ttl, 2*time.Minute))}
+	if p.refresh {
+		// Limit DNS traffic during an outage without extending the TTL.
+		cached.refreshAfter = now.Add(5 * time.Second)
+	}
+	r.cache[host] = cached
 }
 
 // WithLookup uses a caller-selected encrypted resolver with the usual public

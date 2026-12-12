@@ -20,6 +20,23 @@ var errProxy = errors.New("не удалось открыть HTTPS-соедин
 var errSecureProxy = errors.New("защищённый DNS несовместим с настроенным прокси. Выберите стандартный профиль")
 var proxyDomains = (profiles.Selection{Services: []string{"youtube", "discord"}}).Domains()
 
+// Keep only the numeric status. A proxy can put arbitrary data, including
+// credentials or local network details, in its reason phrase and headers.
+type connectStatus int
+
+func (connectStatus) Error() string { return errProxy.Error() }
+func (connectStatus) Unwrap() error { return errProxy }
+
+// ProxyStatus returns a rejected upstream CONNECT's HTTP status code or zero
+// for success, a transport error or an invalid response.
+func ProxyStatus(err error) int {
+	var status connectStatus
+	if errors.As(err, &status) {
+		return int(status)
+	}
+	return 0
+}
+
 // The upstream proxy resolves only service domains. Never retry a rejected
 // tunnel directly or send credentials from the environment.
 func (r *Resolver) tunnel(ctx context.Context, p *url.URL, req *http.Request) (net.Conn, error) {
@@ -83,7 +100,13 @@ func (r *Resolver) tunnel(ctx context.Context, p *url.URL, req *http.Request) (n
 	headers := &io.LimitedReader{R: c, N: 16 << 10}
 	reader := bufio.NewReader(headers)
 	resp, err := http.ReadResponse(reader, req)
-	if err != nil || resp.StatusCode != http.StatusOK || !stop() || c.SetDeadline(time.Time{}) != nil {
+	if err != nil || resp.StatusCode < 100 || resp.StatusCode > 599 {
+		return nil, errProxy
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, connectStatus(resp.StatusCode)
+	}
+	if !stop() || c.SetDeadline(time.Time{}) != nil {
 		return nil, errProxy
 	}
 	ok = true

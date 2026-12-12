@@ -29,3 +29,45 @@ func TestParallelSampleTimeouts(t *testing.T) {
 		}
 	})
 }
+
+// A failed provider in one run must not taint the next run. Check the
+// complete plan when all categories contend for the same worker pool.
+func TestRepeatedParallelSelection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		choices := make(map[string]string)
+		for _, category := range Categories {
+			choices[category.ID] = "auto"
+		}
+		for _, working := range providers {
+			var active, peak, calls atomic.Int32
+			plan, err := selectWith(t.Context(), choices, func(ctx context.Context, provider, host string) (time.Duration, bool) {
+				n := active.Add(1)
+				defer active.Add(-1)
+				calls.Add(1)
+				for old := peak.Load(); n > old; old = peak.Load() {
+					if peak.CompareAndSwap(old, n) {
+						break
+					}
+				}
+				if provider == working {
+					time.Sleep(40 * time.Millisecond)
+					return 40 * time.Millisecond, true
+				}
+				if provider == "quad9" {
+					// A result that arrives after the deadline must not win on latency.
+					<-ctx.Done()
+					return time.Millisecond, true
+				}
+				return time.Millisecond, false
+			})
+			if err != nil || len(plan) != len(Categories) || int(calls.Load()) != len(Categories)*len(providers)*2 || active.Load() != 0 || peak.Load() > maxConcurrent {
+				t.Fatal(plan, err, calls.Load(), peak.Load())
+			}
+			for _, category := range Categories {
+				if got := plan[category.ID]; got != (Result{Provider: working, Passed: 2, Total: 2, Ms: 40}) {
+					t.Errorf("%s: selected %+v, want %s", category.ID, got, working)
+				}
+			}
+		}
+	})
+}

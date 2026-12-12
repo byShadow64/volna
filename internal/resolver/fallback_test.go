@@ -136,3 +136,112 @@ func TestGoogleJSONDelayedAAAA(t *testing.T) {
 		}
 	})
 }
+
+func TestRefreshCooldownAndExpiry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := withoutProxy()
+		var lookups, attempts atomic.Int32
+		r.lookup = func(context.Context, string) ([]netip.Addr, time.Duration, error) {
+			ttl := time.Minute
+			if lookups.Add(1) == 3 {
+				ttl = time.Second
+			}
+			return []netip.Addr{netip.MustParseAddr("8.8.8.8")}, ttl, nil
+		}
+		r.dial = func(context.Context, string, string) (net.Conn, error) {
+			attempts.Add(1)
+			return nil, errDial
+		}
+		check := func(want int32) {
+			t.Helper()
+			before := attempts.Load()
+			_, err := r.Dial(t.Context(), "discord.com")
+			if err != errDial || lookups.Load() != want || attempts.Load() != before+1 {
+				t.Fatalf("err %v, queries %d, attempts this call %d", err, lookups.Load(), attempts.Load()-before)
+			}
+		}
+		check(1) // No extra DNS or TCP retry on a cold lookup.
+		for range 10 {
+			check(2) // One early refresh even when the answer is unchanged.
+		}
+		time.Sleep(5 * time.Second)
+		check(3)
+		time.Sleep(time.Second)
+		check(4) // The shorter DNS TTL always wins over the cooldown.
+	})
+}
+
+func TestConcurrentRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := withoutProxy()
+		const host = "discord.com"
+		r.cache[host] = entry{ips: []netip.Addr{netip.MustParseAddr("8.8.8.8")}, expires: time.Now().Add(time.Minute)}
+		var queries atomic.Int32
+		releaseDial, releaseLookup := make(chan struct{}), make(chan struct{})
+		r.dial = func(_ context.Context, _, addr string) (net.Conn, error) {
+			if addr == "8.8.8.8:443" {
+				<-releaseDial
+				return nil, errDial
+			}
+			return connectedPipe()
+		}
+		r.lookup = func(ctx context.Context, _ string) ([]netip.Addr, time.Duration, error) {
+			queries.Add(1)
+			select {
+			case <-ctx.Done():
+				return nil, 0, ctx.Err()
+			case <-releaseLookup:
+				return []netip.Addr{netip.MustParseAddr("1.1.1.1")}, time.Minute, nil
+			}
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		dial := func(ctx context.Context) error {
+			conn, err := r.Dial(ctx, host)
+			if conn != nil {
+				conn.Close()
+			}
+			return err
+		}
+		a, b := make(chan error, 1), make(chan error, 1)
+		go func() { a <- dial(ctx) }()
+		go func() { b <- dial(t.Context()) }()
+		synctest.Wait()
+		close(releaseDial)
+		synctest.Wait()
+		cancel()
+		if err := <-a; err != context.Canceled {
+			t.Fatal("canceled refresh", err)
+		}
+		close(releaseLookup)
+		if err := <-b; err != nil || queries.Load() != 1 {
+			t.Fatal("shared refresh", err, queries.Load())
+		}
+	})
+}
+
+func TestRefreshKeepsCallerDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := withoutProxy()
+		const host = "discord.com"
+		r.cache[host] = entry{ips: []netip.Addr{netip.MustParseAddr("8.8.8.8")}, expires: time.Now().Add(time.Minute)}
+		r.dial = func(context.Context, string, string) (net.Conn, error) {
+			time.Sleep(700 * time.Millisecond)
+			return nil, errDial
+		}
+		stopped := make(chan struct{})
+		r.lookup = func(ctx context.Context, _ string) ([]netip.Addr, time.Duration, error) {
+			<-ctx.Done()
+			close(stopped)
+			return nil, 0, ctx.Err()
+		}
+		start := time.Now()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		_, err := r.Dial(ctx, host)
+		<-stopped
+		if err != context.DeadlineExceeded || time.Since(start) != time.Second {
+			t.Fatalf("err %v, elapsed %s", err, time.Since(start))
+		}
+	})
+}

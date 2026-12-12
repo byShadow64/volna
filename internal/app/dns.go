@@ -41,7 +41,10 @@ func (c *Controller) applyDNS(plan catalog.Plan, scope string) error {
 		return err
 	}
 	c.disableDNS = off
-	c.update(func(s *State) { s.DNS = plan; s.Scope = scope })
+	c.update(func(s *State) {
+		s.DNS, s.Scope = plan, scope
+		s.clearResults()
+	})
 	return nil
 }
 
@@ -51,7 +54,10 @@ func (c *Controller) stopDNS() error {
 			return err
 		}
 		c.disableDNS = nil
-		c.update(func(s *State) { s.DNS = nil; s.Scope = "" })
+		c.update(func(s *State) {
+			s.DNS, s.Scope = nil, ""
+			s.clearResults()
+		})
 	}
 	return nil
 }

@@ -293,7 +293,8 @@ func TestDialErrorAndCapacity(t *testing.T) {
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodConnect, "WWW.YOUTUBE.COM:443", nil))
 		return w
 	}
-	if w := call(); w.Code != http.StatusBadGateway || strings.Contains(w.Body.String(), "private") || len(h.slots) != 0 {
+	if w := call(); w.Code != http.StatusBadGateway || w.Header().Get("X-Volna-Proxy-Status") != "" ||
+		strings.Contains(w.Body.String(), "private") || len(h.slots) != 0 {
 		t.Fatalf("failed dial: %d %q, slots %d", w.Code, w.Body, len(h.slots))
 	}
 	for range cap(h.slots) {

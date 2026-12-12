@@ -2,7 +2,11 @@
 // joint measurement can confirm an improvement over the original setup.
 package tune
 
-import "github.com/byShadow64/volna/internal/probe"
+import (
+	"slices"
+
+	"github.com/byShadow64/volna/internal/probe"
+)
 
 // Choose returns a candidate index, or -1 to keep the baseline. Reports may
 // contain other services because each candidate is measured only once.
@@ -22,13 +26,20 @@ func Choose(baseline probe.Report, candidates []probe.Report, service string) in
 // Confirm requires a real gain for at least one requested service. Any
 // regression or missing measurement across the selected set vetoes it.
 func Confirm(candidate, baseline probe.Report, services []string) bool {
+	return ConfirmChanged(candidate, baseline, services, services)
+}
+
+// ConfirmChanged guards every selected service but credits gains only to
+// routes that actually changed. A recovering direct connection must not
+// accidentally justify switching an unrelated service to a new profile.
+func ConfirmChanged(candidate, baseline probe.Report, services, changed []string) bool {
 	improved := false
 	for _, service := range services {
 		s, safe := assess(hosts(baseline, service), hosts(candidate, service))
 		if !safe {
 			return false
 		}
-		improved = improved || s.gain
+		improved = improved || (s.gain && slices.Contains(changed, service))
 	}
 	return improved
 }
@@ -38,12 +49,38 @@ type measurement struct {
 	rate, median, tail int // Successful requests in percent, times in ms.
 }
 
+// Complete distinguishes a finished run with no working hosts from an
+// interrupted or malformed run. A shorter sample must not count as a win.
+func Complete(r probe.Report, services []string, rounds int) bool {
+	if len(services) == 0 || len(r.Results) == 0 || rounds < 1 || rounds > 5 {
+		return false
+	}
+	if r.Results[0].Attempts == 0 {
+		rounds = 0 // Legacy data must be consistent across the entire report.
+	}
+	for _, row := range r.Results {
+		if !slices.Contains(services, row.Service) || row.Attempts != rounds {
+			return false
+		}
+	}
+	for _, id := range services {
+		if len(hosts(r, id)) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
 func hosts(r probe.Report, service string) map[string]measurement {
-	if service == "" || (r.Total != 0 && r.Total != len(r.Results)) {
+	if service == "" || r.Total != len(r.Results) {
 		return nil
 	}
 	out := make(map[string]measurement)
+	passed := 0
 	for _, row := range r.Results {
+		if row.OK {
+			passed++
+		}
 		if row.Service != service {
 			continue
 		}
@@ -55,19 +92,23 @@ func hosts(r probe.Report, service string) map[string]measurement {
 			row.Attempts = 1
 			if row.OK {
 				row.Successes = 1
+				if row.TailMs == 0 {
+					row.TailMs = row.Ms
+				}
 			}
 		}
 		if row.Attempts < 1 || row.Attempts > 5 || row.Successes < 0 || row.Successes > row.Attempts ||
-			row.OK != (row.Successes > row.Attempts/2) || row.TailMs < 0 || row.Ms < 0 {
+			row.OK != (row.Successes > row.Attempts/2) || (row.OK && row.Problem != "") || row.TailMs < 0 || row.Ms < 0 ||
+			(row.Successes > 0) != (row.TailMs > 0) {
 			return nil
-		}
-		if row.TailMs == 0 {
-			row.TailMs = row.Ms
 		}
 		if row.OK && (row.Ms == 0 || row.TailMs < row.Ms) {
 			return nil
 		}
 		out[row.Host] = measurement{row.OK, 100 * row.Successes / row.Attempts, row.Ms, row.TailMs}
+	}
+	if passed != r.Passed {
+		return nil
 	}
 	return out
 }

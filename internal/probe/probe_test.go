@@ -61,7 +61,7 @@ func TestRunLimitsRoundsAndAggregatesByHost(t *testing.T) {
 		!strings.Contains(first.Detail, "4 из 5") || second.OK || !strings.Contains(second.Detail, "HTTP 302") {
 		t.Fatalf("%+v", report)
 	}
-	if first.Attempts != 5 || first.Successes != 4 || first.TailMs < first.Ms ||
+	if first.Problem != "" || second.Problem != "http_302" || first.Attempts != 5 || first.Successes != 4 || first.TailMs < first.Ms ||
 		second.Attempts != 5 || second.Successes != 1 || second.TailMs < 1 {
 		t.Fatalf("%+v", report)
 	}
@@ -82,13 +82,14 @@ func TestRunRejectsEmptyOrInvalidContent(t *testing.T) {
 }
 
 func TestRunBoundsRead(t *testing.T) {
-	body := strings.NewReader(strings.Repeat("x", 2048))
+	const start = "<!doctype html><html><head><script>"
+	body := strings.NewReader(start + strings.Repeat("x", 2048-len(start)))
 	client := &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
 		resp := response(200, "text/html", "")
 		resp.Body = io.NopCloser(body)
 		return resp, nil
 	})}
-	if problem := check(t.Context(), client, targets[0]); problem != "" || body.Len() != 2048-512 {
+	if problem := check(t.Context(), client, targets[0]); problem.code != "" || body.Len() != 2048-512 {
 		t.Fatalf("remaining %d, problem %q", body.Len(), problem)
 	}
 }
@@ -112,7 +113,7 @@ func TestErrorsDoNotDiscloseNetworkDetails(t *testing.T) {
 		context.DeadlineExceeded:                                     "Время ожидания истекло",
 		errors.New("secret"):                                         "Ошибка соединения",
 	} {
-		if got := describe(err); got != want {
+		if got := describe(err).text; got != want {
 			t.Errorf("got %q, want %q", got, want)
 		}
 	}
@@ -157,5 +158,27 @@ func TestBetter(t *testing.T) {
 	}
 	if Better(fixture(100), fixture(149)) || Better(fixture(0), fixture(0)) {
 		t.Fatal("insignificant gain or all-failed comparison accepted")
+	}
+}
+
+func TestManualComparisonRequiresStableResponses(t *testing.T) {
+	base := fixture(400, 200)
+	base.Results[0].Successes, base.Results[0].Attempts, base.Results[0].TailMs = 3, 3, 500
+	for _, tc := range []struct {
+		successes, attempts, tail int
+		want                      bool
+	}{
+		{3, 3, 400, true},
+		{2, 3, 400, false},
+		{4, 5, 400, false},
+		{3, 3, 625, true},
+		{3, 3, 626, false},
+	} {
+		candidate := fixture(100, 200)
+		row := &candidate.Results[0]
+		row.Successes, row.Attempts, row.TailMs = tc.successes, tc.attempts, tc.tail
+		if got := Better(candidate, base); got != tc.want {
+			t.Errorf("candidate %+v: got %v, want %v", row, got, tc.want)
+		}
 	}
 }

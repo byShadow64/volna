@@ -84,6 +84,7 @@ namespace Volna
         public bool ok { get; set; }
         public int ms { get; set; }
         public string detail { get; set; }
+        public string problem { get; set; }
         public int attempts { get; set; }
         public int successes { get; set; }
         public int tailMs { get; set; }

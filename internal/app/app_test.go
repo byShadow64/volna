@@ -347,11 +347,16 @@ func TestInstallAndDiagnostics(t *testing.T) {
 				return nil
 			}
 		},
-		Probe: func(_ context.Context, _ []string, rounds int) probe.Report {
+		Probe: func(_ context.Context, services []string, rounds int) probe.Report {
 			if rounds != 1 {
 				t.Errorf("diagnostic rounds %d", rounds)
 			}
-			return sample(200, 100)
+			r := sample(200, 100)
+			if slices.Equal(services, []string{"discord"}) {
+				r.Results[0].Service, r.Results[0].Host = "discord", "discord.com"
+				r.Results[1].Service, r.Results[1].Host = "discord", "cdn.discordapp.com"
+			}
+			return r
 		},
 	})
 	for _, req := range []Request{request("start"), request("compare"), request("bogus"), {Action: "check"}} {
@@ -379,7 +384,8 @@ func TestInstallAndDiagnostics(t *testing.T) {
 	begin(t, c, request("check"))
 	s := finish(t, c)
 	requireOriginal(t, s)
-	if s.Error != "" || len(s.Measurements) != 1 || s.Measurements[0].Profile != "reverse" || len(e.launches) != 1 {
+	if s.Error != "" || len(s.Measurements) != 1 || s.Measurements[0].Profile != "reverse" ||
+		!slices.Equal(s.Tested, s.Active.Services) || len(e.launches) != 1 {
 		t.Fatalf("active diagnostics: %+v", s)
 	}
 }

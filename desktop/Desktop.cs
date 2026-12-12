@@ -131,6 +131,7 @@ namespace Volna
             plan = initial.routes != null ? initial : state.plan;
             SelectServices(initial.services);
             Choose(IsBrowser(initial.profile), initial.profile);
+            WatchNetwork();
             Enable("Pages", true);
             Schedule();
         }
@@ -176,6 +177,7 @@ namespace Volna
             if (action != "state")
             {
                 error = "";
+                BeginObservation(action);
                 pending = true;
                 if (action == "tune") tuning = true;
                 Render();
@@ -192,6 +194,11 @@ namespace Volna
                     tuning = false;
                 }
                 pending = false;
+                if (!Busy && CompleteObservation())
+                {
+                    await Exchange("check");
+                    return;
+                }
                 if (!Busy && tuning)
                 {
                     tuning = false;
@@ -226,6 +233,7 @@ namespace Volna
                 "Отдельные окна браузера закройте вручную.", "Волна", MessageBoxButton.YesNo,
                 MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
             closing = true;
+            StopWatchingNetwork();
             timer.Stop();
             Enable("Root", false);
             Window.Title = "Волна · Завершение работы…";

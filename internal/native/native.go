@@ -4,7 +4,6 @@ package native
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/binary"
@@ -16,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +41,7 @@ type Hub struct {
 	dns          catalog.Plan
 	dnsDialers   map[string]dialer
 	active       map[*lease]context.CancelFunc
+	tunnels      sync.WaitGroup
 	routes       routingTable
 }
 
@@ -90,7 +91,11 @@ func (h *Hub) shutdown() {
 
 func (h *Hub) Close() error {
 	h.shutdown()
-	return h.server.Close()
+	err := h.server.Close()
+	// http.Server.Close does not wait for hijacked CONNECT sockets. No new
+	// tunnel can be registered after shutdown has cleared both routing modes.
+	h.tunnels.Wait()
+	return err
 }
 
 func (h *Hub) Start(sel profiles.Selection) (*Session, error) {
@@ -216,6 +221,9 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	stopDial()
 	cancel()
 	if err != nil {
+		if status := resolver.ProxyStatus(err); status != 0 {
+			w.Header().Set("X-Volna-Proxy-Status", strconv.Itoa(status))
+		}
 		http.Error(w, "unavailable", 502)
 		return
 	}
@@ -246,48 +254,71 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		relay(upstream, buf.Reader)
-		if tcp, ok := upstream.(*net.TCPConn); ok {
-			tcp.CloseWrite()
-		} else {
+		_, err := relay(upstream, buf.Reader)
+		tcp, ok := upstream.(*net.TCPConn)
+		if err != nil || !ok || tcp.CloseWrite() != nil {
 			upstream.Close()
+			return
 		}
-		upstream.SetReadDeadline(time.Now().Add(5 * time.Second))
+		// Interrupt the normal read to enter idle-bounded response draining.
+		tcp.SetReadDeadline(time.Now())
 	}()
-	relay(client, upstream)
+	relayResponse(client, upstream)
 	client.Close()
 	upstream.Close()
 	<-done
 }
 
-// Parse only the first unencrypted handshake with Go's TLS parser. It is
-// disconnected from the wire and aborted before any key exchange. The actual
-// secure connection remains end-to-end between browser and destination.
+// Inspect only the first unencrypted handshake. Go's TLS parser cannot write
+// to the network and stops before key exchange. The browser and destination
+// establish their own end-to-end secure connection.
 type helloReader struct {
 	net.Conn
-	*bytes.Reader
+	src     *bufio.Reader
+	raw     []byte
+	offset  int
+	records int
 }
 
-func (r helloReader) Read(b []byte) (int, error) { return r.Reader.Read(b) }
-func (helloReader) Write([]byte) (int, error)    { return 0, io.ErrClosedPipe }
+// Feed crypto/tls one record at a time. Stop as soon as the parser reaches a
+// complete ClientHello, even if later records are already buffered by HTTP.
+func (r *helloReader) Read(dst []byte) (int, error) {
+	const maxRecords = 32
+	const maxBytes = (64 << 10) + 4 + 5*maxRecords
+	if len(dst) == 0 {
+		return 0, nil
+	}
+	if r.offset == len(r.raw) {
+		if r.records >= maxRecords {
+			return 0, errors.New("too many handshake records")
+		}
+		var header [5]byte
+		if _, err := io.ReadFull(r.src, header[:]); err != nil {
+			return 0, err
+		}
+		n := int(binary.BigEndian.Uint16(header[3:]))
+		if header[0] != 22 || header[1] != 3 || n == 0 || n > 16384 || len(r.raw)+5+n > maxBytes {
+			return 0, errors.New("invalid handshake")
+		}
+		r.raw = slices.Grow(r.raw, 5+n)
+		r.raw = append(r.raw, header[:]...)
+		r.raw = r.raw[:len(r.raw)+n]
+		if _, err := io.ReadFull(r.src, r.raw[len(r.raw)-n:]); err != nil {
+			return 0, err
+		}
+		r.records++
+	}
+	n := copy(dst, r.raw[r.offset:])
+	r.offset += n
+	return n, nil
+}
+
+func (*helloReader) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 
 func forwardHello(r *bufio.Reader, w io.Writer, host string, split bool) error {
-	var header [5]byte
-	if _, err := io.ReadFull(r, header[:]); err != nil {
-		return err
-	}
-	n := int(binary.BigEndian.Uint16(header[3:]))
-	if header[0] != 22 || header[1] != 3 || n < 6 || n > 16384 {
-		return errors.New("invalid handshake")
-	}
-	raw := make([]byte, n+len(header))
-	copy(raw, header[:])
-	payload := raw[len(header):]
-	if _, err := io.ReadFull(r, payload); err != nil {
-		return err
-	}
+	hello := &helloReader{src: r}
 	matched := false
-	inspect := tls.Server(helloReader{Reader: bytes.NewReader(raw)}, &tls.Config{
+	inspect := tls.Server(hello, &tls.Config{
 		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 			matched = strings.EqualFold(hello.ServerName, host)
 			return nil, io.EOF
@@ -297,11 +328,12 @@ func forwardHello(r *bufio.Reader, w io.Writer, host string, split bool) error {
 	if !matched {
 		return errors.New("unexpected server name")
 	}
-	if !split {
-		// DNS-only routing preserves the browser's original TLS records.
-		_, err := w.Write(raw)
+	if !split || hello.records > 1 {
+		// Preserve DNS-only traffic and already fragmented ClientHellos.
+		_, err := w.Write(hello.raw)
 		return err
 	}
+	header, payload := hello.raw[:5], hello.raw[5:]
 	// RFC 8446 section 5.1 permits handshake messages to span records.
 	// Reframe the same ClientHello bytes. No local certificates or MITM.
 	for _, part := range [][]byte{payload[:4], payload[4:]} {
