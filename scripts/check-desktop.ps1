@@ -183,6 +183,14 @@ try {
         Wait-UiCondition { (Get-UiElement 'DnsPort').IsEnabled } 'the local TCP and UDP port test'
         if ((Get-UiElement 'Message').Text -notmatch 'TCP.*UDP.*127[.]0[.]0[.]1' -or
             (Get-UiElement 'DnsOff').IsEnabled) { throw 'Incorrect port check output or accidental DNS activation.' }
+        Invoke-UiButton 'OverviewTab'
+        if ((Get-UiElement 'Message').Text -match 'TCP.*UDP.*127[.]0[.]0[.]1') {
+            throw 'Port diagnostics leaked into the overview.'
+        }
+        Invoke-UiButton 'DnsTab'
+        if ((Get-UiElement 'Message').Text -notmatch 'TCP.*UDP.*127[.]0[.]0[.]1') {
+            throw 'Lost the latest DNS port test on navigation.'
+        }
         Write-Host 'Port test opened TCP and UDP without changing Windows DNS.'
     }
     if ($env:VOLNA_TEST_DNS_PING -eq '1') {

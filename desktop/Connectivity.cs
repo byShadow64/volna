@@ -14,6 +14,7 @@ namespace Volna
         private int addressVersion, networkVersion, observationVersion;
         private bool networkChanged, outdatedReference, watchingNetwork, observationCancelled;
         private string completedCheckMessage;
+        private bool dnsFeedback;
         private Report lastCheck;
 
         private void WatchNetwork()
@@ -75,6 +76,7 @@ namespace Volna
             }
             observationCancelled = false;
             completedCheckMessage = null;
+            dnsFeedback = action == "dns-port" || action == "dns-ping" || action == "dns-test";
             if (action == "dns-ping") pingCancelled = false;
             observation = action;
             observationVersion = networkVersion;

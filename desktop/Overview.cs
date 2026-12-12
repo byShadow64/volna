@@ -38,8 +38,8 @@ namespace Volna
 
         private string Describe(Selection s) => s.routes == null
             ? NameOf(s.profile) + "   ·   " + String.Join(English.T(" и "), s.services.Select(Label))
-            : String.Join("     /     ", s.services.Select(id => Label(id) + " · " +
-                (s.routes[id] == "direct" ? English.T("напрямую") : NameOf(s.routes[id]))));
+            : String.Join("   /   ", s.services.Select(id => (Label(id) + " · " +
+                (s.routes[id] == "direct" ? English.T("напрямую") : NameOf(s.routes[id]))).Replace(' ', '\u00a0')));
 
         private void ChangeMode(bool useBrowser)
         {
@@ -159,7 +159,7 @@ namespace Volna
             string message = !String.IsNullOrEmpty(problem) ? problem : !String.IsNullOrEmpty(state.progress) ? state.progress :
                 page == "Overview" && !valid ? English.T("Выберите хотя бы один сервис.") :
                 page == "Overview" && changed && apply ? English.T("Нажмите «Применить» в разделе «Подключение», чтобы сменить настройки.") :
-                state.message == completedCheckMessage ? "" : state.message;
+                state.message == completedCheckMessage || (dnsFeedback && page != "Dns") ? "" : state.message;
             if (networkChanged && page == "Overview" && !Busy && String.IsNullOrEmpty(problem))
                 message = English.T("Изменилось сетевое подключение. Нажмите «Проверить сейчас», чтобы обновить результаты.");
             Notice(message, !String.IsNullOrEmpty(problem), Busy);

@@ -1,10 +1,14 @@
-# Use the dialog factory directly. No download or installation handler runs.
-function Test-UpdateDismissal([string]$Version) {
+# Open the prompt through the actual button. Always dismiss it before any
+# download, shutdown or installation can be approved.
+function Test-UpdateDismissal([string]$Version, [string]$Source) {
     Add-Type -AssemblyName UIAutomationProvider
-    $dialog = $type.GetMethod('CreateUpdateDialog', $flags).Invoke($desktop, @($Version))
     $probe = @{ Sent = $false; Timeout = $false; Error = $null; Image = $null }
     $dismiss = [Action]{
+        $dialog = $window.OwnedWindows | Where-Object { $_.IsVisible } | Select-Object -First 1
         try {
+            if ($null -eq $dialog -or -not $dialog.FindName('Question').Text.Contains($Version)) {
+                throw "No update prompt for version $Version from $Source."
+            }
             $dialog.UpdateLayout()
             $button = $dialog.FindName('Dismiss')
             if (-not $button.IsCancel -or -not $dialog.FindName('StopAndExit').IsVisible -or
@@ -20,18 +24,23 @@ function Test-UpdateDismissal([string]$Version) {
             $probe.Sent = $true
         } catch {
             $probe.Error = $_
-            $dialog.Close()
+            if ($null -ne $dialog) { $dialog.Close() }
         }
     }
     $watchdog = [System.Windows.Threading.DispatcherTimer]::new()
     $watchdog.Interval = [TimeSpan]::FromSeconds(5)
-    $watchdog.add_Tick({ $watchdog.Stop(); $probe.Timeout = $true; $dialog.Close() })
-    $null = $dialog.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Background, $dismiss)
+    $watchdog.add_Tick({
+        $watchdog.Stop()
+        $probe.Timeout = $true
+        foreach ($child in @($window.OwnedWindows)) { $child.Close() }
+    })
+    $null = $window.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Background, $dismiss)
     $watchdog.Start()
-    try { $approved = $dialog.ShowDialog() } finally { $watchdog.Stop() }
+    try { Invoke-UiButton $Source } finally { $watchdog.Stop() }
     if ($probe.Error) { throw $probe.Error }
-    if ($approved -or -not $probe.Sent -or $probe.Timeout) { throw 'Could not dismiss the update prompt.' }
-    Save-IntroPng $probe.Image (Join-Path $outputDir 'update-dialog.png')
+    if (-not $probe.Sent -or $probe.Timeout -or -not $window.IsVisible) { throw 'Could not dismiss the update prompt.' }
+    $file = if ($Source -eq 'HeaderUpdate') { 'update-dialog-dark.png' } else { 'update-dialog.png' }
+    Save-IntroPng $probe.Image (Join-Path $outputDir $file)
 }
 
 function Test-UpdateUI {
@@ -119,7 +128,9 @@ function Test-UpdateUI {
         Assert-UpdateMarker
         Invoke-UiButton 'OverviewTab'
         Invoke-UiButton 'Theme'
+        Wait-UiCondition { (Get-UiElement 'DownloadRate').Text -match '[0-9]' } 'traffic under update header'
         Save-UiView 'update-header'
+        Test-UpdateDismissal $version 'HeaderUpdate'
         Assert-UiButton 'HeaderUpdate'
         Assert-UpdateMarker
         Invoke-UiButton 'Theme'
@@ -136,7 +147,7 @@ function Test-UpdateUI {
         Save-UiView 'update-en'
         Assert-UpdateMarker
         Set-UiLanguage $false
-        Test-UpdateDismissal $version
+        Test-UpdateDismissal $version 'UpdateNow'
         # Never click CheckUpdate unless it is bound to the mock cancellation.
         if ($check.Content -cne $cancelRu -or $null -ne $fields.updateRequest.GetValue($desktop) -or
             -not [object]::ReferenceEquals($fields.pendingUpdate.GetValue($desktop), $package)) {

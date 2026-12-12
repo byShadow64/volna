@@ -71,9 +71,18 @@ namespace Volna
             {
                 var details = new StackPanel();
                 foreach (var r in report.results) details.Children.Add(ResultRow(r.host, r));
-                var summary = new TextBlock { Text = NameOf(report.profile) + "     " + Score(report),
-                    FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
-                summary.SetResourceReference(TextBlock.ForegroundProperty, report.profile == state.best ? "Good" : "Ink");
+                // Keep latency and unit together even if the profile name wraps.
+                var summary = new DockPanel();
+                var score = new TextBlock { Text = Score(report), VerticalAlignment = VerticalAlignment.Center,
+                    FontWeight = FontWeights.SemiBold, Margin = new Thickness(8,0,0,0) };
+                DockPanel.SetDock(score, Dock.Right);
+                var title = new TextBlock { Text = NameOf(report.profile), FontWeight = FontWeights.SemiBold,
+                    TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+                foreach (var item in new[] { score, title })
+                {
+                    item.SetResourceReference(TextBlock.ForegroundProperty, report.profile == state.best ? "Good" : "Ink");
+                    summary.Children.Add(item);
+                }
                 var expander = new Expander { Header = summary, Content = details, Tag = report.profile,
                     IsExpanded = expanded.Contains(report.profile), Padding = new Thickness(0,8,0,8),
                     BorderThickness = new Thickness(0,0,0,1), HorizontalContentAlignment = HorizontalAlignment.Stretch };
@@ -103,7 +112,7 @@ namespace Volna
             }
         }
 
-        private string Score(Report m) => m.passed + English.T(" из ") + m.total + (m.passed > 0 ? "   ·   " + m.medianMs + English.T(" мс") : "");
+        private string Score(Report m) => m.passed + English.T(" из ") + m.total + (m.passed > 0 ? "  ·  " + m.medianMs + English.T(" мс") : "");
 
         private string ServiceScore(Report m, string id)
         {
