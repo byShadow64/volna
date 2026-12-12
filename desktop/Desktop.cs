@@ -40,6 +40,9 @@ namespace Volna
                 English.LoadPreference();
                 var app = new Application();
                 var ui = new Desktop { startInTray = args.Length == 1 && args[0] == "--startup" };
+                ui.initialOffer = ReadOfferArgument(args);
+                if (!Preference("LightTheme")) ui.ToggleTheme();
+                ui.On("Theme", () => Remember("LightTheme", !ui.dark));
                 app.MainWindow = ui.Window;
                 app.ShutdownMode = ShutdownMode.OnMainWindowClose;
                 app.Startup += async (_, e) => await ui.LaunchAsync();
@@ -61,8 +64,7 @@ namespace Volna
             MarkLanguage();
             On("Russian", async () => await SetLanguage(false, true));
             On("EnglishUI", async () => await SetLanguage(true, true));
-            Window.Width = Math.Min(Window.Width, SystemParameters.WorkArea.Width);
-            Window.Height = Math.Min(Window.Height, SystemParameters.WorkArea.Height);
+            FitWorkspace();
             Window.Closing += Closing;
             timer.Tick += async (_, args) => await Exchange("state");
             Text("Version", "v" + BuildInfo.Version);
@@ -79,6 +81,7 @@ namespace Volna
             On("Power", Power);
             On("ApplyProfile", () => _ = Exchange(browser || state.ready ? "start" : "install"));
             On("CopyPac", CopyPac);
+            On("CopyProblem", CopyProblem);
             On("Export", SaveReport);
             On("Recommend", ApplyRecommended);
             On("DnsBrowser", () => SetScope(false));

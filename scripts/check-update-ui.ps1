@@ -1,0 +1,167 @@
+# Use the dialog factory directly. No download or installation handler runs.
+function Test-UpdateDismissal([string]$Version) {
+    Add-Type -AssemblyName UIAutomationProvider
+    $dialog = $type.GetMethod('CreateUpdateDialog', $flags).Invoke($desktop, @($Version))
+    $probe = @{ Sent = $false; Timeout = $false; Error = $null; Image = $null }
+    $dismiss = [Action]{
+        try {
+            $dialog.UpdateLayout()
+            $button = $dialog.FindName('Dismiss')
+            if (-not $button.IsCancel -or -not $dialog.FindName('StopAndExit').IsVisible -or
+                -not $dialog.FindName('SendToTray').IsVisible) { throw 'Unexpected update dialog controls.' }
+            $root = $dialog.FindName('DialogRoot')
+            $probe.Image = [System.Windows.Media.Imaging.RenderTargetBitmap]::new(
+                [Math]::Ceiling($root.ActualWidth), [Math]::Ceiling($root.ActualHeight),
+                96, 96, [System.Windows.Media.PixelFormats]::Pbgra32)
+            $probe.Image.Render($root)
+            # RaiseEvent(Click) alone would skip Button.OnClick's IsCancel logic.
+            $peer = [System.Windows.Automation.Peers.UIElementAutomationPeer]::CreatePeerForElement($button)
+            [System.Windows.Automation.Provider.IInvokeProvider].GetMethod('Invoke').Invoke($peer, $null)
+            $probe.Sent = $true
+        } catch {
+            $probe.Error = $_
+            $dialog.Close()
+        }
+    }
+    $watchdog = [System.Windows.Threading.DispatcherTimer]::new()
+    $watchdog.Interval = [TimeSpan]::FromSeconds(5)
+    $watchdog.add_Tick({ $watchdog.Stop(); $probe.Timeout = $true; $dialog.Close() })
+    $null = $dialog.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Background, $dismiss)
+    $watchdog.Start()
+    try { $approved = $dialog.ShowDialog() } finally { $watchdog.Stop() }
+    if ($probe.Error) { throw $probe.Error }
+    if ($approved -or -not $probe.Sent -or $probe.Timeout) { throw 'Could not dismiss the update prompt.' }
+    Save-IntroPng $probe.Image (Join-Path $outputDir 'update-dialog.png')
+}
+
+function Test-UpdateUI {
+    # Resolve the desktop broker without calling ShellExecute or starting anything.
+    $static = [Reflection.BindingFlags]'Static,NonPublic'
+    if (Get-Process explorer -ErrorAction SilentlyContinue) {
+        $shell = $type.GetMethod('DesktopShell', $static).Invoke($null, $null)
+        if ($null -eq $shell) { throw 'Explorer did not provide a desktop shell.' }
+        Write-Host 'Explorer desktop shell available for standard-user updates.'
+    }
+    $fields = @{}
+    foreach ($name in 'updateRestricted', 'manualOffer', 'pendingUpdate', 'updateRequest') {
+        $fields[$name] = $type.GetField($name, $flags)
+    }
+    $refresh = $type.GetMethod('RefreshUpdateLabel', $flags)
+    $updateTimer = $type.GetField('updateTimer', $flags).GetValue($desktop)
+    # A previous request owns its cancellation source until its callback runs.
+    Wait-UiCondition { $null -eq $fields.updateRequest.GetValue($desktop) } 'an existing update request'
+    $saved = @{}
+    foreach ($name in $fields.Keys) { $saved[$name] = $fields[$name].GetValue($desktop) }
+    $timerEnabled = $updateTimer.IsEnabled
+    $interval = $updateTimer.Interval
+    $status = Get-UiElement 'UpdateStatus'
+    $originalText = $status.Text
+    $rights = Get-UiElement 'Rights'
+    $rightsVisibility = $rights.Visibility
+    $tab = Get-UiElement 'HelpTab'
+    $dot = Get-UiElement 'UpdateDot'
+    $header = Get-UiElement 'HeaderUpdate'
+    $badge = Get-UiElement 'VersionBadge'
+    $check = Get-UiElement 'CheckUpdate'
+    $now = Get-UiElement 'UpdateNow'
+    $updateRu = [Regex]::Unescape('\u041e\u0431\u043d\u043e\u0432\u0438\u0442\u044c')
+    $cancelRu = [Regex]::Unescape('\u041e\u0442\u043c\u0435\u043d\u0438\u0442\u044c')
+    $checkRu = [Regex]::Unescape('\u041f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c')
+    $version = '0.2.5'
+    $package = [Activator]::CreateInstance($assembly.GetType('Volna.UpdatePayload', $true), $true)
+    $package.Version = $version
+
+    function Set-UpdatePreview([bool]$Restricted, $Offer, $Payload) {
+        $fields.updateRestricted.SetValue($desktop, $Restricted)
+        $fields.manualOffer.SetValue($desktop, $Offer)
+        $fields.pendingUpdate.SetValue($desktop, $Payload)
+        $fields.updateRequest.SetValue($desktop, $null)
+        # The rights icon normally receives its value only at startup.
+        $rights.Visibility = if ($Restricted) { 'Visible' } else { 'Collapsed' }
+        $refresh.Invoke($desktop, $null)
+        Invoke-UiEvents
+        $window.UpdateLayout()
+    }
+
+    function Assert-UpdateMarker {
+        $icon = Get-UiElement 'HelpIcon'
+        $ring = $dot.TransformToVisual($tab).TransformBounds([System.Windows.Rect]::new($dot.RenderSize))
+        $glyph = $icon.TransformToVisual($tab).TransformBounds([System.Windows.Rect]::new($icon.RenderSize))
+        if (-not $dot.IsVisible -or -not $icon.IsVisible -or
+            $ring.Width -lt 10.5 -or $ring.Width -gt 12.5 -or [Math]::Abs($ring.Width - $ring.Height) -gt 0.5 -or
+            -not ([System.Windows.Rect]::new($tab.RenderSize)).Contains($ring) -or
+            ($ring.Left + $ring.Right) -le ($glyph.Left + $glyph.Right) -or
+            ($ring.Top + $ring.Bottom) -ge ($glyph.Top + $glyph.Bottom)) {
+            throw "Update marker is missing or misaligned. Button=$($tab.RenderSize), marker=$ring, icon=$glyph."
+        }
+    }
+
+    $updateTimer.Stop()
+    try {
+        Set-UpdatePreview $true $null $null
+        if ($dot.IsVisible -or $header.IsVisible -or -not $badge.IsVisible) { throw 'Unexpected idle update notice.' }
+        $origin = $tab.TranslatePoint([System.Windows.Point]::new(0,0), $window)
+        Set-UpdatePreview $true $version $null
+        Assert-UiButton 'HeaderUpdate'
+        Assert-UpdateMarker
+        $position = $tab.TranslatePoint([System.Windows.Point]::new(0,0), $window)
+        if ([Math]::Abs($origin.X - $position.X) -gt 0.5 -or [Math]::Abs($origin.Y - $position.Y) -gt 0.5) {
+            throw "The update marker moved HelpTab from $origin to $position."
+        }
+        $label = $header.Content.Children | Where-Object { $_ -is [System.Windows.Controls.TextBlock] }
+        if ($badge.IsVisible -or $label.Text -cne $updateRu) { throw 'Missing Russian header update button.' }
+        Invoke-UiButton 'HelpTab'
+        Assert-UiButton 'UpdateNow'
+        if ($header.IsVisible -or $now.Content -cne $updateRu -or -not $status.Text.Contains($version)) {
+            throw 'The offered release is missing from Russian settings.'
+        }
+        Save-UiView 'update'
+        Assert-UpdateMarker
+        Invoke-UiButton 'OverviewTab'
+        Invoke-UiButton 'Theme'
+        Save-UiView 'update-header'
+        Assert-UiButton 'HeaderUpdate'
+        Assert-UpdateMarker
+        Invoke-UiButton 'Theme'
+
+        Set-UpdatePreview $false $null $package
+        Set-UiLanguage $true
+        if ($label.Text -cne 'Update' -or -not $header.IsVisible -or $badge.IsVisible) {
+            throw 'Missing English header update button.'
+        }
+        Invoke-UiButton 'HelpTab'
+        Assert-UiButton 'UpdateNow'
+        if ($header.IsVisible -or $now.Content -cne 'Update' -or $check.Content -cne 'Cancel' -or
+            -not $status.Text.Contains($version)) { throw 'Incorrect pending update in English settings.' }
+        Save-UiView 'update-en'
+        Assert-UpdateMarker
+        Set-UiLanguage $false
+        Test-UpdateDismissal $version
+        # Never click CheckUpdate unless it is bound to the mock cancellation.
+        if ($check.Content -cne $cancelRu -or $null -ne $fields.updateRequest.GetValue($desktop) -or
+            -not [object]::ReferenceEquals($fields.pendingUpdate.GetValue($desktop), $package)) {
+            throw 'The pending update did not survive dismissal and language switching.'
+        }
+        Invoke-UiButton 'CheckUpdate'
+        if ($null -ne $fields.pendingUpdate.GetValue($desktop) -or $dot.IsVisible -or
+            $now.IsVisible -or $check.Content -cne $checkRu) { throw 'Cancellation left an update available.' }
+        Invoke-UiButton 'OverviewTab'
+        if ($dot.IsVisible -or $header.IsVisible -or -not $badge.IsVisible) { throw 'Version badge not restored.' }
+    } finally {
+        $updateTimer.Stop()
+        foreach ($name in $fields.Keys) { $fields[$name].SetValue($desktop, $saved[$name]) }
+        try {
+            $rights.Visibility = $rightsVisibility
+            if ($window.Title -eq 'Volna') { Set-UiLanguage $false }
+            if ($type.GetField('dark', $flags).GetValue($desktop)) { Invoke-UiButton 'Theme' }
+            if ((Get-UiElement 'OverviewTab').Tag -ne 'selected') { Invoke-UiButton 'OverviewTab' }
+            $refresh.Invoke($desktop, $null)
+            $status.Text = $originalText
+            $window.UpdateLayout()
+        } finally {
+            $updateTimer.Interval = $interval
+            if ($timerEnabled) { $updateTimer.Start() }
+        }
+    }
+    Write-Host 'Update marker, localized actions, confirmation and cancellation passed offline.'
+}

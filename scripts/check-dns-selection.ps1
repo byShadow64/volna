@@ -8,12 +8,13 @@ function Test-DnsSelection {
     $renderDns = $type.GetMethod('RenderDns', $flags)
     $zones = $type.GetMethod('Zones', $flags)
     $fields = @{}
-    foreach ($name in 'windowsDns', 'dnsEdited', 'dnsScopeEdited') {
+    foreach ($name in 'windowsDns', 'dnsEdited', 'dnsScopeEdited', 'observation', 'applyingDns',
+        'previewChoices', 'previewWindows', 'previewNetwork') {
         $fields[$name] = $type.GetField($name, $flags).GetValue($desktop)
     }
     $saved = @{}
     foreach ($id in $rows.Keys) {
-        $saved[$id] = @($rows[$id].Server.SelectedValue, $rows[$id].Stale)
+        $saved[$id] = $rows[$id].Server.SelectedValue
     }
     $json = [System.Web.Script.Serialization.JavaScriptSerializer]::new()
     $sample = '{"scope":"browser","busy":"tune","dns":{"ai":{"provider":"quad9","backup":"google","passed":4,"total":4},"video":{"provider":"cloudflare","passed":4,"total":4}}}'
@@ -35,6 +36,40 @@ function Test-DnsSelection {
         }
         if ($type.GetMethod('TuneZones', $flags).Invoke($desktop, $null).Count -ne 3) {
             throw 'Automatic sync counted as an edit and excluded the remaining categories.'
+        }
+        if ((Get-UiElement 'DnsDraft').IsVisible) { throw 'A committed DNS selection was marked as pending.' }
+        $trial.preview = $trial.dns
+        $type.GetField('previewWindows', $flags).SetValue($desktop, $false)
+        $type.GetField('previewChoices', $flags).SetValue($desktop, $draft)
+        $type.GetField('previewNetwork', $flags).SetValue($desktop, $type.GetField('networkVersion', $flags).GetValue($desktop))
+        $renderDns.Invoke($desktop, $null)
+        if (-not $rows['video'].Preview.IsVisible) { throw 'A matching DNS preview is missing.' }
+
+        # Pinning the automatic winner is an edit even without a backup.
+        # A failed apply must leave the visible prompt in place.
+        $rows['video'].Server.SelectedValue = 'cloudflare'
+        $renderDns.Invoke($desktop, $null)
+        if ($rows['video'].Preview.IsVisible -or -not $rows['ai'].Preview.IsVisible) {
+            throw 'A DNS edit should invalidate only the edited preview.'
+        }
+        Assert-UiButton 'DnsJump'
+        foreach ($failure in $true, $false) {
+            $type.GetField('observation', $flags).SetValue($desktop, 'dns')
+            $trial.busy = 'dns'
+            $renderDns.Invoke($desktop, $null)
+            $type.GetField('observation', $flags).SetValue($desktop, $null)
+            $trial.busy = ''
+            $trial.error = if ($failure) { 'sample failure' } else { '' }
+            $renderDns.Invoke($desktop, $null)
+            if ((Get-UiElement 'DnsDraft').IsVisible -ne $failure) { throw 'Incorrect DNS prompt after apply.' }
+        }
+        $type.GetMethod('AutoAll', $flags).Invoke($desktop, $null)
+        $renderDns.Invoke($desktop, $null)
+        Assert-UiButton 'DnsJump'
+        if (-not (Get-UiElement 'DnsPrompt').Text.Contains((Get-UiElement 'DnsApply').Content) -or
+            $trial.dns.Count -ne 2) { throw 'Auto for all should direct the user to apply without enabling DNS.' }
+        foreach ($id in $rows.Keys) {
+            if (-not $trial.dns.ContainsKey($id)) { $rows[$id].Server.SelectedValue = 'off' }
         }
 
         $rows['games'].Server.SelectedValue = 'google'
@@ -61,8 +96,7 @@ function Test-DnsSelection {
     finally {
         $stateField.SetValue($desktop, $original)
         foreach ($id in $rows.Keys) {
-            $rows[$id].Server.SelectedValue = $saved[$id][0]
-            $rows[$id].Stale = $saved[$id][1]
+            $rows[$id].Server.SelectedValue = $saved[$id]
         }
         foreach ($name in $fields.Keys) {
             $type.GetField($name, $flags).SetValue($desktop, $fields[$name])

@@ -353,9 +353,17 @@
                   StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeThickness="3.3"/>
           </Border>
           <TextBlock Text="Волна" Margin="10,0" FontSize="23" FontWeight="Bold" VerticalAlignment="Center"/>
-          <Border CornerRadius="6" Background="{DynamicResource Soft}" Padding="8,3" VerticalAlignment="Center">
+          <Border Name="VersionBadge" CornerRadius="6" Background="{DynamicResource Soft}" Padding="8,3" VerticalAlignment="Center">
             <TextBlock Name="Version" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/>
           </Border>
+          <Button Name="HeaderUpdate" Visibility="Collapsed" VerticalAlignment="Center" MinHeight="30"
+                  Padding="10,4" Style="{StaticResource Primary}" AutomationProperties.Name="Обновить">
+            <StackPanel Orientation="Horizontal">
+              <Path Style="{StaticResource Icon}" Width="14" Height="14" Margin="0,0,6,0" Stroke="White"
+                    Data="M12 3V15 M6 9L12 15 18 9 M3 15V20H21V15"/>
+              <TextBlock Text="Обновить" FontSize="13"/>
+            </StackPanel>
+          </Button>
         </StackPanel>
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
           <Path Name="Rights" Style="{StaticResource Icon}" Width="16" Height="18" Stroke="{DynamicResource Muted}" Margin="0,0,14,0"
@@ -372,7 +380,7 @@
             <StackPanel Orientation="Horizontal">
               <Path Style="{StaticResource Icon}" Width="16" Height="16" Data="M3 3 H21 V10 H3 Z M3 14 H21 V21 H3 Z M6 6.5 H7 M6 17.5 H7"/>
               <TextBlock Text="DNS по категориям"/>
-              <Ellipse Name="DnsDot" Margin="7,0,0,0" Width="7" Height="7" Fill="{DynamicResource Good}" Visibility="Collapsed"/>
+              <Ellipse Name="DnsDot" Margin="7,0,0,0" Width="8" Height="8" VerticalAlignment="Center" Fill="{DynamicResource Good}" Visibility="Collapsed"/>
             </StackPanel>
           </Button>
           <Border Width="1" Margin="14,7" Background="{DynamicResource Line}"/>
@@ -380,10 +388,15 @@
             <Path Name="ThemeIcon" Style="{StaticResource Icon}" Margin="0" Width="18" Height="18"
                   Data="M21 13A9 9 0 0 1 11 3A9 9 0 1 0 21 13Z"/>
           </Button>
-          <Ellipse Name="UpdateDot" Visibility="Collapsed" Width="7" Height="7" Margin="4,0,0,0" Fill="{DynamicResource Good}" ToolTip="Доступно обновление"/>
-          <Button Name="HelpTab" Style="{StaticResource Tab}" ToolTip="Настройки и справка" Padding="9,5" AutomationProperties.Name="Справка">
-            <Path Style="{StaticResource Icon}" Margin="0" Width="19" Height="19"
-                  Data="M12,3 A9,9 0 1 1 11.99,3 M9.5,9 A2.6,2.6 0 1 1 13.4,11.3 Q12,12 12,13.4 M12,16.3 L12,16.5"/>
+          <Button Name="HelpTab" Style="{StaticResource Tab}" ToolTip="Настройки и справка" Padding="0" AutomationProperties.Name="Справка">
+            <Grid Width="38" Height="36">
+              <Path Name="HelpIcon" Style="{StaticResource Icon}" Margin="0" Width="19" Height="19"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Data="M12,3 A9,9 0 1 1 11.99,3 M9.5,9 A2.6,2.6 0 1 1 13.4,11.3 Q12,12 12,13.4 M12,16.3 L12,16.5"/>
+              <Ellipse Name="UpdateDot" Visibility="Collapsed" Width="12" Height="12" HorizontalAlignment="Right"
+                       VerticalAlignment="Top" Margin="0,2,2,0" UseLayoutRounding="False" StrokeThickness="2"
+                       Stroke="{DynamicResource Surface}" Fill="{DynamicResource Good}" IsHitTestVisible="False"/>
+            </Grid>
           </Button>
         </StackPanel>
         <Grid/>
@@ -394,6 +407,12 @@
         <ProgressBar Name="Progress" Height="2" DockPanel.Dock="Bottom" BorderThickness="0" Foreground="#235DF5" Visibility="Collapsed"/>
         <DockPanel Margin="28,8" MaxWidth="1248">
           <Button Name="Cancel" Content="Отменить" DockPanel.Dock="Right" Style="{StaticResource Quiet}" MinHeight="30"/>
+          <Button Name="CopyProblem" DockPanel.Dock="Right" Background="Transparent" Padding="7,4" MinHeight="28"
+                  Margin="10,0,0,0" Visibility="Collapsed" AutomationProperties.Name="Скопировать сообщение"
+                  ToolTip="Скопировать сообщение">
+            <Path Name="ProblemIcon" Style="{StaticResource Icon}" Margin="0" Width="16" Height="16"
+                  Data="M8 8H20V21H8Z M4 16H3V3H15V4"/>
+          </Button>
           <TextBlock Name="Message" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
         </DockPanel>
       </DockPanel>
@@ -497,7 +516,7 @@
               </UniformGrid>
             </Border>
             <StackPanel Margin="0,0,15,0">
-              <TextBlock Text="DNS по категориям" FontWeight="Bold" FontSize="27"/>
+              <TextBlock Text="DNS по категориям" FontWeight="Bold" FontSize="27" TextWrapping="Wrap"/>
             </StackPanel>
           </DockPanel>
           <Border Style="{StaticResource Card}">
@@ -512,15 +531,25 @@
                 </Button>
                 <Button Name="DnsPort" DockPanel.Dock="Right" Content="Порт 53" Margin="0,0,10,0"
                         ToolTip="Проверить TCP и UDP без изменения DNS"/>
-                <TextBlock Style="{StaticResource Title}" Text="Категории"/>
+                <TextBlock Style="{StaticResource Title}" Text="Категории" TextWrapping="Wrap"/>
+              </DockPanel>
+              <TextBlock Name="ScopeHint" Margin="0,3,0,7" Style="{StaticResource Small}" Visibility="Collapsed"/>
+              <DockPanel Name="DnsDraft" Margin="0,0,0,6" Visibility="Collapsed">
+                <Button Name="DnsJump" DockPanel.Dock="Right" Margin="12,0,0,0" Style="{StaticResource Quiet}"
+                        Foreground="{DynamicResource Accent}" AutomationProperties.Name="Перейти к действиям">
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="К действиям"/>
+                    <Path Style="{StaticResource Icon}" Data="M12 4 V20 M5 13 L12 20 19 13" Width="12" Height="12" Margin="7,0,0,0"/>
+                  </StackPanel>
+                </Button>
+                <TextBlock Name="DnsPrompt" Style="{StaticResource Small}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
               </DockPanel>
               <StackPanel Name="PingPanel" Visibility="Collapsed" Margin="0,2,0,8">
                 <TextBlock Name="PingTime" Style="{StaticResource Small}" Margin="0,0,0,5" AutomationProperties.LiveSetting="Polite"/>
                 <UniformGrid Name="PingGrid" Columns="3" Margin="-4,0"/>
               </StackPanel>
               <StackPanel Name="Zones"/>
-              <TextBlock Name="ScopeHint" Margin="0,14,0,0" Style="{StaticResource Small}"/>
-              <DockPanel Margin="0,18,0,0">
+              <DockPanel Name="DnsActions" Margin="0,18,0,0">
                 <Button Name="DnsOff" DockPanel.Dock="Left" Content="Отключить DNS Волны" MinHeight="42"/>
                 <Button Name="DnsApply" DockPanel.Dock="Right" Content="Проверить и применить" Style="{StaticResource Primary}"/>
                 <Button Name="DnsTest" DockPanel.Dock="Right" Content="Только проверить" Margin="0,0,10,0"/>
@@ -541,10 +570,23 @@
           </DockPanel>
         </Border>
         <Grid Name="Cards" Margin="0,14,0,0">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/>
           </Grid.ColumnDefinitions>
-          <Border Style="{StaticResource Card}" Padding="24,15,24,16">
+          <Border Padding="24,15,24,16">
+            <Border.Style>
+              <Style TargetType="Border" BasedOn="{StaticResource Card}">
+                <Style.Triggers>
+                  <!-- Expanded diagnostics must not push Compare off screen. -->
+                  <DataTrigger Binding="{Binding ElementName=Metrics, Path=Visibility}" Value="Collapsed">
+                    <Setter Property="VerticalAlignment" Value="Top"/>
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </Border.Style>
             <DockPanel>
               <Button Name="Compare" DockPanel.Dock="Bottom" MinHeight="42" Margin="0,8,0,0" AutomationProperties.Name="Сравнить профили">
                 <StackPanel Orientation="Horizontal">
@@ -614,17 +656,17 @@
                   </StackPanel>
                 </CheckBox>
                 <Border Background="{DynamicResource Line}" Height="1"/>
-                <CheckBox Name="TuneDns" Height="48" IsChecked="True" AutomationProperties.Name="Подбирать DNS при автонастройке">
-                  <StackPanel Orientation="Horizontal">
+                <CheckBox Name="TuneDns" Height="Auto" MinHeight="48" IsChecked="True" AutomationProperties.Name="Подбирать DNS при автонастройке">
+                  <DockPanel>
                     <Border Background="{DynamicResource Tint}" CornerRadius="7" Width="26" Height="26" Margin="0,0,12,0">
                       <Path Width="16" Height="16" Margin="0" Style="{StaticResource Icon}" Stroke="{DynamicResource Accent}"
                             Data="M3 3 H21 V10 H3 Z M3 14 H21 V21 H3 Z M7 6.5 H8 M7 17.5 H8"/>
                     </Border>
-                    <StackPanel>
-                      <TextBlock Text="DNS при автонастройке"/>
-                      <TextBlock Name="TuneDnsHint" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource Muted}"/>
+                    <StackPanel VerticalAlignment="Center">
+                      <TextBlock Text="DNS при автонастройке" TextWrapping="Wrap"/>
+                      <TextBlock Name="TuneDnsHint" TextWrapping="Wrap" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource Muted}"/>
                     </StackPanel>
-                  </StackPanel>
+                  </DockPanel>
                 </CheckBox>
                 <TextBlock Text="Профиль" FontWeight="SemiBold" Style="{StaticResource Small}" Margin="0,7,0,6"/>
                 <ComboBox Name="Profile" AutomationProperties.Name="Профиль"/>
@@ -688,13 +730,13 @@
                 <TextBlock Name="Baseline" Style="{StaticResource Small}" Foreground="{DynamicResource Accent}" Margin="0,3,0,6" Visibility="Collapsed"/>
                 <StackPanel Name="Results"/>
                 <TextBlock Name="Caption" Style="{StaticResource Small}" Margin="0,10,0,0"/>
-                <Border Name="AdviceBox" Visibility="Collapsed" CornerRadius="9" Padding="12,10" Margin="0,10,0,0"
-                        Background="{DynamicResource Tint}">
-                  <TextBlock Name="Advice" TextWrapping="Wrap" FontSize="13" AutomationProperties.LiveSetting="Polite"/>
-                </Border>
                 <Button Name="Recommend" Content="Применить рекомендацию" Visibility="Collapsed" Margin="0,12,0,0"/>
               </StackPanel>
             </DockPanel>
+          </Border>
+          <Border Name="AdviceBox" Grid.Row="1" Grid.ColumnSpan="3" Visibility="Collapsed" CornerRadius="12"
+                  Padding="18,12" Margin="0,12,0,0" Background="{DynamicResource Tint}">
+            <TextBlock Name="Advice" TextWrapping="Wrap" FontSize="13" LineHeight="20" AutomationProperties.LiveSetting="Polite"/>
           </Border>
         </Grid>
         <StackPanel Name="Help" Visibility="Collapsed">
@@ -714,7 +756,10 @@
             <DockPanel>
               <CheckBox Name="AutoUpdate" Content="Автообновление" Width="175" DockPanel.Dock="Right" VerticalAlignment="Center"
                         ToolTip="Загружать стабильные выпуски с GitHub и устанавливать при выходе"/>
-              <Button Name="CheckUpdate" DockPanel.Dock="Right" Content="Проверить" Margin="14,0,24,0" VerticalAlignment="Center"/>
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="12,0,20,0" VerticalAlignment="Center">
+                <Button Name="UpdateNow" Style="{StaticResource Primary}" MinHeight="36" Visibility="Collapsed" Content="Обновить"/>
+                <Button Name="CheckUpdate" Content="Проверить" Margin="8,0,0,0"/>
+              </StackPanel>
               <StackPanel VerticalAlignment="Center">
                 <TextBlock Text="Обновления · GitHub" FontSize="16" FontWeight="SemiBold"/>
                 <TextBlock Name="UpdateStatus" Margin="0,4,0,0" Style="{StaticResource Small}" AutomationProperties.LiveSetting="Polite"/>

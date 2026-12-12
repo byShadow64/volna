@@ -24,6 +24,7 @@ namespace Volna
             AddNetwork(map);
             AddLayout(map);
             AddUpdates(map);
+            AddDns(map);
             map["ИИ"] = "AI";
             map["Язык интерфейса"] = "Language";
             map["Требуется вход"] = "Sign-in required";
@@ -131,9 +132,10 @@ namespace Volna
                 }
                 Get<StackPanel>("Guide").Children.Clear();
                 MakeGuide();
+                RefreshStartupHints();
                 ConfigureMotion(motionAvailable);
                 SetTrafficTip();
-                if (updateRequest == null) RefreshUpdateLabel();
+                RefreshUpdateLabel();
                 pending = false;
                 Choose(browser, selected);
             }
@@ -147,17 +149,6 @@ namespace Volna
                 pending = false;
                 if (!closing && !disconnected) { Enable("Pages", true); Schedule(); }
             }
-        }
-
-        private void RefreshUpdateLabel()
-        {
-            if (pendingUpdate != null)
-                UpdateState(English.T("Версия ") + pendingUpdate.Version + English.T(" установится при выходе"), true);
-            else if (manualOffer != null)
-                UpdateState(English.T("Доступна ") + manualOffer + English.T(". После загрузки установится при выходе."), true);
-            else
-                UpdateState(updateRestricted ? English.T("Для установки откройте Волну, удерживая Shift") :
-                    English.T("Версия ") + BuildInfo.Version);
         }
     }
 }

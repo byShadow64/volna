@@ -172,7 +172,7 @@ namespace Volna
         private async Task LaunchAsync()
         {
             Intro splash = null;
-            if (!startInTray && motion && Get<CheckBox>("ShowIntro").IsChecked == true)
+            if (initialOffer == null && !startInTray && motion && Get<CheckBox>("ShowIntro").IsChecked == true)
             {
                 try { splash = new Intro(); splash.Show(); }
                 catch (Exception) { splash?.Skip(); splash = null; }
@@ -191,6 +191,7 @@ namespace Volna
                     if (!closing) Window.Show();
                 }
                 await ready;
+                if (initialOffer != null && !closing) await ResumeUpdate();
                 if (startInTray && !closing && (!String.IsNullOrEmpty(state.error) || !HideToTray()))
                     Window.Show();
             }

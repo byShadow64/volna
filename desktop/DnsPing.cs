@@ -28,17 +28,19 @@ namespace Volna
                 tile.Children.Add(dot);
                 var count = new TextBlock {
                     Text = item.passed + "/" + item.total, FontSize = 12,
-                    FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center
+                    FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8,0,0,0)
                 };
                 count.SetResourceReference(TextBlock.ForegroundProperty, color);
                 DockPanel.SetDock(count, Dock.Right);
                 tile.Children.Add(count);
-                var label = new StackPanel();
+                // Keep all nine results compact, but allow long names and
+                // partial-response labels to wrap at narrow window widths.
+                var label = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
                 label.Children.Add(new TextBlock { Text = ProviderName(item.provider), FontWeight = FontWeights.SemiBold,
-                    TextWrapping = TextWrapping.Wrap, FontSize = 14 });
+                    TextWrapping = TextWrapping.Wrap, FontSize = 14, Margin = new Thickness(0,0,10,0) });
                 var latency = new TextBlock {
                     Text = item.passed == 0 ? English.T("Нет ответа") : item.ms + English.T(" мс") + (full ? "" : English.T(" · потери")),
-                    FontSize = 13, Margin = new Thickness(0,2,0,0)
+                    FontSize = 13, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center
                 };
                 latency.SetResourceReference(TextBlock.ForegroundProperty, full ? "Muted" : color);
                 label.Children.Add(latency);

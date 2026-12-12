@@ -18,18 +18,25 @@ namespace Volna
             ["ai"] = new [] { "chatgpt.com", "claude.ai" }
         };
 
+        // A live check follows the running profile while the user edits a
+        // draft. Other results only describe the selection that was tested.
+        private bool ResultsVisible(string[] selected) => !networkChanged &&
+            ((state.active != null && lastCheck?.profile == state.active.profile) ||
+             state.tested == null || new HashSet<string>(state.tested).SetEquals(selected));
+
         // Preserve expanded rows, keyboard focus and scroll position across polls.
         private void Reports()
         {
             // Stale measurements remain exportable with their network flag.
             // Keep them out of the live counters, rows and recommendations.
-            var set = networkChanged ? Array.Empty<Report>() : state.measurements ?? Array.Empty<Report>();
             var selected = Selected();
+            var set = ResultsVisible(selected) ? state.measurements ?? Array.Empty<Report>() : Array.Empty<Report>();
             var key = json.Serialize(new { set, selected, state.reference, state.best, state.busy, state.plan, networkChanged, outdatedReference });
             Enable("Recommend", !Busy && !networkChanged);
             if (reportKey == key) return;
             reportKey = key;
             var rows = Get<StackPanel>("Results");
+            var expanded = rows.Children.OfType<Expander>().Where(row => row.IsExpanded).Select(row => row.Tag).ToList();
             rows.Children.Clear();
             var hosts = set.Length > 0 ? set[0].results.Select(r => r.host).ToArray() :
                 selected.SelectMany(id => endpoints[id]).ToArray();
@@ -49,10 +56,13 @@ namespace Volna
                 Coverage(m);
                 Text("Passed", (m == null ? "—" : m.passed.ToString()) + English.T(" из ") + hosts.Length);
                 Text("Median", m?.passed > 0 ? m.medianMs + English.T(" мс") : English.T("— мс"));
+                // Fit a sixth address into the ordinary card without making
+                // multi-line errors or the detail view use a fixed height.
+                double height = hosts.Length > 4 ? 35 : 42;
                 if (m == null)
-                    foreach (string host in hosts) rows.Children.Add(ResultRow(host, null));
+                    foreach (string host in hosts) rows.Children.Add(ResultRow(host, null, height));
                 else
-                    foreach (var r in m.results) rows.Children.Add(ResultRow(r.host, r));
+                    foreach (var r in m.results) rows.Children.Add(ResultRow(r.host, r, height));
                 Text("Caption", m == null ? "" :
                     English.T("Последняя проверка HTTPS   ·   ") + NameOf(m.profile));
                 return;
@@ -64,7 +74,8 @@ namespace Volna
                 var summary = new TextBlock { Text = NameOf(report.profile) + "     " + Score(report),
                     FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
                 summary.SetResourceReference(TextBlock.ForegroundProperty, report.profile == state.best ? "Good" : "Ink");
-                var expander = new Expander { Header = summary, Content = details, Padding = new Thickness(0,8,0,8),
+                var expander = new Expander { Header = summary, Content = details, Tag = report.profile,
+                    IsExpanded = expanded.Contains(report.profile), Padding = new Thickness(0,8,0,8),
                     BorderThickness = new Thickness(0,0,0,1), HorizontalContentAlignment = HorizontalAlignment.Stretch };
                 expander.SetResourceReference(Control.BorderBrushProperty, "Line");
                 expander.SetResourceReference(Control.ForegroundProperty, "Ink");
@@ -102,9 +113,20 @@ namespace Volna
                 (successful.Count == 0 ? "" : " · " + Math.Round(successful.Average(r => r.ms)) + English.T(" мс"));
         }
 
-        private Border ResultRow(string host, Result r)
+        private Border ResultRow(string host, Result r, double minHeight = 42)
         {
-            var panel = new DockPanel { MinHeight = 42, ToolTip = r?.detail };
+            var panel = new DockPanel { MinHeight = minHeight, ToolTip = r?.detail };
+            if (r?.attempts > 1)
+            {
+                // Give the second line the full width under both the host
+                // and status, including when a timeout is four digits long.
+                var detail = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(29,0,0,3),
+                    Text = r.successes + English.T(" из ") + r.attempts +
+                    English.T(" успешно") + (r.tailMs > 0 ? English.T(" · до ") + r.tailMs + English.T(" мс") : "") };
+                DockPanel.SetDock(detail, Dock.Bottom);
+                detail.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+                panel.Children.Add(detail);
+            }
             string color = r == null ? "Muted" : r.ok ? "Good" : "Bad";
             var symbol = new TextBlock { Text = r == null ? "–" : r.ok ? "✓" : "×", HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold };
@@ -114,21 +136,12 @@ namespace Volna
             mark.SetResourceReference(Border.BackgroundProperty, "Soft");
             panel.Children.Add(mark);
             string label = r == null ? "—" : r.ok ? r.ms + English.T(" мс") : ShortProblem(r);
-            var result = new TextBlock { Text = label, FontSize = 13, MaxWidth = 115, TextWrapping = TextWrapping.Wrap,
+            var result = new TextBlock { Text = label, FontSize = 13, MaxWidth = 115, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8,0,0,0),
                 VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right };
             DockPanel.SetDock(result, Dock.Right);
             result.SetResourceReference(TextBlock.ForegroundProperty, color);
             panel.Children.Add(result);
-            var title = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            title.Children.Add(new TextBlock { Text = host, TextWrapping = TextWrapping.Wrap });
-            if (r?.attempts > 1)
-            {
-                var detail = new TextBlock { FontSize = 12, Text = r.successes + English.T(" из ") + r.attempts +
-                    English.T(" успешно") + (r.tailMs > 0 ? English.T(" · до ") + r.tailMs + English.T(" мс") : "") };
-                detail.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-                title.Children.Add(detail);
-            }
-            panel.Children.Add(title);
+            panel.Children.Add(new TextBlock { Text = host, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
             var row = new Border { Child = panel, BorderThickness = new Thickness(0,0,0,1) };
             if (r != null && motion)
                 row.Loaded += (s,e) => Enter(row);
@@ -139,8 +152,8 @@ namespace Volna
         private void ApplyRecommended()
         {
             if (SyncNetwork()) Render();
-            if (Busy || networkChanged || state.tested == null || !state.Native.Concat(state.System).Any(c => c.id == state.best)) return;
-            SelectServices(state.tested);
+            if (Busy || networkChanged || state.tested == null || !new HashSet<string>(state.tested).SetEquals(Selected()) ||
+                !state.Native.Concat(state.System).Any(c => c.id == state.best)) return;
             Choose(IsBrowser(state.best), state.best);
             _ = Exchange("start");
         }

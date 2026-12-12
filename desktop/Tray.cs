@@ -14,7 +14,7 @@ namespace Volna
         private TrayIcon tray;
         private bool decidingClose, exitRequested;
 
-        private Window CreateCloseDialog()
+        private Window CreateDecisionDialog()
         {
             Window dialog;
             using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("CloseDialog.xaml"))
@@ -23,6 +23,12 @@ namespace Volna
             foreach (var key in new object[] { "Surface", "Line", "Soft", "Ink", "Muted", "Accent",
                                                "Brand", "Tint", typeof(Button), "Primary" })
                 dialog.Resources[key] = Window.FindResource(key);
+            return dialog;
+        }
+
+        private Window CreateCloseDialog()
+        {
+            var dialog = CreateDecisionDialog();
             ((Button)dialog.FindName("StopAndExit")).Click += (_, e) => dialog.DialogResult = true;
             return dialog;
         }
@@ -95,7 +101,9 @@ namespace Volna
             Window.Activate();
         }
 
-        private void ExitFromTray()
+        private void ExitFromTray() => ExitAfterConfirmation();
+
+        private void ExitAfterConfirmation()
         {
             if (closing || finished || decidingClose) return;
             exitRequested = true;

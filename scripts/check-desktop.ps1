@@ -164,7 +164,15 @@ try {
     . "$PSScriptRoot/check-waves.ps1"
     Test-Tray $desktop
     . "$PSScriptRoot/check-language.ps1"
+    . "$PSScriptRoot/check-responsive.ps1"
+    . "$PSScriptRoot/check-bounds.ps1"
+    Test-WindowBounds $assembly
+    Test-ResponsiveUI
     Test-EnglishLayout
+    . "$PSScriptRoot/check-update-ui.ps1"
+    Test-UpdateUI
+    . "$PSScriptRoot/check-cards.ps1"
+    Test-Cards
     Invoke-UiButton 'DnsTab'
     Assert-UiButton 'DnsPing'
     Save-UiView 'dns'

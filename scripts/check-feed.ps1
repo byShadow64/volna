@@ -63,6 +63,26 @@ function Test-ReleaseFeed([Reflection.Assembly]$Assembly) {
     }
 
     $release = Read-Fixture $meta
+    $offered = $feed.GetField('offered', $flags)
+    $savedOffer = $offered.GetValue($null)
+    try {
+        $offered.SetValue($null, $release)
+        $key = $feed.GetMethod('OfferKey').Invoke($null, @($version))
+        $argument = $Assembly.GetType('Volna.Desktop').GetMethod('ReadOfferArgument', $flags)
+        if ($key -cnotmatch '^[a-f0-9]{64}$' -or
+            $argument.Invoke($null, (,[string[]]@('--update',$key))) -cne $key -or
+            $argument.Invoke($null, (,[string[]]@('--update',"$key "))) -or
+            $argument.Invoke($null, (,[string[]]@('--update',$key,'extra'))) -or
+            $feed.GetMethod('OfferKey').Invoke($null, @('0.0.0'))) { throw 'Invalid update handoff.' }
+        $meta.id = 42
+        $meta.url = "$api/42"
+        $offered.SetValue($null, (Read-Fixture $meta))
+        if ($feed.GetMethod('OfferKey').Invoke($null, @($version)) -ceq $key) {
+            throw 'The handoff accepted a different release.'
+        }
+        $meta.id = $release.id
+        $meta.url = $release.url
+    } finally { $offered.SetValue($null, $savedOffer) }
     $check.Invoke($null, @($release,(Read-Fixture $meta),'0.0.0',$version))
     $payload = $verify.Invoke($null, @($release,$sums,$archive,$token))
     $desktopHash = (Get-FileHash -LiteralPath (Join-Path $root 'Volna.exe') -Algorithm SHA256).Hash

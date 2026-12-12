@@ -49,6 +49,19 @@ namespace Volna
             }
         }
 
+        // Explorer starts a fresh, ordinary process. Carry across only a hash
+        // of the approved metadata, never a path, URL or unverified payload.
+        public static string OfferKey(string version)
+        {
+            lock (OfferLock)
+            {
+                var r = offered;
+                if (r == null || version != r.Version) return null;
+                return Digest(Encoding.ASCII.GetBytes(FormattableString.Invariant(
+                    $"{r.Version}|{r.id}|{r.Archive.id}|{r.Archive.size}|{r.Archive.digest}|{r.Hashes.id}|{r.Hashes.size}|{r.Hashes.digest}")));
+            }
+        }
+
         public static async Task<UpdatePayload> DownloadAsync(string current, string expected, CancellationToken token)
         {
             Release original;

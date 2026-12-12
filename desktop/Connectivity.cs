@@ -131,7 +131,7 @@ namespace Volna
             var profile = state.active?.profile ?? "direct";
             if (state.measurements == null || lastCheck?.profile != profile)
                 lastCheck = null;
-            var report = networkChanged ? null : lastCheck;
+            var report = lastCheck != null && ResultsVisible(Selected()) ? lastCheck : null;
             foreach (var id in services)
             {
                 var field = Get<TextBlock>(ServiceKey(id) + "Health");
@@ -147,10 +147,12 @@ namespace Volna
             var advice = new List<string>();
             if (report != null && !Busy)
             {
-                foreach (var group in report.results.Where(r => !r.ok).GroupBy(r => r.problem))
+                foreach (var group in report.results.Where(r => !r.ok).GroupBy(r => NextStep(r.problem)))
                 {
-                    var names = group.Select(r => Label(r.service)).Distinct();
-                    advice.Add(String.Join(English.T(" и "), names) + " · " + NextStep(group.Key));
+                    var names = group.Select(r => Label(r.service)).Distinct().ToList();
+                    var label = names.Count <= 2 ? String.Join(English.T(" и "), names) :
+                        String.Join(", ", names.Take(names.Count - 1)) + English.T(" и ") + names.Last();
+                    advice.Add(label + " · " + group.Key);
                 }
             }
             Text("Advice", String.Join(Environment.NewLine, advice));
@@ -163,6 +165,8 @@ namespace Volna
         {
             var code = result.problem ?? "";
             if (code.StartsWith("proxy_", StringComparison.Ordinal)) return English.T("Прокси ") + code.Substring(6);
+            if (code == "proxyAuth" || code == "proxyConfig") return "HTTPS_PROXY";
+            if (code == "empty" || code == "content") return English.T("Ошибка ответа");
             if (code == "login") return English.T("Требуется вход");
             if (code == "challenge") return English.T("Проверка в браузере");
             if (code == "tls") return English.T("Ошибка TLS");

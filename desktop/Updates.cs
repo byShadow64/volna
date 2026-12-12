@@ -18,7 +18,7 @@ namespace Volna
         private readonly DispatcherTimer updateTimer = new DispatcherTimer();
         private CancellationTokenSource updateRequest;
         private UpdatePayload pendingUpdate;
-        private string manualOffer;
+        private string manualOffer, downloading;
         private bool preparingElevation, updateRestricted;
         private string InstallFolder => Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
 
@@ -31,6 +31,8 @@ namespace Volna
         private void InitializeUpdates()
         {
             var auto = Get<CheckBox>("AutoUpdate");
+            On("HeaderUpdate", async () => await UpdateNow());
+            On("UpdateNow", async () => await UpdateNow());
             On("CheckUpdate", () =>
             {
                 if (updateRequest != null || pendingUpdate != null)
@@ -38,7 +40,7 @@ namespace Volna
                     StopUpdateCheck();
                     UpdateState(English.T("Обновление отменено"));
                 }
-                else _ = CheckUpdates(manualOffer);
+                else _ = CheckUpdates();
             });
             updateTimer.Tick += (s,e) =>
             {
@@ -73,20 +75,51 @@ namespace Volna
                 UpdateState(saved ? English.T("Версия ") + BuildInfo.Version : English.T("Настройка действует до закрытия окна"));
                 if (enabled && !closing) ScheduleUpdateCheck(1);
             };
-            UpdateState(updateRestricted ? English.T("Для установки откройте Волну, удерживая Shift") :
-                English.T("Версия ") + BuildInfo.Version);
+            RefreshUpdateLabel();
             if (!updateRestricted)
             {
                 _ = Task.Run(() => { try { UpdateFiles.Cleanup(InstallFolder); } catch (Exception) { } });
-                if (auto.IsChecked == true) ScheduleUpdateCheck(5);
+                if (initialOffer == null && auto.IsChecked == true) ScheduleUpdateCheck(5);
             }
         }
 
-        private void UpdateState(string message, bool available = false)
+        private void UpdateState(string message)
         {
             Text("UpdateStatus", message);
-            Show("UpdateDot", available || pendingUpdate != null);
-            Get<Button>("CheckUpdate").Content = updateRequest != null || pendingUpdate != null ? English.T("Отменить") : manualOffer == null ? English.T("Проверить") : English.T("Загрузить");
+            RenderUpdateControls();
+        }
+
+        private string OfferLabel()
+        {
+            if (pendingUpdate != null)
+                return English.T("Версия ") + pendingUpdate.Version + English.T(" установится при выходе");
+            if (manualOffer != null) return English.T("Доступна версия ") + manualOffer;
+            if (updateRequest != null)
+                return downloading == null ? English.T("Проверка выпуска…") : English.T("Загрузка ") + downloading + "…";
+            return updateRestricted ? English.T("Проверка вручную · версия ") + BuildInfo.Version :
+                English.T("Версия ") + BuildInfo.Version;
+        }
+
+        private void RefreshUpdateLabel() => UpdateState(OfferLabel());
+
+        private void RenderUpdateControls()
+        {
+            string target = pendingUpdate?.Version ?? manualOffer;
+            bool available = target != null && updateRequest == null;
+            bool header = available && page != "Help";
+            Show("UpdateDot", available);
+            Show("VersionBadge", !header);
+            Show("HeaderUpdate", header);
+            Show("UpdateNow", available);
+            bool ready = available && CanUpdate;
+            Enable("HeaderUpdate", ready);
+            Enable("UpdateNow", ready);
+            string hint = available ? English.T("Доступна версия ") + target : English.T("Настройки и справка");
+            Get<Button>("HelpTab").ToolTip = hint;
+            Get<Button>("HeaderUpdate").ToolTip = hint;
+            Show("CheckUpdate", manualOffer == null);
+            Get<Button>("CheckUpdate").Content = updateRequest != null || pendingUpdate != null
+                ? English.T("Отменить") : English.T("Проверить");
         }
 
         private void ScheduleUpdateCheck(double seconds)
@@ -97,7 +130,7 @@ namespace Volna
             updateTimer.Start();
         }
 
-        private async Task CheckUpdates(string approved = null)
+        private async Task CheckUpdates(string approved = null, string offerKey = null)
         {
             if (closing || disconnected || updateRequest != null || pendingUpdate != null) return;
             updateTimer.Stop();
@@ -107,33 +140,30 @@ namespace Volna
                 updateRequest = request;
                 UpdateState(English.T("Проверка выпуска…"));
                 string message = null;
-                bool available = false;
+
                 try
                 {
                     // A manual download must revalidate the exact release shown
                     // on the first click. DownloadAsync performs that check.
                     var next = approved ?? await Task.Run(() => ReleaseFeed.LatestAsync(BuildInfo.Version, request.Token));
                     if (request != updateRequest || closing) return;
+                    if (offerKey != null && (next == null || ReleaseFeed.OfferKey(next) != offerKey))
+                        throw new InvalidOperationException(English.T("Выпуск изменился. Проверьте обновления заново."));
                     if (next == null)
                         message = English.T("Установлена последняя версия · ") + BuildInfo.Version;
-                    else if (updateRestricted)
+                    else if (updateRestricted || (approved == null && offerKey == null && Get<CheckBox>("AutoUpdate").IsChecked != true))
                     {
-                        available = true;
-                        message = English.T("Доступна ") + next + English.T(". Для установки откройте Волну, удерживая Shift.");
-                    }
-                    else if (approved == null && Get<CheckBox>("AutoUpdate").IsChecked != true)
-                    {
-                        available = true;
                         manualOffer = next;
-                        message = English.T("Доступна ") + next + English.T(". После загрузки установится при выходе.");
+                        message = OfferLabel();
                     }
                     else
                     {
-                        UpdateState(English.T("Загрузка ") + next + "…", true);
+                        downloading = next;
+                        RefreshUpdateLabel();
                         var payload = await Task.Run(() => ReleaseFeed.DownloadAsync(BuildInfo.Version, next, request.Token));
                         if (request != updateRequest || closing) return;
                         pendingUpdate = payload;
-                        message = English.T("Версия ") + next + English.T(" установится при выходе");
+                        message = OfferLabel();
                     }
                 }
                 catch (OperationCanceledException) { message = English.T("Обновление отменено"); }
@@ -145,7 +175,8 @@ namespace Volna
                     if (request == updateRequest)
                     {
                         updateRequest = null;
-                        if (!closing) UpdateState(message, available);
+                        downloading = null;
+                        if (!closing) UpdateState(message);
                         ScheduleUpdateCheck(TimeSpan.FromHours(12).TotalSeconds);
                     }
                 }
@@ -157,6 +188,7 @@ namespace Volna
             updateTimer.Stop();
             var active = updateRequest;
             updateRequest = null;
+            downloading = manualOffer = null;
             active?.Cancel();
             if (!closing)
             {
@@ -167,6 +199,11 @@ namespace Volna
 
         private async Task InstallOnExit()
         {
+            if (transferOffer != null && !preparingElevation)
+            {
+                LaunchOrdinaryUpdater();
+                return;
+            }
             var package = pendingUpdate;
             if (package == null || preparingElevation || updateRestricted || state == null || state.supported) return;
             Window.Title = English.T("Волна · Установка ") + package.Version;
@@ -182,6 +219,21 @@ namespace Volna
             {
                 MessageBox.Show(Window, English.T("Не удалось установить обновление. Закройте другие копии Волны и проверьте доступ к папке приложения. При необходимости распакуйте последний выпуск целиком."),
                     English.T("Обновление Волны"), MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (restartAfterUpdate)
+            {
+                try
+                {
+                    using (var app = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                        Assembly.GetExecutingAssembly().Location, "--updated") { WorkingDirectory = InstallFolder, UseShellExecute = false }))
+                        if (app == null) throw new IOException();
+                }
+                catch (Exception)
+                {
+                    MessageBox.Show(Window, English.T("Обновление установлено. Откройте Волну вручную."),
+                        English.T("Обновление Волны"), MessageBoxButton.OK, MessageBoxImage.Information);
+                }
             }
         }
     }

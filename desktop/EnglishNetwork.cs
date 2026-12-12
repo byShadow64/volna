@@ -10,6 +10,7 @@ namespace Volna
             map[" и "] = " and ";
             map["HTTPS в "] = "HTTPS at ";
             map["Прокси "] = "Proxy ";
+            map["Ошибка ответа"] = "Invalid response";
             map["Ошибка TLS"] = "TLS error";
             map["Вход в сеть"] = "Sign-in needed";
             map["Ограничение"] = "Restricted";
@@ -85,7 +86,7 @@ namespace Volna
             map["Проверка соединения"] = "Connection check";
             map["«Профиль активен» означает, что движок запущен. Для проверки сайтов нажмите «Проверить сейчас». Счётчик рядом с сервисом показывает число доступных адресов по HTTPS на момент замера. Чтобы запускать проверку после каждого ручного включения или смены профиля, включите «Автопроверку». Выбор действует до закрытия окна. При смене сети Волна предложит повторить замер."] = "“Profile active” means the engine is running. Click “Check now” to test the sites. The counter next to each service shows how many addresses were reachable over HTTPS during the check. Turn on “Auto-check” to run a check whenever you manually enable or change profiles. This setting lasts until you close the window. If your network changes, Volna will suggest checking again.";
             map["Обновления"] = "Updates";
-            map["При запуске без повышения прав Волна проверяет стабильные выпуски на GitHub. После проверки SHA-256 новая версия установится при выходе. Кнопка «Отменить» снимает запланированную установку. С правами администратора доступна только ручная проверка."] = "When running without administrator rights, Volna checks GitHub for stable releases. After verifying the SHA-256 checksum, Volna installs the update on exit. Click “Cancel” to cancel the scheduled installation. When running as administrator, you can only check for updates manually.";
+            map["Если доступна новая версия, нажмите «Обновить» и подтвердите перезапуск. При запуске от администратора сначала нажмите «Проверить». Установка пройдёт без повышенных прав. Автообновление загружает проверенный выпуск и устанавливает его при выходе. Кнопка «Отменить» снимает запланированную установку."] = "When a new version is available, click “Update” and confirm the restart. If running as administrator, click “Check” first. Installation runs without administrator rights. Auto-update downloads the verified release and installs it on exit. Click “Cancel” to cancel the scheduled installation.";
             map["Сравнение и отчёты"] = "Comparisons and reports";
             map["Отключите профиль и DNS Волны. Выполните контрольный замер с другой программой, остановите её и нажмите «Сравнить профили». Строки результатов раскрываются по нажатию. Значок загрузки в разделе проверки сохраняет отчёт JSON. Тест HTTPS не оценивает качество видео и голосовой связи."] = "Turn off the profile and Volna DNS. Run a baseline check with another app active, stop that app, then click “Compare profiles”. Click a row to expand it. The download icon in the connection check section saves a JSON report. The HTTPS check does not measure video or voice quality.";
 

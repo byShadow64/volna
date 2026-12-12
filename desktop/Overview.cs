@@ -163,6 +163,7 @@ namespace Volna
             if (networkChanged && page == "Overview" && !Busy && String.IsNullOrEmpty(problem))
                 message = English.T("Изменилось сетевое подключение. Нажмите «Проверить сейчас», чтобы обновить результаты.");
             Notice(message, !String.IsNullOrEmpty(problem), Busy);
+            RenderUpdateControls();
             RenderDns();
             RenderTuneDns();
             RenderPings();
@@ -175,10 +176,31 @@ namespace Volna
             Show("Notice", !String.IsNullOrWhiteSpace(message) || busy);
             Text("Message", busy && String.IsNullOrWhiteSpace(message) ? English.T("Подготовка…") : message);
             Get<TextBlock>("Message").SetResourceReference(TextBlock.ForegroundProperty, problem ? "Bad" : "Ink");
+            Show("CopyProblem", problem && !busy && !String.IsNullOrWhiteSpace(message));
             Show("Progress", busy);
             Get<ProgressBar>("Progress").IsIndeterminate = busy && motion;
             Show("Cancel", busy && new[] { "tune", "compare", "check", "install", "recover", "dns-ping", "dns-test", "dns", "reference" }.Contains(state.busy));
             Enable("Cancel", !pending);
+        }
+
+        private async void CopyProblem()
+        {
+            var icon = Get<Path>("ProblemIcon");
+            if (icon.Tag != null) return;
+            var original = icon.Data;
+            icon.Tag = original;
+            try
+            {
+                Clipboard.SetText(Get<TextBlock>("Message").Text);
+                icon.Data = Geometry.Parse("M3 12L9 18 21 5");
+            }
+            catch (System.Runtime.InteropServices.COMException)
+            {
+                icon.Data = Geometry.Parse("M4 4L20 20 M20 4L4 20");
+            }
+            await System.Threading.Tasks.Task.Delay(1300);
+            icon.Data = original;
+            icon.Tag = null;
         }
 
         private static SolidColorBrush ColorBrush(string hex)
@@ -201,7 +223,7 @@ namespace Volna
                 // WPF can freeze an unanimated brush when the first template
                 // resolves it. Start the transition before publishing it.
                 var next = new SolidColorBrush((Color)ColorConverter.ConvertFromString(colors[i]));
-                if (motion)
+                if (motion && Window.IsVisible)
                 {
                     var color = new System.Windows.Media.Animation.ColorAnimation(old.Color, next.Color, TimeSpan.FromMilliseconds(225)) {
                         FillBehavior = System.Windows.Media.Animation.FillBehavior.Stop
@@ -234,7 +256,7 @@ namespace Volna
             Block(English.T("DNS по категориям"), English.T("Выберите браузер или Windows и укажите нужные категории. В режиме «Авто» девять операторов получают по два тестовых имени из каждой выбранной категории. Волна выбирает основной DNS и, если возможно, резервный. При сбое запрос может получить резервный сервер. Смена DNS не меняет ваш IP-адрес. При выборе вручную запросы получает только один оператор. Для AdGuard, Mullvad и Control D используются варианты без фильтрации. Для Windows нужны права администратора. Чтобы отключить только DNS, нажмите «Отключить DNS Волны»."));
             Block(English.T("Пинг DNS"), English.T("В разделе DNS нажмите «Пинг DNS». Волна отправит каждому серверу три запроса для example.com и покажет число успешных ответов и медиану задержки. Профиль и правила DNS не изменятся."));
             Block(English.T("Проверка соединения"), English.T("«Профиль активен» означает, что движок запущен. Для проверки сайтов нажмите «Проверить сейчас». Счётчик рядом с сервисом показывает число доступных адресов по HTTPS на момент замера. Чтобы запускать проверку после каждого ручного включения или смены профиля, включите «Автопроверку». Выбор действует до закрытия окна. При смене сети Волна предложит повторить замер."));
-            Block(English.T("Обновления"), English.T("При запуске без повышения прав Волна проверяет стабильные выпуски на GitHub. После проверки SHA-256 новая версия установится при выходе. Кнопка «Отменить» снимает запланированную установку. С правами администратора доступна только ручная проверка."));
+            Block(English.T("Обновления"), English.T("Если доступна новая версия, нажмите «Обновить» и подтвердите перезапуск. При запуске от администратора сначала нажмите «Проверить». Установка пройдёт без повышенных прав. Автообновление загружает проверенный выпуск и устанавливает его при выходе. Кнопка «Отменить» снимает запланированную установку."));
             Block(English.T("Сравнение и отчёты"), English.T("Отключите профиль и DNS Волны. Выполните контрольный замер с другой программой, остановите её и нажмите «Сравнить профили». Строки результатов раскрываются по нажатию. Значок загрузки в разделе проверки сохраняет отчёт JSON. Тест HTTPS не оценивает качество видео и голосовой связи."));
         }
     }
