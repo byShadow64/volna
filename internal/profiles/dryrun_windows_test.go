@@ -22,7 +22,7 @@ func TestWindowsEngine(t *testing.T) {
 	if err := bundle.Verify(dir); err != nil {
 		t.Fatal(err)
 	}
-	selections(t, SmartSystem, func(t *testing.T, s Selection) {
+	check := func(t *testing.T, s Selection) {
 		args, err := s.Args()
 		if err != nil {
 			t.Fatal(err)
@@ -48,5 +48,17 @@ func TestWindowsEngine(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
+	}
+	selections(t, SmartSystem, check)
+	// Include the longest generated command as well as a direct default
+	// with only a single provider routed.
+	t.Run("mixed-ai", func(t *testing.T) {
+		check(t, Selection{Profile: SmartSystem, Services: []string{"youtube", "discord", "ai"}, Routes: map[string]string{
+			"youtube": "combined", "discord": "reverse", "ai": "split", "ai-claude": "combined",
+			"ai-gemini": "reverse", "ai-studio": "split", "ai-perplexity": "combined",
+		}})
+	})
+	t.Run("single-ai-override", func(t *testing.T) {
+		check(t, Selection{Profile: SmartSystem, Services: []string{"ai"}, Routes: map[string]string{"ai": "direct", "ai-claude": "reverse"}})
 	})
 }

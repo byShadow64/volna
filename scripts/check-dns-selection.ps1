@@ -43,11 +43,18 @@ function Test-DnsSelection {
         $type.GetField('previewChoices', $flags).SetValue($desktop, $draft)
         $type.GetField('previewNetwork', $flags).SetValue($desktop, $type.GetField('networkVersion', $flags).GetValue($desktop))
         $renderDns.Invoke($desktop, $null)
-        foreach ($line in 'Applied','Preview') {
-            if (-not $rows['video'].$line.IsVisible -or $rows['video'].$line.Text -notmatch '4\D+4' -or
-                -not $rows['ai'].$line.IsVisible -or $rows['ai'].$line.Text -notmatch '10\D+10') {
-                throw "Incorrect automatic DNS counts in $line."
+        # WPF builds these labels from individual Runs. Read the actual
+        # document range, including the separately styled health counter.
+        function Assert-DnsCounter($Block, [int]$Passed, [int]$Total) {
+            $text = [System.Windows.Documents.TextRange]::new($Block.ContentStart,$Block.ContentEnd).Text
+            if ($Block.Visibility -ne [System.Windows.Visibility]::Visible -or
+                $text -notmatch "(?<!\d)$Passed\D+$Total(?!\d)") {
+                throw "Expected visible DNS counts $Passed/$Total. Rendered '$text' ($($Block.Visibility))."
             }
+        }
+        foreach ($line in 'Applied','Preview') {
+            Assert-DnsCounter $rows['video'].$line 4 4
+            Assert-DnsCounter $rows['ai'].$line 10 10
         }
 
         # Pinning the automatic winner is an edit even without a backup.
@@ -100,10 +107,9 @@ function Test-DnsSelection {
         $type.GetField('previewWindows', $flags).SetValue($desktop, $true)
         $type.GetField('previewChoices', $flags).SetValue($desktop, $draft)
         $renderDns.Invoke($desktop, $null)
-        if (-not $rows['ai'].Preview.IsVisible -or $rows['ai'].Preview.Text -notmatch '4\D+5' -or
-            $rows['games'].Preview.Text -notmatch '2\D+2' -or $rows['ai'].Applied.Text -notmatch '10\D+10') {
-            throw 'The manual preview and running DNS counters were mixed.'
-        }
+        Assert-DnsCounter $rows['ai'].Preview 4 5
+        Assert-DnsCounter $rows['games'].Preview 2 2
+        Assert-DnsCounter $rows['ai'].Applied 10 10
         $rows['ai'].Server.SelectedValue = 'auto'
         $renderDns.Invoke($desktop, $null)
         if ($zones.Invoke($desktop, $null)['ai'] -ne 'auto' -or $rows['ai'].Preview.IsVisible) {
