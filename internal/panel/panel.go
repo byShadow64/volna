@@ -1,17 +1,15 @@
-// Package panel serves a local, token-protected browser control surface.
+// Package panel speaks UTF-8 JSON Lines over the desktop process's pipes.
+// The core never accepts control commands over a network socket.
 package panel
 
 import (
-	"crypto/rand"
-	"crypto/subtle"
-	"embed"
-	"encoding/hex"
+	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
-	"net/http"
 	"runtime"
-	"strings"
+	"unicode/utf8"
 
 	"github.com/byShadow64/volna/internal/app"
 	"github.com/byShadow64/volna/internal/browser"
@@ -20,24 +18,12 @@ import (
 	"github.com/byShadow64/volna/internal/profiles"
 )
 
-//go:embed ui/*
-var ui embed.FS
-
 type Panel struct {
-	Controller           *app.Controller
-	Address              func() string
-	Host, Token, Version string
-	Initial              profiles.Selection
-	Quit                 func()
+	Controller *app.Controller
+	Address    func() string
+	Version    string
+	Initial    profiles.Selection
 }
-
-func Token() string {
-	var b [32]byte
-	rand.Read(b[:])
-	return hex.EncodeToString(b[:])
-}
-
-func (p *Panel) URL() string { return "http://" + p.Host + "/#" + p.Token }
 
 type view struct {
 	Categories []catalog.Category `json:"categories"`
@@ -60,84 +46,98 @@ func (p *Panel) view() view {
 	return v
 }
 
-func (p *Panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'none'")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("Cache-Control", "no-store")
-	if r.Host != p.Host || (r.Header.Get("Origin") != "" && r.Header.Get("Origin") != "http://"+p.Host) {
-		http.Error(w, "forbidden", 403)
-		return
+type response struct {
+	State view   `json:"state"`
+	Error string `json:"error"`
+}
+
+type farewell struct {
+	Quit  bool   `json:"quit"`
+	Error string `json:"error,omitempty"`
+}
+
+// Serve owns the controller and local proxy until quit, EOF or a pipe error.
+// Acknowledge quit only after all profile and DNS cleanup has finished.
+func (p *Panel) Serve(in io.Reader, out io.Writer, closeProxy func() error) error {
+	enc := json.NewEncoder(out)
+	quit, err := p.read(in, enc)
+	err = errors.Join(err, p.Controller.Close(), closeProxy())
+	if !quit {
+		return err
 	}
-	path := r.URL.Path
-	if strings.HasPrefix(path, "/api/") {
-		if p.Token == "" || subtle.ConstantTimeCompare([]byte(p.Token), []byte(r.Header.Get("X-Volna-Token"))) != 1 {
-			http.Error(w, "forbidden", 403)
-			return
-		}
-		switch {
-		case path == "/api/state" && r.Method == "GET":
-		case path == "/api/action" && r.Method == "POST":
-			if r.Header.Get("Content-Type") != "application/json" || r.Header.Get("Origin") != "http://"+p.Host {
-				http.Error(w, "forbidden", 403)
-				return
-			}
-			var req app.Request
-			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
-			dec.DisallowUnknownFields()
-			if dec.Decode(&req) != nil || dec.Decode(new(any)) != io.EOF {
-				http.Error(w, "Неверный формат команды", 400)
-				return
-			}
-			if req.Action == "quit" {
-				w.WriteHeader(http.StatusNoContent)
-				p.Quit()
-				return
-			}
-			if err := p.action(req); err != nil {
-				http.Error(w, err.Error(), 409)
-				return
-			}
-		default:
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(p.view())
-		return
-	}
-	if r.Method != "GET" {
-		http.NotFound(w, r)
-		return
-	}
-	mime := map[string]string{"/": "text/html; charset=utf-8", "/app.css": "text/css; charset=utf-8", "/app.js": "text/javascript; charset=utf-8", "/volna.svg": "image/svg+xml"}[path]
-	if mime == "" {
-		http.NotFound(w, r)
-		return
-	}
-	if path == "/" {
-		path = "/index.html"
-	}
-	data, err := ui.ReadFile("ui" + path)
+	ack := farewell{Quit: true}
 	if err != nil {
-		http.NotFound(w, r)
-		return
+		ack.Error = err.Error()
 	}
-	w.Header().Set("Content-Type", mime)
-	w.Write(data)
+	return errors.Join(err, enc.Encode(ack))
+}
+
+const maxCommand = 1024
+
+func (p *Panel) read(in io.Reader, enc *json.Encoder) (bool, error) {
+	// Allow a UTF-8 byte order mark on the first line and Windows CRLF.
+	reader := bufio.NewReaderSize(in, maxCommand+5)
+	for first := true; ; first = false {
+		line, err := reader.ReadSlice('\n')
+		if err == io.EOF && len(line) == 0 {
+			return false, nil
+		}
+		if err == bufio.ErrBufferFull {
+			// Drain only the oversized record. Preserve framing for the next command.
+			for err == bufio.ErrBufferFull {
+				_, err = reader.ReadSlice('\n')
+			}
+			line = nil
+		}
+		if err != nil && err != io.EOF {
+			return false, err
+		}
+		line = bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
+		if first {
+			line = bytes.TrimPrefix(line, []byte("\xef\xbb\xbf"))
+		}
+		req, problem := decode(line)
+		if problem == nil {
+			if req.Action == "quit" {
+				return true, nil
+			}
+			problem = p.action(req)
+		}
+		resp := response{State: p.view()}
+		if problem != nil {
+			resp.Error = problem.Error()
+		}
+		if err := enc.Encode(resp); err != nil {
+			return false, err
+		}
+	}
+}
+
+func decode(line []byte) (app.Request, error) {
+	var req app.Request
+	dec := json.NewDecoder(bytes.NewReader(line))
+	dec.DisallowUnknownFields()
+	if len(line) > maxCommand || !utf8.Valid(line) || dec.Decode(&req) != nil || req.Action == "" || dec.Decode(new(any)) != io.EOF {
+		return app.Request{}, errors.New("Неверный формат команды")
+	}
+	return req, nil
 }
 
 func (p *Panel) action(req app.Request) error {
-	if req.Action == "open" {
+	switch req.Action {
+	case "state":
+		return nil
+	case "open":
+		// Browser destinations come only from the active, validated profile.
 		v := p.view()
 		if v.PAC == "" {
-			return errors.New("Сначала запустите встроенный профиль")
+			return errors.New("Сначала запустите встроенный профиль или включите DNS в браузере")
 		}
 		if v.Active == nil || !profiles.Native(v.Active.Profile) {
 			return browser.OpenWindow(v.PAC)
 		}
 		return browser.OpenServices(v.PAC, v.Active.Services)
+	default:
+		return p.Controller.Start(req)
 	}
-	return p.Controller.Start(req)
 }

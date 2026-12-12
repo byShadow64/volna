@@ -1,105 +1,266 @@
-// Run from the repository root with: go run ./scripts/build.go
+// Run from the repository root with Go and the .NET 10 SDK:
+//
+//	go run ./scripts/build.go [-stage]
 package main
 
 import (
 	"archive/zip"
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
+	"flag"
 	"fmt"
+	"io"
 	"log"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
 const (
-	version = "0.1.0"
-	winres  = "github.com/tc-hib/go-winres@v0.3.3"
-	exeName = "Volna.exe"
-	zipName = "Volna-" + version + "-windows-amd64.zip"
+	version  = "0.2.0"
+	exeName  = "Volna.exe"
+	coreName = "app/Volna.Core.exe"
+	zipName  = "Volna-" + version + "-windows-amd64.zip"
 )
 
 func main() {
+	stage := flag.Bool("stage", false, "собрать только приложение и ядро без архива")
+	flag.Parse()
 	if os.Getenv("GITHUB_REF_TYPE") == "tag" && os.Getenv("GITHUB_REF_NAME") != "v"+version {
 		log.Fatal("Тег выпуска должен совпадать с версией v" + version)
-	}
-	if err := os.MkdirAll("dist", 0755); err != nil {
-		log.Fatal(err)
 	}
 	if err := compile(); err != nil {
 		log.Fatal(err)
 	}
-	if err := bundle(); err != nil {
-		log.Fatal(err)
+	if !*stage {
+		if err := bundle(); err != nil {
+			log.Fatal(err)
+		}
 	}
 }
 
-func run(cmd *exec.Cmd) error {
+// Use exact compiler and reference files on every OS. Only the two resulting
+// executables are staged. Roslyn and .NET reference assemblies stay out of dist.
+func compile() error {
+	if _, err := exec.LookPath("dotnet"); err != nil {
+		return fmt.Errorf("для сборки нужен .NET SDK 10: %w", err)
+	}
+	dir, err := os.MkdirTemp("", "volna-build-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	corePath := filepath.Join(dir, filepath.Base(coreName))
+	cmd := exec.Command("go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
+		"-ldflags=-s -w -buildid= -H=windowsgui -X main.version="+version,
+		"-o", corePath, "./cmd/volna")
+	cmd.Env = append(os.Environ(), "GOOS=windows", "GOARCH=amd64", "GOAMD64=v1", "CGO_ENABLED=0")
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return err
+	}
+	core, err := os.ReadFile(corePath)
+	if err != nil {
+		return err
+	}
+	if err := desktop(dir, sha256.Sum256(core)); err != nil {
+		return err
+	}
+	gui, err := os.ReadFile(filepath.Join(dir, exeName))
+	if err != nil {
+		return err
+	}
+	if !bytes.Contains(gui, []byte(`level="asInvoker" uiAccess="false"`)) {
+		return fmt.Errorf("в файле %s отсутствует манифест asInvoker", exeName)
+	}
+	if err := os.MkdirAll("dist/app", 0755); err != nil {
+		return err
+	}
+	if err := os.WriteFile("dist/"+coreName, core, 0755); err != nil {
+		return err
+	}
+	return os.WriteFile("dist/"+exeName, gui, 0755)
+}
+
+var references = []string{
+	"mscorlib", "System", "System.Core", "System.Xml", "System.Xml.Linq", "System.Data",
+	"System.Configuration", "System.Net.Http", "System.Runtime.Serialization", "System.Security",
+	"System.Xaml", "System.Web.Extensions", "WindowsBase", "PresentationCore",
+	"PresentationFramework", "System.Drawing", "System.Windows.Forms", "Microsoft.CSharp",
+}
+
+func desktop(dir string, digest [32]byte) error {
+	compiler := []string{"csc.dll", "csc.deps.json", "csc.runtimeconfig.json",
+		"Microsoft.CodeAnalysis.dll", "Microsoft.CodeAnalysis.CSharp.dll"}
+	if err := unpack(dir, "microsoft.net.compilers.toolset", "5.0.0",
+		"e3f0207e7a8caf2cf79ad8f276eb20b2b880b3a7bb0e8ad27b4d3183d0a81627",
+		"tasks/netcore/bincore/", compiler); err != nil {
+		return err
+	}
+	args := []string{"exec", "csc.dll", "-noconfig", "-nostdlib+", "-nologo", "-utf8output",
+		"-codepage:65001", "-deterministic+", "-optimize+", "-debug-", "-target:winexe",
+		"-platform:x64", "-out:" + exeName, "-win32manifest:volna.manifest", "-win32icon:volna.ico",
+		"-pathmap:" + dir + "=/_"}
+	var assemblies []string
+	for _, name := range references {
+		assemblies = append(assemblies, name+".dll")
+		args = append(args, "-reference:"+name+".dll")
+	}
+	if err := unpack(dir, "microsoft.netframework.referenceassemblies.net48", "1.0.3",
+		"8a7e348538e7eb91351696911689f49e3d4f63f8bab517432bbe159b8b1104a2",
+		"build/.NETFramework/v4.8/", assemblies); err != nil {
+		return err
+	}
+	if err := icon(dir); err != nil {
+		return err
+	}
+	info := fmt.Sprintf(`using System.Reflection;
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
+[assembly: AssemblyTitle("Волна")]
+[assembly: AssemblyProduct("Volna")]
+[assembly: AssemblyVersion("%[1]s.0")]
+[assembly: AssemblyFileVersion("%[1]s.0")]
+[assembly: AssemblyInformationalVersion("%[1]s")]
+namespace Volna {
+    internal static class BuildInfo {
+        public const string CoreSHA256 = "%[2]x";
+        public const string Version = "%[1]s";
+    }
+}
+`, version, digest)
+	if err := os.WriteFile(filepath.Join(dir, "BuildInfo.g.cs"), []byte(info), 0600); err != nil {
+		return err
+	}
+	args = append(args, "BuildInfo.g.cs")
+	// Compile normalized, sorted inputs so checkout line endings and local
+	// paths don't leak into the managed executable or embedded XAML.
+	for _, pattern := range []string{"volna.manifest", "*.cs", "*.xaml"} {
+		sources, err := filepath.Glob("desktop/" + pattern)
+		if err != nil || len(sources) == 0 {
+			return fmt.Errorf("не найдены исходники desktop/%s", pattern)
+		}
+		for _, path := range sources {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			name := filepath.Base(path)
+			if err := os.WriteFile(filepath.Join(dir, name), normalize(data), 0600); err != nil {
+				return err
+			}
+			switch filepath.Ext(name) {
+			case ".cs":
+				args = append(args, name)
+			case ".xaml":
+				args = append(args, "-resource:"+name+","+name)
+			}
+		}
+	}
+	cmd := exec.Command("dotnet", args...)
+	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	return cmd.Run()
 }
 
-func compile() error {
-	// Embed the icon and the non-elevating manifest only in release builds.
-	r, err := os.CreateTemp("cmd/volna", "rsrc_*_windows_amd64.syso")
+// Windows Vista and later support a 256x256 PNG directly inside an ICO file.
+func icon(dir string) error {
+	data, err := os.ReadFile("cmd/volna/winres/volna.png")
 	if err != nil {
 		return err
 	}
-	defer os.Remove(r.Name())
-	if err := r.Close(); err != nil {
+	header := []byte{0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 32, 0}
+	header = binary.LittleEndian.AppendUint32(header, uint32(len(data)))
+	header = binary.LittleEndian.AppendUint32(header, 22)
+	return os.WriteFile(filepath.Join(dir, "volna.ico"), append(header, data...), 0600)
+}
+
+// Never run code from the package cache. Verify the archive on each build and
+// extract only named members into a fresh private directory.
+func unpack(dir, id, ver, want, prefix string, files []string) error {
+	cache, err := os.UserCacheDir()
+	if err != nil {
 		return err
 	}
-	if err := run(exec.Command("go", "run", winres, "make",
-		"--in", "cmd/volna/winres/winres.json", "--arch", "amd64",
-		"--file-version", version, "--product-version", version,
-		"--out", r.Name(), "--no-suffix")); err != nil {
-		return fmt.Errorf("ресурсы Windows: %w", err)
+	name := id + "." + ver + ".nupkg"
+	path := filepath.Join(cache, "volna-build", name)
+	data, err := os.ReadFile(path)
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != want {
+		fmt.Println("NuGet", name)
+		client := http.Client{Timeout: 2 * time.Minute}
+		resp, err := client.Get("https://api.nuget.org/v3-flatcontainer/" + id + "/" + ver + "/" + name)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("%s: %s", name, resp.Status)
+		}
+		data, err = io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+		if err != nil {
+			return err
+		}
+		if fmt.Sprintf("%x", sha256.Sum256(data)) != want {
+			return fmt.Errorf("не совпала контрольная сумма SHA-256 пакета %s", name)
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err == nil {
+			_ = os.WriteFile(path, data, 0600) // The cache is optional.
+		}
 	}
+	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return err
+	}
+	for _, name := range files {
+		f, err := z.Open(prefix + name)
+		if err != nil {
+			return err
+		}
+		data, err := io.ReadAll(f)
+		f.Close()
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
-	cmd := exec.Command("go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
-		"-ldflags=-s -w -buildid= -X main.version="+version,
-		"-o", "dist/"+exeName, "./cmd/volna")
-	cmd.Env = append(os.Environ(), "GOOS=windows", "GOARCH=amd64", "GOAMD64=v1", "CGO_ENABLED=0")
-	return run(cmd)
+func normalize(data []byte) []byte {
+	return bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
 }
 
 func bundle() error {
-	exe, err := os.ReadFile("dist/" + exeName)
-	if err != nil {
-		return err
-	}
-	if !bytes.Contains(exe, []byte(`level="asInvoker" uiAccess="false"`)) {
-		return fmt.Errorf("в файле %s отсутствует манифест asInvoker", exeName)
-	}
-
-	var buf bytes.Buffer
+	var buf, sums bytes.Buffer
 	z := zip.NewWriter(&buf)
-	files := []string{exeName, "README.md", "THIRD_PARTY.md",
-		"licenses/go.txt", "licenses/winws2-notices.txt", "licenses/zapret2.txt"}
-	files = append(files, "CHANGELOG.md", "SECURITY.md", "CONTRIBUTING.md", "docs/panel.png", "docs/dns.png", "docs/volna.svg", "docs/ARCHITECTURE.md")
+	files := []string{exeName, coreName, "README.md", "THIRD_PARTY.md",
+		"licenses/go.txt", "licenses/winws2-notices.txt", "licenses/zapret2.txt",
+		"CHANGELOG.md", "SECURITY.md", "CONTRIBUTING.md", "docs/panel.png",
+		"docs/dns.png", "docs/volna.svg", "docs/ARCHITECTURE.md"}
 	for _, name := range files {
-		data := exe
-		if name != exeName {
-			data, err = os.ReadFile(name)
-			if err != nil {
-				return err
-			}
-			if filepath.Ext(name) != ".png" {
-				data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
-				// Keep source links usable when reading the docs from the release ZIP.
-				if filepath.Ext(name) == ".md" {
-					for _, folder := range []string{"internal/", "cmd/", ".github/"} {
-						for _, prefix := range []string{"(", "(../"} {
-							data = bytes.ReplaceAll(data, []byte(prefix+folder), []byte("(https://github.com/byShadow64/volna/blob/v"+version+"/"+folder))
-						}
-					}
-					data = bytes.ReplaceAll(data, []byte(`href="go.mod"`), []byte(`href="https://github.com/byShadow64/volna/blob/v`+version+`/go.mod"`))
-				}
+		path := name
+		if filepath.Ext(name) == ".exe" {
+			path = "dist/" + name
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		switch filepath.Ext(name) {
+		case ".exe":
+			fmt.Fprintf(&sums, "%x  %s\n", sha256.Sum256(data), name)
+		case ".txt", ".svg", ".md":
+			data = normalize(data)
+			if filepath.Ext(name) == ".md" {
+				data = sourceLinks(data)
 			}
 		}
-		// Avoid machine-specific modes, timestamps and absolute paths.
-		header := &zip.FileHeader{Name: filepath.ToSlash(name), Method: zip.Deflate}
+		header := &zip.FileHeader{Name: name, Method: zip.Deflate}
 		header.Modified = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 		w, err := z.CreateHeader(header)
 		if err != nil {
@@ -115,7 +276,19 @@ func bundle() error {
 	if err := os.WriteFile("dist/"+zipName, buf.Bytes(), 0644); err != nil {
 		return err
 	}
-	sums := fmt.Sprintf("%x  %s\n%x  %s\n", sha256.Sum256(buf.Bytes()), zipName, sha256.Sum256(exe), exeName)
-	fmt.Print(sums)
-	return os.WriteFile("dist/SHA256SUMS.txt", []byte(sums), 0644)
+	hashes := fmt.Sprintf("%x  %s\n%s", sha256.Sum256(buf.Bytes()), zipName, sums.String())
+	fmt.Print(hashes)
+	return os.WriteFile("dist/SHA256SUMS.txt", []byte(hashes), 0644)
+}
+
+// Keep source links usable when reading the docs from the release ZIP.
+func sourceLinks(data []byte) []byte {
+	base := "https://github.com/byShadow64/volna/blob/v" + version + "/"
+	s := string(data)
+	for _, folder := range []string{"internal/", "cmd/", "desktop/", "scripts/", ".github/"} {
+		for _, prefix := range []string{"(", "(../"} {
+			s = strings.ReplaceAll(s, prefix+folder, "("+base+folder)
+		}
+	}
+	return []byte(strings.ReplaceAll(s, `href="go.mod"`, `href="`+base+`go.mod"`))
 }

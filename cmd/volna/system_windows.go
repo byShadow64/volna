@@ -57,3 +57,13 @@ func lock() (func(), error) {
 	}
 	return func() { windows.CloseHandle(h) }, nil
 }
+
+func redirected() bool {
+	for _, stream := range []*os.File{os.Stdin, os.Stdout, os.Stderr} {
+		kind, err := windows.GetFileType(windows.Handle(stream.Fd()))
+		if err != nil || kind != windows.FILE_TYPE_PIPE {
+			return false
+		}
+	}
+	return true
+}

@@ -57,7 +57,7 @@ func (h *Hub) SetDNS(plan catalog.Plan) error {
 		}
 	}
 	h.dns, h.dnsDialers = next, dialers
-	h.cancelChangedLocked()
+	h.rebuildLocked()
 	return nil
 }
 
@@ -65,7 +65,7 @@ func (h *Hub) SetDNS(plan catalog.Plan) error {
 func (h *Hub) RoutedHosts() []string {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	return h.routedLocked()
+	return slices.Clone(h.routes.routed)
 }
 
 func (h *Hub) routedLocked() []string {
@@ -86,7 +86,7 @@ func (h *Hub) routedLocked() []string {
 func (h *Hub) DirectHosts() []string {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	return h.directLocked()
+	return slices.Clone(h.routes.direct)
 }
 
 func (h *Hub) directLocked() []string {
@@ -113,26 +113,55 @@ type lease struct {
 	dial dialer
 }
 
-func (h *Hub) policyLocked(host string) (policy, dialer) {
-	p := policy{host: host, provider: h.dns.Provider(host)}
-	var d dialer
-	if h.current != nil {
-		d = h.current.dialerFor(host)
-		p.split = d != nil
-	}
-	if p.provider != "" {
-		d = h.dnsDialers[p.provider]
-	}
-	return p, d
+// The table and its PAC are immutable after publication. Build them only
+// when the active profile or category plan changes, never per connection.
+type routingTable struct {
+	routed, direct []string
+	pac            []byte
+	destinations   map[string]destination
 }
 
-// Do not disturb live streams whose DNS provider and TLS mode are unchanged.
-func (h *Hub) cancelChangedLocked() {
+type destination struct {
+	provider string
+	split    bool
+	dial     dialer
+}
+
+func (h *Hub) rebuildLocked() {
+	table := routingTable{routed: h.routedLocked(), direct: h.directLocked()}
+	if len(table.routed) > 0 {
+		table.pac = buildPAC(h.addr, table.routed, table.direct)
+		table.destinations = make(map[string]destination, len(table.routed))
+		for _, domain := range table.routed {
+			d := destination{provider: h.dns.Provider(domain)}
+			if h.current != nil {
+				d.dial = h.current.dialerFor(domain)
+				d.split = d.dial != nil
+			}
+			if d.provider != "" {
+				d.dial = h.dnsDialers[d.provider]
+			}
+			table.destinations[domain] = d
+		}
+	}
+	h.routes = table
+	// Do not disturb live streams whose provider and TLS mode are unchanged.
 	for l, cancel := range h.active {
-		if next, _ := h.policyLocked(l.host); next != l.policy {
+		if next, _ := table.lookup(l.host); next != l.policy {
 			cancel()
 		}
 	}
+}
+
+// Look up whole DNS labels only. "notyoutube.com" must not match "youtube.com".
+func (t *routingTable) lookup(host string) (policy, dialer) {
+	for name := host; name != ""; {
+		if d, ok := t.destinations[name]; ok {
+			return policy{host: host, provider: d.provider, split: d.split}, d.dial
+		}
+		_, name, _ = strings.Cut(name, ".")
+	}
+	return policy{host: host}, nil
 }
 
 // Decide and register under one lock so even an in-flight dial is cancelled
@@ -148,7 +177,7 @@ func (h *Hub) reserve(r *http.Request) (*lease, int) {
 		r.URL.Host != r.Host || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
 		return nil, http.StatusForbidden
 	}
-	p, dial := h.policyLocked(strings.ToLower(host))
+	p, dial := h.routes.lookup(strings.ToLower(host))
 	if dial == nil {
 		return nil, http.StatusForbidden
 	}

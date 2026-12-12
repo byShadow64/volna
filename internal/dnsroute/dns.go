@@ -188,6 +188,8 @@ func lookup(ctx context.Context, c *http.Client, provider, host string) ([]netip
 	if err != nil {
 		return nil, 0, errQuery
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	answers := make(chan dns.Message, 2)
 	for _, kind := range []dns.Type{dns.TypeA, dns.TypeAAAA} {
 		go func() {
@@ -201,10 +203,16 @@ func lookup(ctx context.Context, c *http.Client, provider, host string) ([]netip
 	}
 	var ips []netip.Addr
 	ttl := ^uint32(0)
-	for range 2 {
+	var grace <-chan time.Time
+collect:
+	for i := range 2 {
 		select {
 		case <-ctx.Done():
 			return nil, 0, ctx.Err()
+		case <-grace:
+			// Retry the missing family soon, without extending short TTLs.
+			ttl = min(ttl, 5)
+			break collect
 		case reply := <-answers:
 			for _, a := range reply.Answers {
 				ttl = min(ttl, a.Header.TTL)
@@ -214,6 +222,13 @@ func lookup(ctx context.Context, c *http.Client, provider, host string) ([]netip
 				case *dns.AAAAResource:
 					ips = append(ips, netip.AddrFrom16(v.AAAA))
 				}
+			}
+			// A stalled A or AAAA query must not consume the whole caller
+			// budget once a validated public answer is available. Preserve
+			// at least 95% of the remaining time for the slower family.
+			if deadline, ok := ctx.Deadline(); ok && i == 0 && len(ips) > 0 {
+				left := time.Until(deadline)
+				grace = time.After(left - min(left/20, 100*time.Millisecond))
 			}
 		}
 	}

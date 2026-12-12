@@ -1,0 +1,152 @@
+using Microsoft.Win32;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+
+namespace Volna
+{
+    internal sealed partial class Desktop
+    {
+        private string reportKey;
+        private static readonly Dictionary<string,string[]> endpoints = new Dictionary<string,string[]> {
+            ["youtube"] = new [] { "www.youtube.com", "i.ytimg.com" },
+            ["discord"] = new [] { "discord.com", "cdn.discordapp.com" }
+        };
+
+        // Preserve expanded rows, keyboard focus and scroll position across polls.
+        private void Reports()
+        {
+            var set = state.measurements ?? Array.Empty<Report>();
+            var selected = Selected();
+            var key = json.Serialize(new { set, selected, state.reference, state.best, state.busy, state.plan });
+            Enable("Recommend", !Busy);
+            if (reportKey == key) return;
+            reportKey = key;
+            var rows = Get<StackPanel>("Results");
+            rows.Children.Clear();
+            var hosts = set.Length > 0 ? set[0].results.Select(r => r.host).ToArray() :
+                selected.SelectMany(id => endpoints[id]).ToArray();
+            var baseline = state.reference;
+            Show("Baseline", baseline != null);
+            if (baseline != null)
+                Text("Baseline", baseline.results.Select(r => r.host).SequenceEqual(hosts) ?
+                    "Контрольный замер   ·   " + Score(baseline) : "Контрольный замер выполнен для других сервисов");
+            bool compare = set.Length > 1 || state.busy == "compare" || state.busy == "tune";
+            Show("Metrics", !compare);
+            Show("Recommend", false);
+            if (!compare)
+            {
+                var m = set.FirstOrDefault();
+                Text("Passed", (m == null ? "—" : m.passed.ToString()) + " из " + hosts.Length);
+                Text("Median", m?.passed > 0 ? m.medianMs + " мс" : "— мс");
+                if (m == null)
+                    foreach (string host in hosts) rows.Children.Add(ResultRow(host, null));
+                else
+                    foreach (var r in m.results) rows.Children.Add(ResultRow(r.host, r));
+                Text("Caption", m == null ? "Проверка HTTPS не оценивает качество видео и звонков." :
+                    "Последняя проверка HTTPS   ·   " + NameOf(m.profile));
+                return;
+            }
+            foreach (var report in set)
+            {
+                var details = new StackPanel();
+                foreach (var r in report.results) details.Children.Add(ResultRow(r.host, r));
+                var summary = new TextBlock { Text = NameOf(report.profile) + "     " + Score(report),
+                    FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
+                summary.SetResourceReference(TextBlock.ForegroundProperty, report.profile == state.best ? "Good" : "Ink");
+                var expander = new Expander { Header = summary, Content = details, Padding = new Thickness(0,8,0,8),
+                    BorderThickness = new Thickness(0,0,0,1), HorizontalContentAlignment = HorizontalAlignment.Stretch };
+                expander.SetResourceReference(Control.BorderBrushProperty, "Line");
+                expander.SetResourceReference(Control.ForegroundProperty, "Ink");
+                rows.Children.Add(expander);
+            }
+            if (Smart(state.best) && state.plan != null)
+            {
+                var summary = new List<string> { Describe(state.plan) };
+                var before = set.FirstOrDefault(m => m.profile == "verify-direct");
+                var after = set.FirstOrDefault(m => m.profile == state.best);
+                if (before != null && after != null)
+                    foreach (var id in state.plan.services)
+                        summary.Add(Label(id) + "    " + ServiceScore(before,id) + "  →  " + ServiceScore(after,id));
+                Text("Caption", String.Join(Environment.NewLine, summary));
+            }
+            else
+            {
+                string best = state.best;
+                Text("Caption", String.IsNullOrEmpty(best) ? "Раскройте строку для просмотра ответов и времени каждого адреса." :
+                    best == "none" ? "Нет стабильного ответа. Проверьте подключение и DNS." :
+                    best == "direct" ? "Профили не дали устойчивого преимущества." :
+                    "Рекомендуем профиль «" + NameOf(best) + "».");
+                Show("Recommend", !Smart(best) && state.Native.Concat(state.System).Any(c => c.id == best));
+            }
+        }
+
+        private string Score(Report m) => m.passed + " из " + m.total + (m.passed > 0 ? "   ·   " + m.medianMs + " мс" : "");
+
+        private string ServiceScore(Report m, string id)
+        {
+            var rows = m.results.Where(r => r.service == id).ToList();
+            var successful = rows.Where(r => r.ok).ToList();
+            return rows.Sum(r => r.successes) + "/" + rows.Sum(r => r.attempts) +
+                (successful.Count == 0 ? "" : " · " + Math.Round(successful.Average(r => r.ms)) + " мс");
+        }
+
+        private Border ResultRow(string host, Result r)
+        {
+            var panel = new DockPanel { MinHeight = 42, ToolTip = r?.detail };
+            string color = r == null ? "Muted" : r.ok ? "Good" : "Bad";
+            var symbol = new TextBlock { Text = r == null ? "–" : r.ok ? "✓" : "×", HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold };
+            symbol.SetResourceReference(TextBlock.ForegroundProperty, color);
+            var mark = new Border { CornerRadius = new CornerRadius(10), Width = 20, Height = 20,
+                Child = symbol, Margin = new Thickness(0,0,9,0) };
+            mark.SetResourceReference(Border.BackgroundProperty, "Soft");
+            panel.Children.Add(mark);
+            string label = r == null ? "Нет замеров" : r.ok ? r.ms + " мс" : r.detail?.Split('·').Last().Trim() ?? "Ошибка";
+            var result = new TextBlock { Text = label, FontSize = 13, MaxWidth = 115, TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right };
+            DockPanel.SetDock(result, Dock.Right);
+            result.SetResourceReference(TextBlock.ForegroundProperty, color);
+            panel.Children.Add(result);
+            var title = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            title.Children.Add(new TextBlock { Text = host, TextWrapping = TextWrapping.Wrap });
+            if (r?.attempts > 1)
+            {
+                var detail = new TextBlock { FontSize = 12, Text = r.successes + " из " + r.attempts +
+                    " успешно" + (r.tailMs > 0 ? " · до " + r.tailMs + " мс" : "") };
+                detail.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+                title.Children.Add(detail);
+            }
+            panel.Children.Add(title);
+            var row = new Border { Child = panel, BorderThickness = new Thickness(0,0,0,1) };
+            row.SetResourceReference(Border.BorderBrushProperty, "Line");
+            return row;
+        }
+
+        private void ApplyRecommended()
+        {
+            if (Busy || state.tested == null || !state.Native.Concat(state.System).Any(c => c.id == state.best)) return;
+            SelectServices(state.tested);
+            Choose(IsBrowser(state.best), state.best);
+            _ = Exchange("start");
+        }
+
+        private void SaveReport()
+        {
+            var report = new { state.version, state.engine, state.tested, state.measurements, state.best,
+                state.reference, state.plan, state.dns, state.scope, state.preview };
+            var dialog = new SaveFileDialog { Filter = "JSON (*.json)|*.json", DefaultExt = ".json",
+                FileName = "volna-report.json", Title = "Сохранить отчёт" };
+            if (dialog.ShowDialog(Window) != true) return;
+            try { File.WriteAllText(dialog.FileName, json.Serialize(report), new UTF8Encoding(false)); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                MessageBox.Show(Window, ex.Message, "Не удалось сохранить отчёт", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+    }
+}

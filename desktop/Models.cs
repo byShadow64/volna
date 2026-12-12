@@ -1,0 +1,91 @@
+using System.Collections.Generic;
+
+namespace Volna
+{
+    // Wire names match the Go types in internal/panel, internal/app and internal/probe.
+    internal sealed class Reply
+    {
+        public Snapshot state { get; set; }
+        public string error { get; set; }
+        public bool quit { get; set; }
+    }
+
+    internal sealed class Snapshot
+    {
+        public string version { get; set; }
+        public string engine { get; set; }
+        public bool supported { get; set; }
+        public bool ready { get; set; }
+        public bool proxy { get; set; }
+        public string pac { get; set; }
+        public string busy { get; set; }
+        public string progress { get; set; }
+        public string error { get; set; }
+        public string message { get; set; }
+        public Choice[] Native { get; set; }
+        public Choice[] System { get; set; }
+        public Selection Initial { get; set; }
+        public Selection active { get; set; }
+        public Selection plan { get; set; }
+        public Report reference { get; set; }
+        public Report[] measurements { get; set; }
+        public string[] tested { get; set; }
+        public string best { get; set; }
+        public Category[] categories { get; set; }
+        public string scope { get; set; }
+        public Dictionary<string, Answer> dns { get; set; }
+        public Dictionary<string, Answer> preview { get; set; }
+    }
+
+    internal sealed class Choice
+    {
+        public string id { get; set; }
+        public string name { get; set; }
+        public string description { get; set; }
+        public override string ToString() => name;
+    }
+
+    internal sealed class Selection
+    {
+        public string profile { get; set; }
+        public string[] services { get; set; }
+        public Dictionary<string, string> routes { get; set; }
+    }
+
+    internal sealed class Category
+    {
+        public string id { get; set; }
+        public string name { get; set; }
+        public string examples { get; set; }
+        public string[] domains { get; set; }
+    }
+
+    internal sealed class Answer
+    {
+        public string provider { get; set; }
+        public int ms { get; set; }
+        public int passed { get; set; }
+        public int total { get; set; }
+    }
+
+    internal sealed class Report
+    {
+        public string profile { get; set; }
+        public int passed { get; set; }
+        public int total { get; set; }
+        public int medianMs { get; set; }
+        public Result[] results { get; set; }
+    }
+
+    internal sealed class Result
+    {
+        public string service { get; set; }
+        public string host { get; set; }
+        public bool ok { get; set; }
+        public int ms { get; set; }
+        public string detail { get; set; }
+        public int attempts { get; set; }
+        public int successes { get; set; }
+        public int tailMs { get; set; }
+    }
+}

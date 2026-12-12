@@ -41,13 +41,27 @@ jobs:
           go test -count=1 -run TestWindowsEngine -v ./internal/profiles
       - if: runner.os == 'Linux'
         run: go test -race ./...
-      - if: runner.os == 'Linux'
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.405'
+      - name: Build native Windows app and verify archive
         run: |
           go run ./scripts/build.go
           cd dist
           sha256sum --check SHA256SUMS.txt
           unzip -t Volna-*-windows-amd64.zip
-      - if: runner.os == 'Linux' && github.ref_type == 'tag'
+      - name: Stage this exact archive for Windows tests and release
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
@@ -56,9 +70,37 @@ jobs:
             dist/Volna-*-windows-amd64.zip
             dist/SHA256SUMS.txt
 
+  desktop:
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - name: Check archive, launch WPF, test controls and verify cleanup
+        shell: powershell
+        run: |
+          Expand-Archive -Path 'dist/Volna-*-windows-amd64.zip' -DestinationPath dist
+          Get-Content dist/SHA256SUMS.txt | ForEach-Object {
+            $hash, $file = $_ -split '  ', 2
+            if ((Get-FileHash "dist/$file" -Algorithm SHA256).Hash -ne $hash) { throw "SHA-256 mismatch for $file" }
+          }
+          ./scripts/check-desktop.ps1
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-preview
+          if-no-files-found: warn
+          path: dist/ui-smoke/*.png
+
   release:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: test
+    needs: [test, desktop, package]
     runs-on: ubuntu-latest
     permissions:
       contents: write

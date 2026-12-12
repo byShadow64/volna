@@ -1,8 +1,7 @@
-// Package browser opens only Volna's local panel and its fixed web destinations.
+// Package browser opens an isolated browser profile for Volna's PAC routes.
 package browser
 
 import (
-	"encoding/hex"
 	"errors"
 	"strconv"
 	"strings"
@@ -20,23 +19,6 @@ func localPath(raw string) string {
 		return ""
 	}
 	return path
-}
-
-func validPanelURL(localURL string) bool {
-	token, ok := strings.CutPrefix(localPath(localURL), "#")
-	if !ok || len(token) != 64 {
-		return false
-	}
-	_, err := hex.DecodeString(token)
-	return err == nil
-}
-
-// OpenPanel asks the user's default browser to open the local control panel.
-func OpenPanel(localURL string) error {
-	if !validPanelURL(localURL) {
-		return errors.New("Неверный локальный адрес панели")
-	}
-	return openPanel(localURL)
 }
 
 // OpenServices uses an isolated browser profile, leaving Windows proxy

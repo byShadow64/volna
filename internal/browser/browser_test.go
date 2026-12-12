@@ -62,16 +62,3 @@ func TestRejectInvalidInputs(t *testing.T) {
 		}
 	}
 }
-
-func TestLocalPanelPath(t *testing.T) {
-	token := strings.Repeat("12ab", 16)
-	raw := "http://127.0.0.1:65535/#" + token
-	if !validPanelURL(raw) {
-		t.Fatal("panel path not recognized")
-	}
-	for _, bad := range []string{pac, raw + "1", raw[:len(raw)-1], raw[:len(raw)-1] + "Z", "file:///#" + token, raw + " --other"} {
-		if validPanelURL(bad) {
-			t.Errorf("accepted %q", bad)
-		}
-	}
-}

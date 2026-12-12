@@ -41,6 +41,7 @@ type Hub struct {
 	dns          catalog.Plan
 	dnsDialers   map[string]dialer
 	active       map[*lease]context.CancelFunc
+	routes       routingTable
 }
 
 type Session struct {
@@ -81,6 +82,7 @@ func (h *Hub) shutdown() {
 		h.current = nil
 	}
 	h.dns, h.dnsDialers = nil, nil
+	h.routes = routingTable{}
 	for _, cancel := range h.active {
 		cancel()
 	}
@@ -129,7 +131,7 @@ func (h *Hub) Start(sel profiles.Selection) (*Session, error) {
 		}
 	}
 	h.current = s
-	h.cancelChangedLocked()
+	h.rebuildLocked()
 	return s, nil
 }
 
@@ -148,7 +150,7 @@ func (s *Session) Stop() error {
 	s.cancel()
 	if s.hub.current == s {
 		s.hub.current = nil
-		s.hub.cancelChangedLocked()
+		s.hub.rebuildLocked()
 	}
 	return nil
 }
@@ -166,20 +168,10 @@ func (s *Session) dialerFor(host string) dialer {
 	return nil
 }
 
-func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	if r.Method == "GET" && r.Host == h.addr && r.URL.Path == "/volna.pac" {
-		h.mu.RLock()
-		routed, bypass := h.routedLocked(), h.directLocked()
-		h.mu.RUnlock()
-		if len(routed) == 0 {
-			http.Error(w, "inactive", 503)
-			return
-		}
-		domains, _ := json.Marshal(routed)
-		direct, _ := json.Marshal(bypass)
-		w.Header().Set("Content-Type", "application/x-ns-proxy-autoconfig")
-		fmt.Fprintf(w, `function FindProxyForURL(url,host) {
+func buildPAC(address string, routed, bypass []string) []byte {
+	domains, _ := json.Marshal(routed)
+	direct, _ := json.Marshal(bypass)
+	return fmt.Appendf(nil, `function FindProxyForURL(url,host) {
     var domains=%s, direct=%s;
     host=host.toLowerCase();
     if (url.substring(0,6)!="https:" && url.substring(0,4)!="wss:") return "DIRECT";
@@ -192,7 +184,21 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
     }
     if (matches(direct)) return "DIRECT";
     return matches(domains) ? "PROXY %s" : "DIRECT";
-}`, domains, direct, h.addr)
+}`, domains, direct, address)
+}
+
+func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == "GET" && r.Host == h.addr && r.URL.Path == "/volna.pac" {
+		h.mu.RLock()
+		pac := h.routes.pac
+		h.mu.RUnlock()
+		if len(pac) == 0 {
+			http.Error(w, "inactive", 503)
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-ns-proxy-autoconfig")
+		w.Write(pac)
 		return
 	}
 	lease, status := h.reserve(r)
@@ -201,15 +207,20 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer h.release(lease)
+	// A browser may abandon CONNECT while DNS or TCP is still pending.
+	// Limit request cancellation to this stage so a later half-close can
+	// still drain the response from an established tunnel.
 	ctx, cancel := context.WithTimeout(lease.ctx, 6*time.Second)
+	stopDial := context.AfterFunc(r.Context(), cancel)
 	upstream, err := lease.dial.Dial(ctx, lease.host)
+	stopDial()
 	cancel()
 	if err != nil {
 		http.Error(w, "unavailable", 502)
 		return
 	}
 	defer upstream.Close()
-	if lease.ctx.Err() != nil {
+	if lease.ctx.Err() != nil || r.Context().Err() != nil {
 		http.Error(w, "inactive", http.StatusServiceUnavailable)
 		return
 	}
@@ -235,7 +246,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		io.Copy(upstream, buf.Reader)
+		relay(upstream, buf.Reader)
 		if tcp, ok := upstream.(*net.TCPConn); ok {
 			tcp.CloseWrite()
 		} else {
@@ -243,7 +254,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		upstream.SetReadDeadline(time.Now().Add(5 * time.Second))
 	}()
-	io.Copy(client, upstream)
+	relay(client, upstream)
 	client.Close()
 	upstream.Close()
 	<-done

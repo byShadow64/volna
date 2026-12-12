@@ -315,3 +315,28 @@ func TestWithLookup(t *testing.T) {
 		t.Fatal("localhost must not use a proxy")
 	}
 }
+
+func TestPreferredAddressIsScopedToCurrentLookup(t *testing.T) {
+	r := withoutProxy()
+	host := "discord.com"
+	v4, other := netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("1.1.1.1")
+	v6 := netip.MustParseAddr("2606:4700:4700::1111")
+	ips := dialOrder([]netip.Addr{v6, v4, other}, netip.Addr{})
+	if !slices.Equal(ips, []netip.Addr{v4, v6, other}) {
+		t.Fatalf("unexpected default order %v", ips)
+	}
+	expires := time.Now().Add(time.Minute)
+	r.cache[host] = entry{ips, expires}
+	r.prefer(host, ips, v6)
+	if got := r.cache[host]; !slices.Equal(got.ips, []netip.Addr{v6, v4, other}) || got.expires != expires {
+		t.Fatalf("unexpected preferred entry %v", got)
+	}
+	if ips[0] != v4 {
+		t.Fatal("address order changed under a concurrent caller")
+	}
+	r.cache[host] = entry{[]netip.Addr{v4}, expires}
+	r.prefer(host, ips, other)
+	if got := r.cache[host].ips; !slices.Equal(got, []netip.Addr{v4}) {
+		t.Fatalf("late winner changed fresh DNS answer %v", got)
+	}
+}

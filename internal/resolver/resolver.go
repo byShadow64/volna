@@ -98,79 +98,85 @@ func (r *Resolver) Dial(ctx context.Context, hostname string) (net.Conn, error) 
 	if err != nil {
 		return nil, err
 	}
-	var v4, v6 []netip.Addr
-	for _, ip := range ips {
-		if ip.Is4() {
-			v4 = append(v4, ip)
-		} else {
-			v6 = append(v6, ip)
+	// Also stagger candidates within a family: a single unresponsive IPv4
+	// endpoint should not block an IPv4-only site for the full dial timeout.
+	// Allow two attempts per connection and share the global dial budget.
+	results := make(chan attempt)
+	remaining := ips
+	active := 0
+	for ctx.Err() == nil {
+		if len(remaining) > 0 {
+			go r.connect(ctx, remaining[0], results)
+			remaining = remaining[1:]
+			active++
 		}
-	}
-	if len(v4) == 0 {
-		v4, v6 = v6, nil
-	}
-
-	// Race two sequential, capped lists. Give the first family a small head
-	// start and release the other immediately if the first one fails early.
-	results := make(chan net.Conn)
-	go r.connect(ctx, v4, results)
-	timer := time.NewTimer(175 * time.Millisecond)
-	defer timer.Stop()
-	var fallback <-chan time.Time
-	if len(v6) > 0 {
-		fallback = timer.C
-	}
-	active := 1
-	for active != 0 {
+		if active == 0 {
+			return nil, errDial
+		}
+		var fallback <-chan time.Time
+		if active < 2 && len(remaining) > 0 {
+			fallback = time.After(175 * time.Millisecond)
+		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case conn := <-results:
-			if conn != nil {
-				return conn, nil
-			}
-			active--
-			if fallback == nil {
-				continue
-			}
 		case <-fallback:
+		case result := <-results:
+			active--
+			if result.conn == nil {
+				continue // A rejected connection frees a slot immediately.
+			}
+			if err := ctx.Err(); err != nil {
+				result.conn.Close()
+				return nil, err
+			}
+			if result.ip != ips[0] {
+				r.prefer(host, ips, result.ip)
+			}
+			return result.conn, nil
 		}
-		fallback = nil
-		go r.connect(ctx, v6, results)
-		active++
 	}
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	return nil, errDial
+	return nil, ctx.Err()
 }
 
-func (r *Resolver) connect(ctx context.Context, ips []netip.Addr, results chan<- net.Conn) {
-	var conn net.Conn
-	for _, ip := range ips {
-		if ctx.Err() != nil {
-			return
-		}
-		select {
-		case r.slots <- struct{}{}:
-		case <-ctx.Done():
-			return
-		}
-		c, err := r.dial(ctx, "tcp", net.JoinHostPort(ip.String(), "443"))
-		<-r.slots
-		if err == nil {
-			conn = c
-			break
-		}
+type attempt struct {
+	ip   netip.Addr
+	conn net.Conn
+}
+
+func (r *Resolver) connect(ctx context.Context, ip netip.Addr, results chan<- attempt) {
+	select {
+	case r.slots <- struct{}{}:
+	case <-ctx.Done():
+		return
+	}
+	conn, err := r.dial(ctx, "tcp", net.JoinHostPort(ip.String(), "443"))
+	<-r.slots
+	if err != nil {
+		conn = nil
 	}
 	select {
-	case results <- conn:
+	case results <- attempt{ip, conn}:
 	case <-ctx.Done():
 		// Another address won, or the browser disconnected.
 		if conn != nil {
 			conn.Close()
 		}
 	}
+}
+
+// Prefer the successful endpoint only for this exact DNS answer. The cached
+// lists are immutable: concurrent dials keep their own ordering, and a late
+// winner cannot replace a fresh lookup or extend the original TTL.
+func (r *Resolver) prefer(host string, ips []netip.Addr, winner netip.Addr) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	cached, ok := r.cache[host]
+	if !ok || &cached.ips[0] != &ips[0] || !time.Now().Before(cached.expires) {
+		return
+	}
+	cached.ips = dialOrder(ips, winner)
+	r.cache[host] = cached
 }
 
 // Each browser tab may open several connections at once. Share the DNS query,
@@ -228,6 +234,7 @@ func (r *Resolver) fill(ctx context.Context, host string, p *pending) {
 		p.err = errDNS
 		return
 	}
+	ips = dialOrder(ips, netip.Addr{})
 	p.ips = ips
 	if ttl <= 0 {
 		return

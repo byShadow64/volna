@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -36,19 +37,30 @@ func (d dnsClient) lookup(ctx context.Context, host string) ([]netip.Addr, time.
 	}
 	var ips []netip.Addr
 	ttl := 2 * time.Minute
-	for range 2 {
+	var grace <-chan time.Time
+collect:
+	for i := range 2 {
 		select {
 		case a := <-replies:
 			if len(a.ips) > 0 {
 				ips = append(ips, a.ips...)
 				ttl = min(ttl, a.ttl)
 			}
-		case <-ctx.Done():
-			if len(ips) == 0 {
-				return nil, 0, ctx.Err()
+			// As in dnsroute.lookup, reserve up to 100 ms of the caller's
+			// budget, but only after receiving a usable public address.
+			if deadline, ok := ctx.Deadline(); ok && i == 0 && slices.ContainsFunc(ips, netguard.Public) {
+				left := time.Until(deadline)
+				grace = time.After(left - min(left/20, 100*time.Millisecond))
 			}
-			return ips, ttl, nil
+		case <-grace:
+			ttl = min(ttl, 5*time.Second)
+			break collect
+		case <-ctx.Done():
+			return nil, 0, ctx.Err()
 		}
+	}
+	if ctx.Err() != nil {
+		return nil, 0, ctx.Err()
 	}
 	if len(ips) == 0 {
 		return nil, 0, errDNS

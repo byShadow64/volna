@@ -1,9 +1,26 @@
 # Сторонние компоненты
 
-В исполняемый файл Volna входят стандартная библиотека и среда выполнения
+## Приложение Windows
+
+Графический интерфейс `Volna.exe` использует WPF из установленной в Windows среды
+[.NET Framework 4.8](https://dotnet.microsoft.com/download/dotnet-framework/net48)
+или 4.8.1. Среда .NET Framework поставляется отдельно от Волны.
+
+В сетевое ядро `app/Volna.Core.exe` входят стандартная библиотека и среда выполнения
 [Go](https://go.dev/), [golang.org/x/net](https://pkg.go.dev/golang.org/x/net@v0.50.0) и [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys@v0.41.0).
 Для них действует [лицензия BSD-3-Clause](licenses/go.txt). При распространении
 сборки сохраняйте этот текст вместе с программой.
+
+## Инструменты сборки
+
+[Сценарий сборки](scripts/build.go) использует Go 1.26.12 и .NET SDK 10.0.405.
+Он получает два пакета через NuGet и проверяет SHA-256 каждого пакета перед распаковкой.
+В готовый ZIP эти инструменты не входят.
+
+| Пакет | Назначение | Условия использования |
+| --- | --- | --- |
+| [Microsoft.Net.Compilers.Toolset 5.0.0](https://www.nuget.org/packages/Microsoft.Net.Compilers.Toolset/5.0.0) | Компилятор C# Roslyn | [MIT](https://licenses.nuget.org/MIT) |
+| [Microsoft.NETFramework.ReferenceAssemblies.net48 1.0.3](https://www.nuget.org/packages/Microsoft.NETFramework.ReferenceAssemblies.net48/1.0.3) | Эталонные сборки .NET Framework 4.8 | [Лицензия Microsoft](https://github.com/Microsoft/dotnet/blob/master/LICENSE) |
 
 ## Что загружается отдельно
 

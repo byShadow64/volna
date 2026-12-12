@@ -29,20 +29,19 @@ func Select(ctx context.Context, choices map[string]string) (Plan, error) {
 	return selectWith(ctx, choices, measure)
 }
 
-func evaluate(ctx context.Context, provider string, samples [2]string, lookup measurement) Result {
+type sampleResult struct {
+	elapsed time.Duration
+	ok      bool
+}
+
+func evaluate(provider string, samples []sampleResult) Result {
 	r := Result{Provider: provider, Total: len(samples)}
 	var total time.Duration
-	for _, host := range samples {
-		if ctx.Err() != nil {
-			break
-		}
-		probeCtx, cancel := context.WithTimeout(ctx, lookupTimeout)
-		elapsed, ok := lookup(probeCtx, provider, host)
-		if ok && probeCtx.Err() == nil {
-			total += elapsed
+	for _, sample := range samples {
+		if sample.ok {
+			total += sample.elapsed
 			r.Passed++
 		}
-		cancel()
 	}
 	// For one or two successes the median equals their mean.
 	if r.Passed > 0 {
@@ -58,7 +57,8 @@ func selectWith(ctx context.Context, choices map[string]string, lookup measureme
 	}
 	type trial struct {
 		category Category
-		result   Result
+		provider string
+		answers  [2]sampleResult
 	}
 	// Collect jobs before starting so each worker can write a distinct result.
 	// Keep provider order stable, including when responses arrive out of order.
@@ -66,24 +66,37 @@ func selectWith(ctx context.Context, choices map[string]string, lookup measureme
 	for _, c := range Categories {
 		for _, provider := range providers {
 			if choice := choices[c.ID]; choice == provider || choice == "auto" {
-				jobs = append(jobs, trial{category: c, result: Result{Provider: provider}})
+				jobs = append(jobs, trial{category: c, provider: provider})
 			}
 		}
 	}
 
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, maxConcurrent)
+	// Schedule individual names within the same global limit. One blocked
+	// provider should not cost two consecutive timeouts for a category.
+schedule:
 	for i := range jobs {
-		if ctx.Err() != nil {
-			break
+		job := &jobs[i]
+		for j, host := range job.category.samples {
+			select {
+			case slots <- struct{}{}:
+			case <-ctx.Done():
+				break schedule
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer func() { <-slots }()
+				if ctx.Err() != nil {
+					return
+				}
+				probeCtx, cancel := context.WithTimeout(ctx, lookupTimeout)
+				defer cancel()
+				elapsed, ok := lookup(probeCtx, job.provider, host)
+				job.answers[j] = sampleResult{elapsed, ok && probeCtx.Err() == nil}
+			}()
 		}
-		slots <- struct{}{}
-		wg.Add(1)
-		go func(job *trial) {
-			defer wg.Done()
-			defer func() { <-slots }()
-			job.result = evaluate(ctx, job.result.Provider, job.category.samples, lookup)
-		}(&jobs[i])
 	}
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
@@ -92,7 +105,7 @@ func selectWith(ctx context.Context, choices map[string]string, lookup measureme
 
 	plan := make(Plan, len(choices))
 	for _, job := range jobs {
-		current, candidate := plan[job.category.ID], job.result
+		current, candidate := plan[job.category.ID], evaluate(job.provider, job.answers[:])
 		if candidate.Passed > current.Passed || candidate.Passed == current.Passed && candidate.Ms < current.Ms {
 			plan[job.category.ID] = candidate
 		}

@@ -5,8 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
-	"syscall"
 
 	"golang.org/x/sys/windows"
 )
@@ -18,51 +16,6 @@ func unelevated(token windows.Token) bool {
 	var n uint32
 	err := windows.GetTokenInformation(token, windows.TokenElevation, &buf[0], 4, &n)
 	return err == nil && n == 4 && buf == [4]byte{}
-}
-
-func normalDesktop() bool {
-	var pid uint32
-	if _, err := windows.GetWindowThreadProcessId(windows.GetShellWindow(), &pid); err != nil || pid == 0 {
-		return false
-	}
-	proc, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-	if err != nil {
-		return false
-	}
-	defer windows.CloseHandle(proc)
-	var token windows.Token
-	if windows.OpenProcessToken(proc, windows.TOKEN_QUERY, &token) != nil {
-		return false
-	}
-	defer token.Close()
-	return unelevated(token)
-}
-
-func openPanel(localURL string) error {
-	manual := errors.New("Откройте адрес панели вручную в обычном браузере")
-	if !unelevated(windows.GetCurrentProcessToken()) {
-		// Delegate to the existing non-elevated desktop. Never directly invoke
-		// a user-defined HTTP handler with administrator privileges.
-		win, err := windows.GetSystemWindowsDirectory()
-		if err != nil || !normalDesktop() || !launch(filepath.Join(win, "explorer.exe"), localURL) {
-			return manual
-		}
-		return nil
-	}
-
-	// Some default browser handlers use a COM shell extension.
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED|windows.COINIT_DISABLE_OLE1DDE)
-	if err != nil && err != syscall.Errno(windows.S_FALSE) {
-		return manual
-	}
-	defer windows.CoUninitialize()
-	target, err := windows.UTF16PtrFromString(localURL)
-	if err != nil || windows.ShellExecute(0, nil, target, nil, nil, windows.SW_SHOWNORMAL) != nil {
-		return manual
-	}
-	return nil
 }
 
 func openServices(args []string) error {

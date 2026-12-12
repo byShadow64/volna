@@ -1,4 +1,4 @@
-// Command volna starts the local control panel and owns all running profiles.
+// Command volna is the desktop client's private JSON Lines backend.
 package main
 
 import (
@@ -7,17 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
-	"net/http"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"time"
 
 	"github.com/byShadow64/volna/internal/app"
-	"github.com/byShadow64/volna/internal/browser"
 	"github.com/byShadow64/volna/internal/bundle"
 	"github.com/byShadow64/volna/internal/catalog"
 	"github.com/byShadow64/volna/internal/native"
@@ -34,17 +29,16 @@ var version = "dev"
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		if runtime.GOOS == "windows" {
-			fmt.Println("Нажмите Enter для выхода")
-			fmt.Scanln()
-		}
 		os.Exit(1)
 	}
 }
 
-func run() (resultErr error) {
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer cancel()
+func run() error {
+	// Reject interactive Windows launches before acquiring locks, handling
+	// stale NRPT rules or touching the privileged engine location.
+	if !redirected() {
+		return errors.New("Откройте Волну через Volna.exe")
+	}
 	admin := runtime.GOOS == "windows" && runner.IsAdmin()
 	var base string
 	var err error
@@ -74,7 +68,6 @@ func run() (resultErr error) {
 	if err != nil {
 		return err
 	}
-	defer nativeHub.Close()
 	sys := app.System{
 		Supported: admin, Recover: true,
 		SelectDNS: catalog.Select,
@@ -109,7 +102,7 @@ func run() (resultErr error) {
 			if err != nil {
 				return err
 			}
-			archive := filepath.Join(filepath.Dir(exe), "zapret2-"+bundle.Version+".zip")
+			archive := offlineArchive(exe)
 			if info, err := os.Lstat(archive); err == nil {
 				if !info.Mode().IsRegular() {
 					return errors.New("Ожидается файл ZIP без ссылок")
@@ -144,30 +137,16 @@ func run() (resultErr error) {
 			return runner.Start(ctx, engine, args)
 		},
 	}
-	ctrl := app.New(sys)
-	defer func() { resultErr = errors.Join(resultErr, ctrl.Close()) }()
-	l, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		return err
+	core := panel.Panel{
+		Controller: app.New(sys), Address: nativeHub.Address,
+		Version: version, Initial: load(prefs, admin),
 	}
-	page := &panel.Panel{Controller: ctrl, Address: nativeHub.Address, Host: l.Addr().String(), Token: panel.Token(), Version: version, Initial: load(prefs, admin), Quit: cancel}
-	server := http.Server{Handler: page, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 12 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
-	result := make(chan error, 1)
-	go func() { result <- server.Serve(l) }()
-	fmt.Printf("Волна %s\n\nЛичная ссылка на панель. Не передавайте её другим.\n%s\n\nНе закрывайте это окно во время работы. Для выхода нажмите Ctrl+C.\n", version, page.URL())
-	if runtime.GOOS == "windows" {
-		if err := browser.OpenPanel(page.URL()); err != nil {
-			fmt.Println(err)
-		}
-	}
-	select {
-	case <-ctx.Done():
-		shutdown, stop := context.WithTimeout(context.Background(), 3*time.Second)
-		defer stop()
-		return server.Shutdown(shutdown)
-	case err := <-result:
-		return err
-	}
+	return core.Serve(os.Stdin, os.Stdout, nativeHub.Close)
+}
+
+// The distribution contains Volna.exe and app/Volna.Core.exe.
+func offlineArchive(exe string) string {
+	return filepath.Join(filepath.Dir(filepath.Dir(exe)), "zapret2-"+bundle.Version+".zip")
 }
 
 func load(path string, admin bool) profiles.Selection {
