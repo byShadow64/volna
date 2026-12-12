@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -29,24 +28,9 @@ namespace Volna
             UpdateLink link = null;
             try
             {
-                string nonce = Guid.NewGuid().ToString("N");
-                string args = "--ai-window " + nonce;
-                if (IsElevated())
-                {
-                    dynamic shell = DesktopShell();
-                    shell.ShellExecute(Launcher, args, InstallFolder, "open", 1);
-                }
-                else
-                {
-                    using (var child = Process.Start(new ProcessStartInfo(Launcher, args) {
-                        WorkingDirectory = InstallFolder, UseShellExecute = false
-                    }))
-                        if (child == null) throw new InvalidOperationException();
-                }
-                link = await Task.Run(() => UpdateLink.ConnectAI(nonce));
+                link = await OpenHelper("--ai-window ", true, CancellationToken.None);
                 if (closing || ticket != aiGeneration) return;
                 aiLink = link;
-                if (await Task.Run(() => link.Receive(15000)) != 1) throw new InvalidDataException();
                 aiLaunching = false;
                 await Task.Run(() => link.Receive(Timeout.Infinite));
             }
@@ -76,11 +60,12 @@ namespace Volna
 
         private static int RunAiWindow(string[] args)
         {
-            if (args.Length != 2 || !AiBrowser.StandardUser()) return 1;
+            if (args.Length != 2) return 1;
             try
             {
                 using (var link = UpdateLink.ListenAI(args[1]))
                 {
+                    if (!AiBrowser.StandardUser()) { link.Send(NeedStandardUser); return 1; }
                     var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
                     var panel = new AiWindow(!Preference("LightTheme"));
                     app.MainWindow = panel.Window;

@@ -65,7 +65,10 @@ function Test-UpdateUI {
     $interval = $updateTimer.Interval
     $automatic = Get-UiElement 'AutoUpdate'
     $originalAuto = $automatic.IsChecked
+    $onExit = Get-UiElement 'AutoInstall'
+    $originalInstall = $onExit.IsChecked
     $canDownload = $type.GetMethod('CanDownloadUpdate', $flags)
+    $canPrepare = $type.GetMethod('CanPrepareInBackground', $flags)
     $schedule = $type.GetMethod('ScheduleUpdateCheck', $flags)
     $status = Get-UiElement 'UpdateStatus'
     $originalText = $status.Text
@@ -80,6 +83,9 @@ function Test-UpdateUI {
     $updateRu = [Regex]::Unescape('\u041e\u0431\u043d\u043e\u0432\u0438\u0442\u044c')
     $cancelRu = [Regex]::Unescape('\u041e\u0442\u043c\u0435\u043d\u0438\u0442\u044c')
     $checkRu = [Regex]::Unescape('\u041f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c')
+    $onExitRu = [Regex]::Unescape('\u041f\u0440\u0438 \u0432\u044b\u0445\u043e\u0434\u0435')
+    $autoCheckRu = [Regex]::Unescape('\u0410\u0432\u0442\u043e\u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0430')
+    $autoUpdateRu = [Regex]::Unescape('\u0410\u0432\u0442\u043e\u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u0435')
     $running = $assembly.GetName().Version
     $version = '{0}.{1}.{2}' -f $running.Major, $running.Minor, ($running.Build + 1)
     $package = [Activator]::CreateInstance($assembly.GetType('Volna.UpdatePayload', $true), $true)
@@ -97,6 +103,42 @@ function Test-UpdateUI {
         $window.UpdateLayout()
     }
 
+    function Set-UpdateChecks([bool]$Checks, [bool]$Install) {
+        # Click handlers persist preferences and can schedule network access.
+        $automatic.IsChecked = $Checks
+        $onExit.IsChecked = $Install
+        $refresh.Invoke($desktop, $null)
+    }
+
+    function Assert-UpdateOptions([bool]$English) {
+        $exitText = if ($English) { 'On exit' } else { $onExitRu }
+        $checkText = if ($English) { 'Auto-check' } else { $autoCheckRu }
+        $updateText = if ($English) { 'Auto-update' } else { $autoUpdateRu }
+        foreach ($restricted in $false, $true) {
+            Set-UpdatePreview $restricted $null $null
+            $expectedText = if ($restricted) { $checkText } else { $updateText }
+            if ($automatic.Content -cne $expectedText -or $onExit.IsVisible -ne $restricted -or
+                ($restricted -and $onExit.Content -cne $exitText)) {
+                throw "Incorrect update options or translation (English=$English, restricted=$restricted)."
+            }
+            foreach ($checks in $false, $true) {
+                foreach ($install in $false, $true) {
+                    Set-UpdateChecks $checks $install
+                    $prepare = $restricted -and $checks -and $install
+                    if (($restricted -and $onExit.IsEnabled -ne $checks) -or
+                        $canPrepare.Invoke($desktop, $null) -ne $prepare -or
+                        $canDownload.Invoke($desktop, @($false)) -ne (-not $restricted -and $checks) -or
+                        $canDownload.Invoke($desktop, @($true)) -ne (-not $restricted)) {
+                        throw "Incorrect update policy (restricted=$restricted, checks=$checks, on exit=$install)."
+                    }
+                    if ($updateTimer.IsEnabled -or $null -ne $fields.updateRequest.GetValue($desktop)) {
+                        throw 'Refreshing update preferences triggered a background check.'
+                    }
+                }
+            }
+        }
+    }
+
     function Assert-UpdateMarker {
         $icon = Get-UiElement 'HelpIcon'
         $ring = $dot.TransformToVisual($tab).TransformBounds([System.Windows.Rect]::new($dot.RenderSize))
@@ -112,19 +154,26 @@ function Test-UpdateUI {
 
     $updateTimer.Stop()
     try {
-        Set-UpdatePreview $true $null $null
-        # Change only the in-memory checkbox. Never touch the real preferences.
-        $automatic.IsChecked = $true
+        Invoke-UiButton 'HelpTab'
+        Assert-UpdateOptions $false
+        Set-UiLanguage $true
+        Assert-UpdateOptions $true
+        Set-UiLanguage $false
+        if ($onExit.Content -cne $onExitRu -or $automatic.Content -cne $autoCheckRu) {
+            throw 'Switching back to Russian left English update options.'
+        }
+        Invoke-UiButton 'OverviewTab'
+        Set-UpdateChecks $true $false
         $schedule.Invoke($desktop, @([double]3600))
         if (-not $automatic.IsEnabled -or -not $updateTimer.IsEnabled -or
             $canDownload.Invoke($desktop, @($false)) -or $canDownload.Invoke($desktop, @($true))) {
             throw 'An elevated user must be able to schedule release checks but never download packages.'
         }
         $updateTimer.Stop()
-        $automatic.IsChecked = $false
+        Set-UpdateChecks $false $false
         $schedule.Invoke($desktop, @([double]3600))
         if ($updateTimer.IsEnabled) { throw 'Disabled release checks were scheduled.' }
-        $automatic.IsChecked = $true
+        Set-UpdateChecks $true $false
         if ($dot.IsVisible -or $header.IsVisible -or -not $badge.IsVisible) { throw 'Unexpected idle update notice.' }
         $origin = $tab.TranslatePoint([System.Windows.Point]::new(0,0), $window)
         Set-UpdatePreview $true $version $null
@@ -169,7 +218,7 @@ function Test-UpdateUI {
 
         Set-UpdatePreview $false $null $package
         if (-not $canDownload.Invoke($desktop, @($false))) { throw 'Ordinary auto-update was blocked.' }
-        $automatic.IsChecked = $false
+        Set-UpdateChecks $false $false
         if ($canDownload.Invoke($desktop, @($false)) -or -not $canDownload.Invoke($desktop, @($true))) {
             throw 'Incorrect manual download policy.'
         }
@@ -200,6 +249,7 @@ function Test-UpdateUI {
         foreach ($name in $fields.Keys) { $fields[$name].SetValue($desktop, $saved[$name]) }
         try {
             $automatic.IsChecked = $originalAuto
+            $onExit.IsChecked = $originalInstall
             $rights.Visibility = $rightsVisibility
             if ($window.Title -eq 'Volna') { Set-UiLanguage $false }
             if ($type.GetField('dark', $flags).GetValue($desktop)) { Invoke-UiButton 'Theme' }
@@ -212,5 +262,5 @@ function Test-UpdateUI {
             if ($timerEnabled) { $updateTimer.Start() }
         }
     }
-    Write-Host 'Update marker, localized actions, confirmation and cancellation passed offline.'
+    Write-Host 'Update permissions, localized on-exit options, marker, confirmation and cancellation passed offline.'
 }

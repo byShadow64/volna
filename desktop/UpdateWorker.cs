@@ -12,7 +12,7 @@ namespace Volna
     {
         private const byte ReadyToInstall = 1, ConfirmStop = 2, Restarted = 3,
             NeedStandardUser = 4, DestinationBlocked = 5, NetworkFailed = 6,
-            DownloadTimedOut = 7, InstallFailed = 8, RestartFailed = 9, InvalidRelease = 10;
+            DownloadTimedOut = 7, InstallFailed = 8, RestartFailed = 9, InvalidRelease = 10, ConfirmExit = 11;
         private static string Launcher => Assembly.GetExecutingAssembly().Location;
         private static string InstallFolder => Path.GetDirectoryName(Launcher);
 
@@ -21,7 +21,7 @@ namespace Volna
             switch (code)
             {
                 case NeedStandardUser:
-                    return English.T("Для установки откройте Волну, удерживая Shift");
+                    return English.T("Не удалось запустить установщик с обычными правами. Проверьте параметр «Запуск от имени администратора» в свойствах Volna.exe.");
                 case DestinationBlocked:
                     return English.T("Нет доступа к файлам обновления. Распакуйте весь архив в новую локальную папку и запустите Volna.exe без прав администратора.");
                 case NetworkFailed:
@@ -35,11 +35,11 @@ namespace Volna
                 case InstallFailed:
                     return English.T("Не удалось установить обновление. Закройте другие копии Волны и проверьте доступ к папке приложения. При необходимости распакуйте последний выпуск целиком.");
                 default:
-                    return English.T("Нет связи с установщиком. Откройте Волну с зажатым Shift и повторите обновление.");
+                    return English.T("Нет связи с установщиком. Повторите попытку.");
             }
         }
 
-        // Explorer starts this short-lived worker with standard rights. It
+        // Windows starts this worker with standard rights. It
         // never opens a main window, starts a core or changes any network rule.
         private static bool ValidWorkerArguments(string[] args)
             => args.Length == 3 && args[0] == "--prepare" &&
@@ -60,7 +60,7 @@ namespace Volna
                     {
                         // Closing the progress dialog disconnects the pipe and
                         // cancels network work even while GitHub is responding.
-                        var decision = Task.Run(() => link.Receive(150000));
+                        var decision = Task.Run(() => link.Receive(Timeout.Infinite));
                         var fetch = ReleaseFeed.DownloadApprovedAsync(BuildInfo.Version, args[1], request.Token);
                         if (Task.WhenAny(fetch, decision).GetAwaiter().GetResult() != fetch)
                         {
@@ -75,8 +75,9 @@ namespace Volna
                         catch (InvalidOperationException) { link.Send(NetworkFailed); return 1; }
                         if (decision.IsCompleted) return 1;
                         link.Send(ReadyToInstall);
-                        if (decision.GetAwaiter().GetResult() != ConfirmStop) return 1;
-                        byte result = ApplyPackage(package, true);
+                        byte command = decision.GetAwaiter().GetResult();
+                        if (command != ConfirmStop && command != ConfirmExit) return 1;
+                        byte result = ApplyPackage(package, command == ConfirmStop);
                         link.Send(result);
                         return result == Restarted ? 0 : 1;
                     }

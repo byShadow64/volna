@@ -8,7 +8,7 @@ namespace Volna
             map["Обновление отменено"] = "Update canceled";
             map["Версия "] = "Version ";
             map["Настройка действует до закрытия окна"] = "This setting applies until you close the window";
-            map["Для установки откройте Волну, удерживая Shift"] = "Hold Shift while opening Volna to install updates";
+            map["Не удалось запустить установщик с обычными правами. Проверьте параметр «Запуск от имени администратора» в свойствах Volna.exe."] = "Could not start the installer with standard privileges. Check “Run as administrator” in the properties of Volna.exe.";
             map["Отменить"] = "Cancel";
             map["Проверить"] = "Check";
             map["Обновить"] = "Update";
@@ -16,7 +16,9 @@ namespace Volna
             map["Скопировать сообщение"] = "Copy message";
             map["Доступна версия "] = "Version available · ";
             map[" · Установка с подтверждением"] = " · Installation requires confirmation";
-            map["Искать новые версии на GitHub. Для установки нажмите «Обновить»."] = "Check GitHub for new versions. Click “Update” to install.";
+            map["При выходе"] = "On exit";
+            map["Устанавливать обновления при выходе"] = "Install updates on exit";
+            map["Искать новые версии на GitHub каждые 12 часов."] = "Check GitHub for new versions every 12 hours.";
             map["Обновить Волну до версии "] = "Update Volna to version ";
             map["Волна проверит файлы до отключения профиля и DNS. После установки приложение откроется без прав администратора. Подключение можно включить вручную."] = "Volna will verify the files before stopping the profile and DNS. It will reopen with standard privileges. You can then reconnect manually.";
             map["Подготовка версии "] = "Preparing version ";
@@ -24,7 +26,7 @@ namespace Volna
             map["Обновлено до "] = "Updated to ";
             map["После обновления запущена другая версия. Проверьте папку Волны и ярлык."] = "A different version started after the update. Check your Volna folder and shortcut.";
             map["Нет доступа к файлам обновления. Распакуйте весь архив в новую локальную папку и запустите Volna.exe без прав администратора."] = "Cannot access the update files. Extract the entire archive to a new local folder and open Volna.exe without administrator rights.";
-            map["Нет связи с установщиком. Откройте Волну с зажатым Shift и повторите обновление."] = "Could not reach the installer. Hold Shift while opening Volna and try updating again.";
+            map["Нет связи с установщиком. Повторите попытку."] = "Could not reach the installer. Try again.";
             map["Обновление установлено. Откройте Волну вручную."] = "Update installed. Open Volna manually.";
             map["Проверка выпуска…"] = "Checking for updates…";
             map["Установлена последняя версия · "] = "Up to date · ";

@@ -54,7 +54,7 @@ namespace Volna
                         try
                         {
                             if (updateRestricted)
-                                preparedLink = await PrepareWorker(target, request.Token);
+                                preparedLink = preparedLink ?? await PrepareWorker(target, request.Token);
                             else
                             {
                                 try { await Task.Run(() => UpdateFiles.CheckDestination(Launcher), request.Token); }
@@ -86,7 +86,7 @@ namespace Volna
                         preparedLink = null;
                         if (!ready)
                         {
-                            manualOffer = null;
+                            manualOffer = problem == UpdateProblem(InvalidRelease) ? null : target;
                             pendingUpdate = null;
                         }
                         Navigate("Help");
@@ -149,30 +149,16 @@ namespace Volna
             return desktop.Document.Application;
         }
 
-        private async Task<UpdateLink> PrepareWorker(string target, CancellationToken cancel)
+        private static Task<UpdateLink> PrepareWorker(string target, CancellationToken cancel)
         {
-            var key = ReleaseFeed.OfferKey(target);
-            if (key == null) throw new InvalidOperationException(UpdateProblem(InvalidRelease));
-            string nonce = Guid.NewGuid().ToString("N");
-            try
-            {
-                dynamic shell = DesktopShell();
-                shell.ShellExecute(Launcher, "--prepare " + key + " " + nonce, InstallFolder, "open", 1);
-            }
-            catch (Exception) { throw new InvalidOperationException(UpdateProblem(0)); }
-            return await Task.Run(() =>
-            {
-                UpdateLink link;
-                try { link = UpdateLink.Connect(nonce); }
-                catch (Exception) { throw new InvalidOperationException(UpdateProblem(0)); }
-                try
-                {
-                    byte code = link.Read(100000, cancel);
-                    if (code != ReadyToInstall) throw new InvalidOperationException(UpdateProblem(code));
-                    return link;
-                }
-                catch { link.Dispose(); throw; }
-            });
+            return PrepareAsUser(ReleaseFeed.OfferKey(target), cancel, false);
+        }
+
+        internal static Task<UpdateLink> PrepareAsUser(string key, CancellationToken cancel, bool simulateElevatedShell)
+        {
+            if (key == null || !System.Text.RegularExpressions.Regex.IsMatch(key, @"\A[a-f0-9]{64}\z"))
+                throw new InvalidOperationException(UpdateProblem(InvalidRelease));
+            return OpenHelper("--prepare " + key + " ", false, cancel, simulateElevatedShell);
         }
     }
 }
