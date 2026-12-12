@@ -33,7 +33,7 @@ var (
 		"adguard":    "https://unfiltered.adguard-dns.com/dns-query",
 		"mullvad":    "https://dns.mullvad.net/dns-query",
 		"controld":   "https://freedns.controld.com/p0",
-		"dnssb":      "https://doh.dns.sb/dns-query",
+		"digiges":    "https://dns.digitale-gesellschaft.ch/dns-query",
 		"libredns":   "https://doh.libredns.gr/dns-query",
 		"uncensored": "https://anycast.uncensoreddns.org/dns-query",
 	}
@@ -48,7 +48,7 @@ var (
 
 // Providers returns a fresh slice in the stable order used for selection ties.
 func Providers() []string {
-	return []string{"google", "cloudflare", "quad9", "adguard", "mullvad", "controld", "dnssb", "libredns", "uncensored"}
+	return []string{"google", "cloudflare", "quad9", "adguard", "mullvad", "controld", "digiges", "libredns", "uncensored"}
 }
 
 func bare(name dns.Name) string { return strings.ToLower(strings.TrimSuffix(name.String(), ".")) }

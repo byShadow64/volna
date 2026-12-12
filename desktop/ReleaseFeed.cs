@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Runtime.Serialization;
@@ -82,6 +83,8 @@ namespace Volna
                     token.ThrowIfCancellationRequested();
                     if (deadline.IsCancellationRequested)
                         throw new TimeoutException("GitHub не ответил вовремя. Повторите попытку позже.");
+                    if (ex is ResponseError)
+                        throw new InvalidOperationException(ex.Message);
                     if (ex is HttpRequestException || ex is WebException || ex is IOException)
                         throw new InvalidOperationException("Не удалось получить обновление с GitHub. Повторите попытку позже.");
                     throw new InvalidOperationException("Не удалось подтвердить версию или целостность выпуска. Проверьте обновления заново.");
@@ -94,7 +97,65 @@ namespace Volna
             uri.Host == "release-assets.githubusercontent.com" && uri.UserInfo.Length == 0 &&
             uri.Fragment.Length == 0 && uri.AbsolutePath.StartsWith("/github-production-release-asset/", StringComparison.Ordinal);
 
+        private sealed class ResponseError : Exception
+        {
+            public readonly int Delay;
+            public ResponseError(string message, int delay = 0) : base(message) { Delay = delay; }
+        }
+
+        private static ResponseError Failure(HttpResponseMessage response)
+        {
+            int status = (int)response.StatusCode;
+            var headers = response.Headers;
+            var retry = headers.RetryAfter;
+            bool depleted = headers.TryGetValues("X-RateLimit-Remaining", out var values) && values.Contains("0");
+            bool limited = status == 429 || (status == 403 && (retry != null || depleted));
+            string code = " (HTTP " + status + "). ";
+            string message = limited
+                ? "GitHub ограничил число запросов" + code + "Проверьте обновления позже."
+                : "Ошибка ответа GitHub" + code + "Повторите попытку позже.";
+            bool transient = status == 408 || status == 500 || status == 502 || status == 503 || status == 504;
+            // Never ignore Retry-After or poll a depleted API quota.
+            if (depleted || (!transient && !limited)) return new ResponseError(message);
+            if (retry == null)
+                return new ResponseError(message, limited || headers.Contains("Retry-After") ? 0 : 1000);
+            var wait = retry.Delta ?? (retry.Date.Value - DateTimeOffset.UtcNow);
+            return new ResponseError(message, wait.TotalSeconds > 3 ? 0 : (int)Math.Max(1000, Math.Ceiling(wait.TotalMilliseconds)));
+        }
+
+        private static bool TemporaryNetworkFailure(Exception error)
+        {
+            for (; error != null; error = error.InnerException)
+            {
+                if (!(error is WebException web)) continue;
+                switch (web.Status)
+                {
+                    case WebExceptionStatus.Timeout:
+                    case WebExceptionStatus.ConnectFailure:
+                    case WebExceptionStatus.ConnectionClosed:
+                    case WebExceptionStatus.ReceiveFailure:
+                    case WebExceptionStatus.SendFailure:
+                    case WebExceptionStatus.KeepAliveFailure:
+                    case WebExceptionStatus.NameResolutionFailure:
+                        return true;
+                }
+            }
+            return false;
+        }
+
         private static async Task<byte[]> Fetch(HttpClient client, string url, int limit, CancellationToken token)
+        {
+            // One retry per file, within the original time budget. Restart from
+            // the canonical URL so all redirect checks run again.
+            int delay;
+            try { return await FetchOnce(client, url, limit, token).ConfigureAwait(false); }
+            catch (ResponseError ex) when (ex.Delay > 0) { delay = ex.Delay; }
+            catch (Exception ex) when (TemporaryNetworkFailure(ex)) { delay = 1000; }
+            await Task.Delay(delay, token).ConfigureAwait(false);
+            return await FetchOnce(client, url, limit, token).ConfigureAwait(false);
+        }
+
+        private static async Task<byte[]> FetchOnce(HttpClient client, string url, int limit, CancellationToken token)
         {
             // The API is never redirected. A canonical browser_download_url
             // may redirect exactly once, to GitHub's HTTPS release asset CDN.
@@ -111,7 +172,7 @@ namespace Volna
                         Require(hop == 0 && url != Api + "latest" && IsAssetRedirect(target));
                         continue;
                     }
-                    if (status != 200) throw new HttpRequestException();
+                    if (status != 200) throw Failure(response);
                     Require(response.Content.Headers.ContentLength.GetValueOrDefault() <= limit);
                     using (var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
                     using (var output = new MemoryStream())

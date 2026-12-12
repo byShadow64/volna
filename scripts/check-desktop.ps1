@@ -202,7 +202,7 @@ try {
             $options = @($boxes | ForEach-Object { $_.SelectedValue }) -join ','
             throw "An empty DNS selection must disable both actions. Current choices: $options"
         }
-        foreach ($provider in 'google', 'cloudflare', 'adguard', 'mullvad', 'controld', 'dnssb', 'libredns', 'uncensored', 'quad9') {
+        foreach ($provider in 'google', 'cloudflare', 'adguard', 'mullvad', 'controld', 'digiges', 'libredns', 'uncensored', 'quad9') {
             $boxes[0].SelectedValue = $provider
             Invoke-UiEvents
             if ($boxes[0].SelectedValue -ne $provider) { throw "Cannot select $provider." }

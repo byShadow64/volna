@@ -265,7 +265,7 @@ def dns_recovery(results, pac, manual=None):
 def manual_dns_recovery(session, results):
     # No automatic fallback or browser profile. Each operator must serve its
     # own category, including when Edge cannot resolve the test name itself.
-    routes = {"ai": ("chatgpt.com", "libredns"), "video": ("www.youtube.com", "dnssb"),
+    routes = {"ai": ("chatgpt.com", "libredns"), "video": ("www.youtube.com", "digiges"),
               "chat": ("discord.com", "uncensored")}
     choices = {category: provider for category, (_, provider) in routes.items()}
     active = session.perform("dns", scope="browser", dns=choices)
@@ -316,7 +316,7 @@ def windows_dns(session, results):
 
 
 PROVIDERS = ["google", "cloudflare", "quad9", "adguard", "mullvad", "controld",
-             "dnssb", "libredns", "uncensored"]
+             "digiges", "libredns", "uncensored"]
 
 
 def provider_checks(session, results, categories):
@@ -358,12 +358,20 @@ def system_media(results):
         try:
             context = browser.new_context()
             discord_gateway(context, results, "System / Discord WebSocket")
-            page = context.new_page()
+            context.close()
+            page = browser.new_context().new_page()
             try:
                 stats = page.evaluate("""async () => {
                     const a = new RTCPeerConnection({iceServers: []});
                     const b = new RTCPeerConnection({iceServers: []});
-                    const sound = new AudioContext();
+                    // Render without an audio device on headless Windows. Pull the
+                    // remote stream through an analyser even with no speakers.
+                    const sound = new AudioContext({sinkId: {type: "none"}, sampleRate: 48000});
+                    const analyser = sound.createAnalyser();
+                    const samples = new Float32Array(analyser.fftSize);
+                    const quiet = sound.createGain();
+                    quiet.gain.value = 0;
+                    analyser.connect(quiet).connect(sound.destination);
                     const out = sound.createMediaStreamDestination();
                     const tone = sound.createOscillator();
                     tone.connect(out);
@@ -390,32 +398,42 @@ def system_media(results):
                         const sink = document.createElement('video');
                         sink.muted = true; sink.autoplay = true;
                         sink.srcObject = new MediaStream();
-                        b.ontrack = e => sink.srcObject.addTrack(e.track);
+                        let receiver;
+                        b.ontrack = e => {
+                            if (e.track.kind === "video") sink.srcObject.addTrack(e.track);
+                            else {
+                                receiver = sound.createMediaStreamSource(new MediaStream([e.track]));
+                                receiver.connect(analyser);
+                            }
+                        };
                         await b.setRemoteDescription(await description(a,await a.createOffer()));
                         await a.setRemoteDescription(await description(b,await b.createAnswer()));
-                        let audio=0, video=0, udp=false;
+                        let audio=0, video=0, udp=false, energy=0;
                         for (let n=0;n<40;n++) {
                             await wait(250);
                             const stats = await b.getStats();
+                            analyser.getFloatTimeDomainData(samples);
+                            for (const sample of samples) energy += sample * sample;
                             for (const r of stats.values()) {
-                                if (r.type==="inbound-rtp" && r.kind==="audio" && r.totalAudioEnergy>0)
+                                if (r.type==="inbound-rtp" && r.kind==="audio")
                                     audio=r.packetsReceived;
                                 if (r.type==="inbound-rtp" && r.kind==="video") video=r.framesDecoded||0;
                                 if (r.type==="candidate-pair" && r.state==="succeeded" && r.nominated)
                                     udp=stats.get(r.localCandidateId)?.protocol==="udp";
                             }
-                            if (audio>=50 && video>=20 && udp) break;
+                            if (audio>=50 && energy>0 && video>=20 && udp) break;
                         }
-                        return {audio, video, udp};
+                        return {audio, video, udp, energy};
                     } finally {
                         clearInterval(paint); tone.stop(); a.close(); b.close();
                         stream.getTracks().forEach(t=>t.stop());
                         await sound.close();
                     }
                 }""")
-                passed = stats["audio"] >= 50 and stats["video"] >= 20 and stats["udp"]
+                passed = stats["audio"] >= 50 and stats["energy"] > 0 and stats["video"] >= 20 and stats["udp"]
                 results.record("System / local WebRTC", passed,
-                               f"UDP={stats['udp']}, {stats['audio']} audio packets, {stats['video']} decoded frames. "
+                               f"UDP={stats['udp']}, {stats['audio']} audio packets, "
+                               f"received energy={stats['energy']:.4g}, {stats['video']} decoded frames. "
                                "Local peers only, no Discord call.")
             except BrowserError as error:
                 results.record("System / local WebRTC", False, type(error).__name__)

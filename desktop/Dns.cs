@@ -19,7 +19,7 @@ namespace Volna
             ["off"] = "Не менять", ["auto"] = "Авто", ["google"] = "Google",
             ["cloudflare"] = "Cloudflare", ["quad9"] = "Quad9",
             ["adguard"] = "AdGuard", ["mullvad"] = "Mullvad", ["controld"] = "Control D",
-            ["dnssb"] = "DNS.SB", ["libredns"] = "LibreDNS", ["uncensored"] = "UncensoredDNS"
+            ["digiges"] = "DigiGes", ["libredns"] = "LibreDNS", ["uncensored"] = "UncensoredDNS"
         };
 
         // Each glyph is drawn on the same 24-unit grid without stretching.
