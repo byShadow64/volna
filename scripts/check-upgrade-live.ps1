@@ -43,16 +43,23 @@ function Show-UpgradeState {
     try {
         Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
         $old.Refresh()
+        Write-Host "Before restart. Installed version $([Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileVersion)."
+        Write-Host "Images in memory: $((Get-UpgradeProcesses | ForEach-Object {$_.ProcessName}) -join ', ')."
+        foreach ($item in Get-ChildItem -LiteralPath $folder -Recurse -Filter *.tmp) { Write-Host 'Staging file found.' }
+        $title = $old.MainWindowTitle
+        if ($title -notmatch '[/\:]') { Write-Host "Active title | $title" }
         Write-Host "Window exists: $($old.MainWindowHandle -ne [IntPtr]::Zero). Running images: $((Get-UpgradeProcesses | Measure-Object).Count)."
         $match = [System.Windows.Automation.PropertyCondition]::new(
             [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $old.Id)
         $windows = [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
             [System.Windows.Automation.TreeScope]::Children, $match)
         foreach ($w in $windows) {
+            if ($w.Current.Name -notmatch '[/\:]') { Write-Host "Top-level window $($w.Current.ClassName) | $($w.Current.Name)" }
             $controls = $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
             foreach ($c in $controls) {
                 $id = $c.Current.AutomationId
-                if ($id -notin @('Version','UpdateStatus','CheckUpdate','UpdateNow','65535')) { continue }
+                if ($id -notin @('Version','UpdateStatus','CheckUpdate','UpdateNow','65535','Message','ContentText','Status') -and
+                    !$c.Current.Name.Contains('Volna') -and $c.Current.Name -notmatch '([Ww]indows|[Uu]pdat|GitHub|[Ee]rror|[Kk]ernel|[Cc]ore|[Aa]ccess|[Ss]tart)') { continue }
                 $label = $c.Current.Name
                 if ($label -and $label -notmatch '[/\\:]' -and $label.Length -lt 240) { Write-Host "Control $id | $label" }
             }
@@ -92,14 +99,15 @@ try {
     $expectedCore = Get-ImageDigest $payload.Core
     Write-Host "Verified v$FromVersion and both reference images for v$next."
 
+    $installed = $FromVersion
     $nonce = 'legacy'
     if ($Worker) {
         $stage = 'stage a test copy of the current updater'
-        $FromVersion = '0.0.1'
+        $installed = '0.0.1'
         Copy-Item -LiteralPath 'dist/Volna.exe' -Destination $exe -Force
         Copy-Item -LiteralPath 'dist/app/Volna.Core.exe' -Destination $core -Force
         $build = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($exe))
-        if ($build.GetName().Version.ToString(3) -ne $FromVersion) { throw 'Unexpected test build.' }
+        if ($build.GetName().Version.ToString(3) -ne $installed) { throw 'Unexpected test build.' }
         $nonce = [Guid]::NewGuid().ToString('N')
     }
 
@@ -145,7 +153,7 @@ try {
     $old = [Diagnostics.Process]::GetProcessById([int]$result)
     $null = $old.Handle
     if ($old.MainModule.FileName -ne $exe) { throw 'Unexpected source process.' }
-    Write-Host "Started the v$FromVersion WPF updater without administrator rights."
+    Write-Host "Started the v$installed WPF updater without administrator rights."
 
     if ($Worker) {
         $stage = 'connect to the unprivileged update worker'
@@ -170,7 +178,7 @@ try {
 
     $stage = 'wait for installation and successful exit of the old WPF process'
     if (-not $old.WaitForExit(10000)) { Show-UpgradeState }
-    if (-not $old.WaitForExit(125000) -or $old.ExitCode -ne 0) { Show-UpgradeState; throw 'Update did not finish.' }
+    if (-not $old.WaitForExit(100000) -or $old.ExitCode -ne 0) { Show-UpgradeState; throw 'Update did not finish.' }
     $stage = 'verify the installed executable pair'
     if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $expectedExe -or
         (Get-FileHash -LiteralPath $core -Algorithm SHA256).Hash -ne $expectedCore) {
@@ -198,7 +206,7 @@ try {
         !(Get-Process -Id $backend.ProcessId -ErrorAction SilentlyContinue)) {
         throw 'Unexpected version or early process exit.'
     }
-    Write-Host "PASS | v$FromVersion to v$next | old process exited, both hashes, restarted WPF window and core verified."
+    Write-Host "PASS | v$installed to v$next | old process exited, both hashes, restarted WPF window and core verified."
 } catch {
     # Never print network exceptions, signed CDN URLs, user paths or command lines.
     throw "Failed to $stage ($($_.Exception.GetType().Name))."
