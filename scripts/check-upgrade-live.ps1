@@ -14,7 +14,14 @@ $pins = @{
     '0.2.4' = '18e6a1ee1fe1cdc495e734e160ef9b3fb5ae11d21eb9884e62e05b9ce1e8e05b'
     '0.2.5' = 'a1b43a8c83adda0ae2e2d5dff989868a0073b7995c7da9887438a06c82110b51'
 }
-$root = Join-Path $env:LOCALAPPDATA ('volna-upgrade-' + [Guid]::NewGuid().ToString('N'))
+$account = $null
+$password = $null
+$created = $false
+$root = if ($Worker) {
+    Join-Path $env:LOCALAPPDATA ('volna-upgrade-' + [Guid]::NewGuid().ToString('N'))
+} else {
+    Join-Path "$env:SystemDrive\" ('Volna-temporary-' + [Guid]::NewGuid().ToString('N'))
+}
 $folder = Join-Path $root 'install'
 $exe = Join-Path $folder 'Volna.exe'
 $core = Join-Path $folder 'app\Volna.Core.exe'
@@ -72,8 +79,50 @@ function Show-UpgradeState($process) {
     return $versionSeen -and !$starting -and !$dialog
 }
 
-$null = New-Item -ItemType Directory -Path $root
 try {
+    $stage = 'create the isolated test directory'
+    if ($Worker) {
+        $null = New-Item -ItemType Directory -Path $root
+    } else {
+        # The old core checks token elevation separately from group membership.
+        # Use a real standard account for it, with no administrator membership.
+        $stage = 'create a temporary standard local account'
+        $name = 'volna' + [Guid]::NewGuid().ToString('N').Substring(0, 12)
+        $password = [Security.SecureString]::new()
+        $random = [byte[]]::new(32)
+        $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+        try {
+            $rng.GetBytes($random)
+            $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!_'
+            foreach ($value in $random) { $password.AppendChar($alphabet[$value -band 63]) }
+            foreach ($char in 'aB3!'.ToCharArray()) { $password.AppendChar($char) }
+            $password.MakeReadOnly()
+        } finally {
+            [Array]::Clear($random, 0, $random.Length)
+            $rng.Dispose()
+        }
+        $account = New-LocalUser -Name $name -Password $password -AccountExpires (Get-Date).AddHours(1)
+        $users = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
+        if (!(Get-LocalGroupMember -SID $users | Where-Object { $_.SID -eq $account.SID })) {
+            Add-LocalGroupMember -SID $users -Member $account
+        }
+        $credential = [Management.Automation.PSCredential]::new("$env:COMPUTERNAME\$name", $password)
+
+        # Create with a protected ACL from the outset. Neither the user nor
+        # its children need access to the runner's own profile or checkout.
+        $stage = 'create the private installation directory'
+        $acl = [Security.AccessControl.DirectorySecurity]::new()
+        $acl.SetAccessRuleProtection($true, $false)
+        foreach ($sid in 'S-1-5-18', 'S-1-5-32-544', $account.SID.Value) {
+            $rights = if ($sid -eq $account.SID.Value) { 'Modify' } else { 'FullControl' }
+            $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+                [Security.Principal.SecurityIdentifier]::new($sid), $rights,
+                'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+        }
+        if (Test-Path -LiteralPath $root) { throw 'Test directory already exists.' }
+        $null = [IO.Directory]::CreateDirectory($root, $acl)
+    }
+    $created = $true
     $stage = 'download the pinned source ZIP'
     $url = "https://github.com/byShadow64/volna/releases/download/v$FromVersion/Volna-$FromVersion-windows-amd64.zip"
     $ProgressPreference = 'SilentlyContinue'
@@ -116,8 +165,7 @@ try {
         $nonce = [Guid]::NewGuid().ToString('N')
     }
 
-    # The built-in Basic User trust level uses the same desktop and user
-    # directory. Check actual privileges before creating the WPF process.
+    # Check actual privileges before creating the WPF process in either mode.
     $stage = 'start a non-administrator Windows PowerShell process'
     [IO.File]::WriteAllText($launcher, @'
 param([string]$OfferKey, [string]$Nonce)
@@ -161,16 +209,24 @@ try {
     if ($Nonce -cmatch '^[a-f0-9]{32}$') { $start.Arguments = "--prepare $OfferKey $Nonce" }
     $app = [Diagnostics.Process]::Start($start)
     [IO.File]::WriteAllText($ack, [string]$app.Id)
+    # Keep the new user's profile loaded through the second WPF launch.
+    if ($Nonce -eq 'legacy') { Start-Sleep -Seconds 180 }
 } catch { [IO.File]::WriteAllText($ack, 'refused') }
 '@)
-    $info = [Diagnostics.ProcessStartInfo]::new()
-    $info.FileName = Join-Path $env:SystemRoot 'System32\runas.exe'
-    $info.Arguments = '/trustlevel:0x20000 "\"{0}\powershell.exe\" -NoLogo -NoProfile -NonInteractive -File \"{1}\" {2} {3}"' -f $PSHOME, $launcher, $key, $nonce
-    $info.UseShellExecute = $false
-    $info.CreateNoWindow = $true
-    $info.RedirectStandardOutput = $true
-    $info.RedirectStandardError = $true
-    $broker = [Diagnostics.Process]::Start($info)
+    if ($Worker) {
+        $info = [Diagnostics.ProcessStartInfo]::new()
+        $info.FileName = Join-Path $env:SystemRoot 'System32\runas.exe'
+        $info.Arguments = '/trustlevel:0x20000 "\"{0}\powershell.exe\" -NoLogo -NoProfile -NonInteractive -File \"{1}\" {2} {3}"' -f $PSHOME, $launcher, $key, $nonce
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardError = $true
+        $broker = [Diagnostics.Process]::Start($info)
+    } else {
+        $stage = 'launch the old updater with a standard local profile'
+        $broker = Start-Process -FilePath "$PSHOME\powershell.exe" -Credential $credential -LoadUserProfile `
+            -WorkingDirectory $root -ArgumentList '-NoLogo', '-NoProfile', '-NonInteractive', '-File', $launcher, $key, $nonce -PassThru
+    }
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
         if ($broker.HasExited -and $broker.ExitCode -ne 0) { throw 'Basic User launch failed.' }
@@ -247,16 +303,24 @@ try {
     # Never print network exceptions, signed CDN URLs, user paths or command lines.
     throw "Failed to $stage ($($_.Exception.GetType().Name))."
 } finally {
-    if ($broker) {
-        if (!$broker.HasExited) { $broker.Kill() }
-        $broker.Dispose()
-    }
-    if ($old) { $old.Dispose() }
-    foreach ($process in Get-UpgradeProcesses) {
+    try {
+        if ($old) { $old.Dispose() }
+        foreach ($process in Get-UpgradeProcesses) {
+            try {
+                if (!$process.HasExited) { $process.Kill(); $null = $process.WaitForExit(5000) }
+            } catch [InvalidOperationException] { }
+            finally { $process.Dispose() }
+        }
+    } finally {
         try {
-            if (!$process.HasExited) { $process.Kill(); $null = $process.WaitForExit(5000) }
-        } catch [InvalidOperationException] { }
-        finally { $process.Dispose() }
+            if ($broker) {
+                if (!$broker.HasExited) { $broker.Kill(); $null = $broker.WaitForExit(5000) }
+                $broker.Dispose()
+            }
+            if ($created) { [IO.Directory]::Delete($root, $true) }
+        } finally {
+            if ($password) { $password.Dispose() }
+            if ($account) { Remove-LocalUser -SID $account.SID }
+        }
     }
-    [IO.Directory]::Delete($root, $true)
 }
