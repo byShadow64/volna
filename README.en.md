@@ -29,13 +29,13 @@
   <img src="docs/panel-en.png" width="100%" alt="Volna overview with service selection and network checks">
 </picture>
 
-[Latest release notes](https://github.com/byShadow64/volna/releases/latest) · [What changed in 0.2.7](CHANGELOG.md) · [0.2.2 audit results](https://github.com/byShadow64/volna/blob/v0.2.2/docs/AUDIT-0.2.2.md)
+[Latest release notes](https://github.com/byShadow64/volna/releases/latest) · [What changed in 0.2.8](CHANGELOG.md) · [0.2.2 audit results](https://github.com/byShadow64/volna/blob/v0.2.2/docs/AUDIT-0.2.2.md)
 
 ## Quick start
 
 Volna supports Windows 10 x64 (version 1903 or later) and Windows 11 x64. You need .NET Framework 4.8 or 4.8.1.
 
-1. Download `Volna-0.2.7-windows-amd64.zip` and `SHA256SUMS.txt` from the [latest release](https://github.com/byShadow64/volna/releases/latest). [Verify the ZIP file’s SHA-256 checksum](SECURITY.md#установка-и-права). The executables are unsigned.
+1. Download `Volna-0.2.8-windows-amd64.zip` and `SHA256SUMS.txt` from the [latest release](https://github.com/byShadow64/volna/releases/latest). [Verify the ZIP file’s SHA-256 checksum](SECURITY.md#установка-и-права). The executables are unsigned.
 2. **Extract the entire ZIP** into a new folder. Keep `Volna.exe` next to the `app` folder. When you open `Volna.exe`, Windows asks for administrator privileges. Choose **No** for a separate browser window, or hold **Shift** while opening Volna to skip the prompt. Choose **Yes** for [System mode](#system-mode) or Windows DNS rules.
 3. To switch between **Russian** and **English**, open **? → Settings & help → Language**.
 4. On the **Overview** tab, choose **Browser**. YouTube and Discord are selected by default. Turn on **AI** if you want to include AI services, then click **Auto-tune**. To start manually, choose a profile and click **Enable**. Hover over the profile to see its description.
@@ -214,7 +214,7 @@ Volna tries `127.0.0.1` through `127.0.0.4`, then `::1`. If every address fails,
 | --- | --- |
 | The window does not appear | Check your Windows version and confirm that .NET Framework 4.8 or 4.8.1 is installed. Run `Volna.exe` from the extracted folder. |
 | Volna cannot verify `app\Volna.Core.exe` | Verify the ZIP checksum and extract both executables from the same release into an empty folder. |
-| winws2 reports `0xc0000142` at startup | Volna retries once. If the error returns, check the zapret2 installation. |
+| winws2 reports `0xc0000142` at startup | Volna retries up to twice. If the error persists, check the zapret2 installation. |
 | The button to open sites is missing | Select **Browser**. If running as administrator, use **PAC URL** or restart Volna with standard privileges. |
 | Port 19088 is unavailable in **AI access → Auto** | Close other **AI access** windows and try again. The browser needs local port `127.0.0.1:19088` to be free. |
 | **AI access → SSH** cannot connect | Check that Windows OpenSSH Client is installed, the SSH address and port are correct, TCP forwarding is allowed and local port `127.0.0.1:19087` is available. Look for sign-in errors in the SSH console. |
@@ -230,10 +230,10 @@ Volna tries `127.0.0.1` through `127.0.0.4`, then `::1`. If every address fails,
 
 Click **Update** and confirm the restart. Volna checks access to the app folder, downloads the release and verifies its checksums while your connection stays active. If anything fails, see **? → Updates**. After verification, Volna stops the profile, removes its DNS rules and restarts with standard privileges. Reconnect manually.
 
-**If 0.2.4 or 0.2.5 reopens the old window**, check **? → Updates**. If the version stays the same, use **× → Stop and exit** in every copy, including tray instances. Download the [latest release](https://github.com/byShadow64/volna/releases/latest), [verify SHA-256](SECURITY.md#установка-и-права) and extract the entire archive into a new local folder. Launch `Volna.exe` from that folder, check the version and update your shortcut. If you use launch at sign-in, disable it in the old copy before moving and enable it in the new one.
+**If an earlier version asks you to hold Shift or reopens the old version**, check **? → Updates**. If the version stays the same, use **× → Stop and exit** in every copy, including tray instances. Download the [latest release](https://github.com/byShadow64/volna/releases/latest), [verify SHA-256](SECURITY.md#установка-и-права) and extract the entire archive into a new writable local folder. Launch `Volna.exe` from that folder, check the version and update your shortcut. If you use launch at sign-in, disable it in the old copy before moving and enable it in the new one.
 
 - **With standard privileges**, Volna checks for [stable releases on GitHub](https://github.com/byShadow64/volna/releases/latest) five seconds after startup and then every 12 hours by default. Verified updates install on exit. Minimizing to the tray postpones installation.
-- **As administrator**, open **? → Updates · GitHub**. Enable **Auto-check** to look for new versions in the background, or click **Check**. Background checks are off by default in this mode. Clicking **Update** uses Windows Explorer to start a standard process for installation. If Explorer is unavailable, hold **Shift** while opening Volna from a writable local folder and check again.
+- **As administrator**, open **? → Updates · GitHub**. Enable **Auto-check** and **On exit** for automatic installation. Volna prepares the update in the background. Once it is ready, choose **× → Stop and exit**. The next launch opens the new version. With only **Auto-check** enabled, click **Update** to install. Both switches are off by default.
 - In **? → Updates · GitHub**, you can cancel a download or a scheduled installation, disable automatic updates or check manually. Only `Volna.exe` and `app/Volna.Core.exe` are updated.
 - **From 0.2.1–0.2.3**, hold **Shift** while opening Volna. Click **? → Updates → Check**, then **Download** if prompted. Wait for the download to finish, then choose **× → Stop and exit**. From 0.2.0 or earlier, exit Volna and extract the entire new archive into a separate folder.
 
@@ -250,7 +250,7 @@ Before moving or deleting the folder, turn off **Start with Windows** in setting
 | `%LOCALAPPDATA%\Volna\Browser` | Browser profile. Deleting this folder erases the profile’s history, cookies and saved data. |
 | `%LOCALAPPDATA%\Volna\AI` | Edge and Chrome profiles for **AI access**, stored separately by mode and local SOCKS5 port. Deleting this folder erases their history, cookies and saved data. |
 
-Volna uses the `byShadow64.Volna` value under `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run` to start at sign-in. Interface preferences, including `Language`, `LightTheme`, `AskAdmin`, `AutoUpdate`, `AdminUpdateChecks`, `Motion` and `ShowIntro`, are stored under `HKEY_CURRENT_USER\Software\byShadow64\Volna`. Keep shared WinDivert components if other applications need them.
+Volna uses the `byShadow64.Volna` value under `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run` to start at sign-in. Interface preferences, including `Language`, `LightTheme`, `AskAdmin`, `AutoUpdate`, `AdminUpdateChecks`, `AdminInstallOnExit`, `Motion` and `ShowIntro`, are stored under `HKEY_CURRENT_USER\Software\byShadow64\Volna`. Keep shared WinDivert components if other applications need them.
 
 ## Building from source
 

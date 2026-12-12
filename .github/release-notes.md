@@ -1,33 +1,29 @@
-[**Волна 0.2.7 · Windows x64**](https://github.com/byShadow64/volna/releases/download/v0.2.7/Volna-0.2.7-windows-amd64.zip) · [SHA-256](https://github.com/byShadow64/volna/releases/download/v0.2.7/SHA256SUMS.txt) · [English guide](https://github.com/byShadow64/volna/blob/v0.2.7/README.en.md)
+[**Волна 0.2.8 · Windows x64**](https://github.com/byShadow64/volna/releases/download/v0.2.8/Volna-0.2.8-windows-amd64.zip) · [SHA-256](https://github.com/byShadow64/volna/releases/download/v0.2.8/SHA256SUMS.txt) · [English guide](https://github.com/byShadow64/volna/blob/v0.2.8/README.en.md)
 
-### Доступ к ИИ
+### Обновления при запуске от администратора
 
-Откройте **Обзор → Доступ к ИИ → Авто → Проверить сайты**. Волна сравнит IPv4 и IPv6 для ChatGPT, Claude, Gemini, Google AI Studio и Perplexity. Нажмите **Открыть** рядом с сайтом и оставьте окно проверки открытым. Для этого режима нужен Edge или Chrome. Свой сервер не требуется.
+Если Windows передала установщику права администратора, Волна сама повторит запуск с обычными правами. Такой же повторный запуск доступен для окна «Доступ к ИИ».
 
-- Варианты **SOCKS5** и **SSH** позволяют подключить отдельное окно браузера к доверенному локальному клиенту или своему серверу. Подключение касается всех вкладок этого окна.
-- Автонастройка обычного профиля учитывает каждый из пяти сайтов отдельно. Правила DNS для категории ИИ проверяются по всем пяти именам.
-- Вход в аккаунт, проверка в браузере и явный отказ по региону отображаются раздельно. Кнопка проверки сети перенесена в заголовок.
+- Для автоматической установки откройте **? → Обновления · GitHub** и включите **Автопроверка** и **При выходе**. Когда выпуск будет готов, выберите **× → Остановить и закрыть**. При следующем запуске откроется новая версия. Сворачивание в трей откладывает установку.
+- Для немедленной установки нажмите **Обновить** и подтвердите перезапуск. До завершения проверки файлов профиль и DNS продолжат работать.
+- Если включена только **Автопроверка**, Волна по-прежнему спросит о каждой установке.
 
-Проверяется публичная страница. Вход и отправка сообщений зависят от правил сервиса. Если сайт отклоняет регион на обоих адресах, автоматический выбор IPv4 или IPv6 не решит это ограничение. [Подробнее о режимах](https://github.com/byShadow64/volna/blob/v0.2.7/README.md#доступ-к-ии).
+При ошибке загрузки библиотеки движка `0xc0000142` Волна повторит запуск до двух раз с увеличением паузы.
 
-### Установка
-
-В 0.2.6 нажмите **Обновить**. Если в 0.2.4 или 0.2.5 вновь открывается прежняя версия, закройте все экземпляры Волны, сверьте SHA-256 и распакуйте весь архив в новую папку. Запустите **Volna.exe** и проверьте номер версии. Исполняемые файлы без цифровой подписи.
+**Если прежняя версия просит открыть Волну с Shift**, закройте её полностью, сверьте SHA-256 и распакуйте весь архив 0.2.8 в новую папку с правом записи. Запустите оттуда **Volna.exe**. Если используете автозапуск, перед переносом отключите его в прежней копии и включите в новой. Исполняемые файлы без цифровой подписи.
 
 ---
 
-[**Download Volna 0.2.7 for Windows x64**](https://github.com/byShadow64/volna/releases/download/v0.2.7/Volna-0.2.7-windows-amd64.zip) · [Checksums](https://github.com/byShadow64/volna/releases/download/v0.2.7/SHA256SUMS.txt)
+[**Download Volna 0.2.8 for Windows x64**](https://github.com/byShadow64/volna/releases/download/v0.2.8/Volna-0.2.8-windows-amd64.zip) · [Checksums](https://github.com/byShadow64/volna/releases/download/v0.2.8/SHA256SUMS.txt)
 
-### AI access
+### Updates when running as administrator
 
-Choose **Overview → AI access → Auto → Check sites**. Volna compares IPv4 and IPv6 for ChatGPT, Claude, Gemini, Google AI Studio and Perplexity. Click **Open** next to a site and keep the AI access window open. Auto requires Edge or Chrome and works without a VPS.
+If Windows starts the installer with administrator privileges, Volna automatically retries with standard privileges. The AI access window uses the same fallback.
 
-- **SOCKS5** and **SSH** let you use a trusted local client or your own server. All tabs in the separate browser window use that connection.
-- Auto-tune now selects a profile for each AI site separately. DNS tests cover all five names in the AI category.
-- Sign-in prompts, browser challenges and explicit regional restrictions have distinct results. The network check button is now in the header.
+- For automatic installation, open **? → Updates · GitHub** and enable **Auto-check** and **On exit**. Once the update is ready, choose **× → Stop and exit**. The new version opens on the next launch. Minimizing to the tray postpones installation.
+- To install immediately, click **Update** and confirm the restart. The profile and DNS stay active while Volna verifies the files.
+- With only **Auto-check** enabled, each installation still requires your approval.
 
-The check covers public pages. Sign-in and messaging depend on each service's policies. If the site rejects your region on both addresses, automatic IP selection cannot resolve that restriction. [Read about AI access](https://github.com/byShadow64/volna/blob/v0.2.7/README.en.md#ai-access).
+If Windows reports a library initialization failure (`0xc0000142`), Volna retries the engine launch up to twice with increasing delays.
 
-### Installation
-
-Choose **Update** in 0.2.6. If 0.2.4 or 0.2.5 keeps reopening the same version, close every instance, verify SHA-256 and extract the entire archive into a new folder. Start **Volna.exe** and check the version. The executables are unsigned.
+**If an earlier version asks you to hold Shift**, quit it completely, verify the SHA-256 checksum and extract the entire 0.2.8 archive into a new writable folder. Open **Volna.exe** from that folder. If Volna starts at sign-in, disable that setting in the old copy before moving and enable it in the new one. The executables are unsigned.
