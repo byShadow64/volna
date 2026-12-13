@@ -1,4 +1,4 @@
-[Русский](README.md) · **English**
+[Русский](README.md) · **English** · [1.0 roadmap and remaining work](https://github.com/byShadow64/volna/blob/v1.0.0/docs/ROADMAP.md)
 
 <p align="center">
   <img src="docs/volna-en.svg" width="100%" alt="Volna">
@@ -20,26 +20,39 @@
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-**Volna** finds connection settings for your Windows PC. Select the affected sites or apps. Volna compares direct access, DNS providers and connection profiles, then retests the chosen routes. Auto-tune works without a VPN or a server of your own.
+**Volna** finds connection settings for your Windows PC. Select a site or app and describe the problem. Volna compares direct access, DNS providers and connection profiles, then retests the chosen routes. Auto-tune works without a server of your own.
 
-Choose from 17 services or add up to four domains. Regular profiles keep your public IP unchanged. A site may still refuse access based on your region or account.
+Volna includes checks for 17 services. Add up to four more sites by typing a hostname or choosing from 20 suggestions in the [site catalog](#site-catalog). Regular profiles leave your public IP unchanged. A site may still refuse access based on your region or account.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/dark-en.png">
   <img src="docs/panel-en.png" width="100%" alt="Volna overview with service selection and network checks">
 </picture>
 
-[Release notes](https://github.com/byShadow64/volna/releases/latest) · [Third-party components](THIRD_PARTY.md) · [Security](SECURITY.md)
+[1.0.0 release notes](https://github.com/byShadow64/volna/releases/latest) · [Third-party components](THIRD_PARTY.md) · [Security](SECURITY.md)
 
 ## Quick start
 
 Volna supports Windows 10 x64 (version 1903 or later) and Windows 11 x64. You need .NET Framework 4.8 or 4.8.1.
 
-1. Download `Volna-0.3.1-windows-amd64.zip` and `SHA256SUMS.txt` from the [latest release](https://github.com/byShadow64/volna/releases/latest). [Verify the ZIP file’s SHA-256 checksum](SECURITY.md#установка-и-права). The executables are unsigned.
+1. Download `Volna-1.0.0-windows-amd64.zip` and `SHA256SUMS.txt` from the [latest release](https://github.com/byShadow64/volna/releases/latest). [Verify the ZIP file’s SHA-256 checksum](SECURITY.md#установка-и-права). Volna executables have no Authenticode signature.
 2. **Extract the entire ZIP** into a new folder. Keep `Volna.exe` next to the `app` folder. When you open `Volna.exe`, Windows asks for administrator privileges. Choose **No** for a separate browser window, or hold **Shift** while opening Volna to skip the prompt. Choose **Yes** for [System mode](#system-mode) or Windows DNS rules.
 3. Click **Auto-tune** on Overview. In **What isn’t working?** select services and optionally describe the symptoms. Click **Auto-tune** to start. For manual setup, open **Profiles**, select a mode and click **Enable**.
 4. In **Browser** mode, click **Open sites** for a separate Edge or Chrome window. In **System** mode open the app you normally use. Click the mode below the power button to open **Profiles**.
-5. Click **Check** and expand a service row. Open **Diagnostics** to compare profiles. Use the gear icon to switch languages or disable animations.
+5. Go to **Diagnostics → Quality** and click **Test services**. Choose a service to see its results. For YouTube, you can [test playback](#connection-quality). Use the gear icon to switch languages or disable animations.
+
+<details>
+<summary>Optional ZIP provenance check with GitHub CLI</summary>
+
+Run this command in the download folder.
+
+```sh
+gh attestation verify Volna-1.0.0-windows-amd64.zip --repo byShadow64/volna
+```
+
+This verifies that the ZIP came from a GitHub Actions build in the project repository. [How to verify the tag and workflow](SECURITY.md#происхождение-сборки).
+
+</details>
 
 Turn on **AI** to include ChatGPT, Claude, Gemini, Google AI Studio and Perplexity. **Auto-tune** chooses a profile for each of the five sites independently. **Open sites** opens a ChatGPT tab. Volna’s regular profiles leave your public IP address unchanged. To check just these five sites in a separate window without renting a server, choose [AI access](#ai-access).
 
@@ -123,9 +136,15 @@ Every manual run opens the previous selection. Choose services or enter a websit
 | Development | GitHub, GitLab, npm, PyPI, Cursor, GitHub Copilot |
 | Gaming | Steam, Epic Games, GOG |
 
-[Service selection](https://github.com/byShadow64/volna/blob/main/docs/survey-en.png) · [Diagnostics](https://github.com/byShadow64/volna/blob/main/docs/diagnostics-en.png)
+[Service selection](https://github.com/byShadow64/volna/blob/main/docs/survey-en.png) · [Diagnostics](https://github.com/byShadow64/volna/blob/main/docs/diagnostics-en.png) · [Quality](https://github.com/byShadow64/volna/blob/v1.0.0/docs/quality-dark-en.png) · [Catalog](https://github.com/byShadow64/volna/blob/v1.0.0/docs/directory-en.png)
 
-Symptoms determine which tests run. Discord voice issues trigger a WebSocket gateway check. YouTube video issues trigger a player page check. Selected AI apps include API endpoint checks. A successful gateway test cannot predict call quality. Comparisons can briefly interrupt connections.
+Symptoms determine which tests run. Volna checks the Discord WebSocket gateway for voice issues, the YouTube player page for video issues and API endpoints for AI apps. Comparisons can briefly interrupt connections. [Test playback and UDP quality separately](#connection-quality).
+
+### Site catalog
+
+In **What isn’t working?**, click **Catalog** or start typing a name. The built-in list includes [20 sites](https://github.com/byShadow64/volna/blob/v1.0.0/catalog/services.tsv) such as DeepSeek, Figma, Hugging Face and Twitch. Search runs locally. Click a card to add the displayed hostname. The four-site limit includes both catalog selections and manually entered sites. Each entry covers only the exact hostname. The check excludes subdomains and account sign-in. DNS categories stay unchanged.
+
+**Update catalog** fetches a list from GitHub. Volna verifies the [source and GitHub commit signature](SECURITY.md#обновление-каталога-сайтов), checksum and each entry. The catalog contains only names, domains and aliases. If verification fails, the current list stays in place. Choose **Previous version** when available or **Restore built-in** to return to the bundled list. Your site selections stay intact.
 
 ### Repeating auto-tune
 
@@ -133,13 +152,17 @@ Within 10 minutes of a successful run, Volna can start with three attempts per a
 
 Volna keeps up to 20 verified network configurations on the device for up to 30 days. It uses a locally keyed hash and never stores the network name. Saved results are tested again before use. To remove this history, select **Settings → Saved networks → Clear**. The survey and last profile are stored separately.
 
-**Repair the auto profile** enables checks every five minutes, on wake and after network changes. Repeated connection failures at the same address trigger tests for affected services and verification of the full combination. Repairs are limited to two attempts per 15 minutes. Manual profiles and DNS rules stay intact. Regional refusals, challenges and sign-in prompts alone do not trigger repairs.
+**Repair the auto profile** enables checks every five minutes, on wake and after network changes. Repeated connection failures at the same address trigger tests for affected services. Volna also watches latency. If it rises to at least twice the usual value for an endpoint and increases by at least 150 ms, Volna checks again after 15 seconds. Three consecutive slow checks require confirmation with a fresh three-attempt measurement. A network change resets the baseline.
+
+Before automatically changing profiles, Volna checks network traffic and Windows activity. It defers changes when a microphone is in use, Windows reports a full-screen app or presentation, traffic is high or the activity check is inconclusive. Volna records no audio. After tuning, it verifies all selected services together. Repairs are limited to two attempts per 15 minutes. Manual profiles and DNS rules stay intact. Regional refusals, challenges and sign-in prompts alone do not trigger repairs.
 
 ### How Volna selects DNS providers
 
 By default, Volna compares your system DNS resolver with nine providers across all five categories, including AI. The DNS categories are independent of the service switches on **Profiles**. To narrow the search, select categories and providers on the **DNS by category** tab. If you choose a provider manually, Volna tests only that provider for the category. Turn off **Tune DNS** to test profiles alone.
 
-- Volna checks five AI hostnames and two names per other category in each of two rounds. Providers must pass all 10 checks for AI or all 4 for each other category. Starting with no active rules and **Auto** for all five categories, Volna runs 234 checks across nine providers and 26 with the system resolver.
+- Volna adds hosts for the selected services and symptoms to the category’s reference names. For example, the default Cursor check covers `cursor.com` and `api2.cursor.sh` alongside `github.com` and `gitlab.com`. Custom domains and entries from the additional site catalog are excluded from DNS selection.
+- Auto-tune eliminates providers that miss any name in the first round. The second round rechecks system DNS and the remaining contenders. Both primary and backup providers must pass all checks in both rounds. Volna ranks eligible providers by latency for the selected services, using the slower of the two medians.
+- If Volna has a saved primary and backup for this network, it can start with that pair. A change to the pair or a rise in primary latency of at least 60 ms and 25% triggers a full search for the affected category alone.
 - Auto-tune skips unreliable providers. If any hostname takes at least 60 ms and 25% longer to resolve than with system DNS in both rounds, the provider is excluded from automatic selection, including as a backup.
 - If the system resolver misses a query or returns an unusable address, Volna looks for a reliable alternative. If all system queries succeed, a replacement must be at least 25% and 20 ms faster in both rounds.
 - If Volna changes DNS for a selected service, it compares HTTPS results for the selected services before and after the change. If results get worse, it restores the previous rules. Auto-tune preserves DNS settings that are already active. Click **Stop** to start from scratch.
@@ -149,7 +172,7 @@ DNS selection applies only to sites in the [domain catalog](internal/catalog/cat
 
 ### How Volna selects profiles
 
-Volna checks a page and an image for YouTube and Discord. The five AI websites are checked individually. Probes run without signing in or sending cookies. [Additional probes](internal/probe/services.go).
+Volna checks a page and an image for YouTube and Discord. The five AI websites are checked individually. Auto-tune runs without signing in or sending cookies. [Additional probes](internal/probe/services.go).
 
 1. Volna measures the active connection before pausing the profile. It then tests a direct connection and each profile in the selected mode. It makes three attempts per URL.
 2. Volna compares availability, success rates and response times per service. For example, ChatGPT may use a profile while Claude connects directly. DNS rules apply independently.
@@ -168,6 +191,15 @@ Volna checks TLS, the HTTP status code, the content type and the first 512 bytes
 - **Save report** in **Network check** exports the results as JSON.
 
 When your network address changes, Volna marks the results as outdated. Click **Check now**. The warning clears when the test finishes, even if some sites did not respond. If you cancel or the network changes again, run a new test.
+
+### Connection quality
+
+Open **Diagnostics → Quality** and click **Test services**. Volna makes three attempts per endpoint for all selected services without changing your profile or DNS rules. Choose a service to view its successful requests, median response time across reachable endpoints and slowest successful response. Volna keeps up to eight checks in memory for the current connection. The newest appears on the right.
+
+- **YouTube → Play video** opens a sample in your browser. Press play and leave the tab open. Volna checks for ten seconds of playback and reports buffering interruptions. YouTube receives the browser’s usual requests. If the player requests verification or reports an error, check the message in the browser.
+- **Test UDP** asks for confirmation before sending short requests to `stun.cloudflare.com:3478`. Cloudflare sees your public IP. After a successful warm-up, Volna takes ten samples and shows the IP family, median round-trip time, range and percentage of unanswered requests. This measures the path to Cloudflare. Discord call quality depends on the connection to its voice server.
+- **Discord → Discord call** lets you mark a real call as **Works** or **Has issues**. Choose **Reset** to clear your rating. It applies only to the current connection, has no effect on routing and stays out of diagnostic reports.
+- **App endpoint · TLS** shows whether Volna established a secure connection to the server. Check sign-in and feature access in the app itself.
 
 ## DNS by category
 
@@ -215,7 +247,7 @@ Volna tries `127.0.0.1` through `127.0.0.4`, then `::1`. If every address fails,
 
 ## Limitations
 
-- HTTPS checks do not test video playback, voice calls, UDP or access to a specific AI model.
+- HTTPS and TLS checks measure endpoint availability. Use the [YouTube test](#connection-quality) for playback and Discord itself for calls. The UDP result applies only to the test server. Access to an AI model also depends on the account and region.
 - DNS leaves your public IP address, account region and service access policies unchanged. Applications with their own DNS resolver may ignore NRPT. The **Secure DNS** profile uses Google. Browser DNS rules take precedence.
 - In Browser mode, the server name in the TLS ClientHello must be visible and match the requested domain. Sites that use Encrypted Client Hello (ECH) may be incompatible. UDP voice traffic requires System mode.
 - The **Standard** profile respects `HTTPS_PROXY` and `NO_PROXY`. Proxies that require authentication are unsupported. Browser DNS is unavailable for domains reached through an external proxy.
@@ -233,7 +265,7 @@ Volna tries `127.0.0.1` through `127.0.0.4`, then `::1`. If every address fails,
 | **AI access → SSH** cannot connect | Check that Windows OpenSSH Client is installed, the SSH address and port are correct, TCP forwarding is allowed and local port `127.0.0.1:19087` is available. Look for sign-in errors in the SSH console. |
 | Proxy 403 | The proxy refused the connection. Check your network policy. Changing DNS will not resolve a proxy denial. |
 | HTTP 403 or 429 | The site refused the request or limited the request rate. Check the site in your browser or try again later. |
-| Checks pass but a video or call will not start | Check the player, account sign-in and permission to join the call. |
+| The site responds but a video or call will not start | Run the playback or UDP test in **Diagnostics → Quality**. Check the player message, account sign-in and permission to join the call. |
 | Auto-tune made no changes | Compare the results for each URL. An improvement on one URL can come at the cost of reliability on another. |
 | Windows does not apply DNS rules | Check administrator privileges and port 53 availability. If Group Policy conflicts with the rules, contact your network administrator. |
 
@@ -241,13 +273,15 @@ Volna tries `127.0.0.1` through `127.0.0.4`, then `::1`. If every address fails,
 
 ## Updates
 
-By default Volna checks stable GitHub releases at startup and every 12 hours. Existing opt-outs are respected. After verification, the app asks **Update downloaded. Install now?** The same controls are available in **Settings → Updates · GitHub**.
+By default Volna checks for stable GitHub releases at startup and every 12 hours until an update is ready or scheduled. If you disabled these checks, Volna keeps your choice. Before offering installation, Volna checks the file digests, app version and core hash embedded in the desktop app. A mismatch leaves the active profile running. After verification, the app asks **Update downloaded. Install now?** The same controls are available in **Settings → Updates · GitHub**.
 
 - **Install** stops connections and removes Volna’s DNS rules. A separate installer replaces the files only after the core confirms cleanup. The new version opens with the profile off. Setup runs with standard permissions and verifies startup.
-- **Later** keeps the current version until the next launch. Windows sign-in counts as a launch and returns Volna to the tray after installation. You can cancel in Settings before restarting. The installer needs GitHub access to revalidate the release.
+- **Later** keeps the current version until the next launch. Windows sign-in counts as a launch and returns Volna to the tray after installation. You can cancel in Settings before restarting. The installer requires GitHub access to revalidate the release and checks that the same update is still scheduled.
 - **Automatic updates** controls background checks and downloads. Normal and administrator sessions have separate preferences.
 
-In 0.3.0, wait for the download to finish, then choose **Install**. In 0.2.9, click **Update**. Check the version in the main window after the restart.
+Starting with 1.0.0, the installer also verifies the GitHub signature on a commit containing the checksum manifest digest for the selected version. [How verification works](SECURITY.md#обновления).
+
+In 0.3.0 and 0.3.1, wait for the download to finish, then choose **Install**. In 0.2.9, click **Update**. Check the version in the main window after the restart.
 
 **If an earlier version asks you to hold Shift or reopens the old version**, check **⚙ → Updates**. If the version stays the same, use **× → Stop and exit** in every copy, including tray instances. Download the [latest release](https://github.com/byShadow64/volna/releases/latest), [verify SHA-256](SECURITY.md#установка-и-права) and extract the entire archive into a new writable local folder. Launch `Volna.exe` from that folder, check the version and update your shortcut. If you use launch at sign-in, disable it in the old copy before moving and enable it in the new one.
 
@@ -262,7 +296,7 @@ Before moving or deleting the folder, turn off **Start with Windows** in setting
 | `%LOCALAPPDATA%\Volna\Browser` | Browser profile. Deleting this folder erases the profile’s history, cookies and saved data. |
 | `%LOCALAPPDATA%\Volna\AI` | Edge and Chrome profiles for **AI access**, stored separately by mode and local SOCKS5 port. Deleting this folder erases their history, cookies and saved data. |
 
-Startup uses the `byShadow64.Volna` value under `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`. UI preferences and the encrypted survey are stored in `HKEY_CURRENT_USER\Software\byShadow64\Volna`. See [data storage](SECURITY.md). Keep shared WinDivert components if other apps need them.
+Startup uses the `byShadow64.Volna` value under `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`. UI preferences, the encrypted survey and downloaded catalog versions are stored in `HKEY_CURRENT_USER\Software\byShadow64\Volna`. See [data storage](SECURITY.md). Keep shared WinDivert components if other apps need them.
 
 ## Building from source
 
@@ -277,7 +311,21 @@ go run ./scripts/build.go
 
 The [build script](scripts/build.go) downloads the system engine, C# compiler and .NET Framework reference assemblies and verifies their SHA-256 checksums. It writes the ZIP and checksums to `dist/`.
 
-[GitHub Actions](.github/workflows/ci.yml) tests the desktop window, profiles and temporary NRPT rules on a disposable Windows runner. Linux tests run with the Go race detector. See [how to run the checks locally](CONTRIBUTING.md#проверить-код).
+[GitHub Actions](.github/workflows/ci.yml) tests the desktop window, profiles and temporary NRPT rules on a disposable Windows runner. The pre-release checks also upgrade an installed copy of 0.3.1. Linux tests run with the Go race detector. See [how to run the checks locally](CONTRIBUTING.md#проверить-код).
+
+### Performance tests
+
+These tests simulate specific conditions using Go’s virtual clock. Results on your PC depend on your network.
+
+| Scenario | Expected result |
+| --- | --- |
+| [Fast system DNS](internal/catalog/services_test.go) with YouTube, Discord and AI selected and all categories set to Auto | 154 measurements across 14 hosts. Version 0.3.1 took 260 measurements in two full rounds across 13 hosts. |
+| [First address unresponsive](internal/resolver/load_test.go) with a 150 ms deadline | The fallback TCP connection is ready after 95 ms. |
+| [Only the fourth DoH address responds](internal/dnsroute/availability_test.go) with a 400 ms deadline | The TLS connection is ready after 330 ms. |
+
+```sh
+go test -count=1 -v -run 'TestDNSColdCostWithHealthySystem|TestDialShortBudgetFallback|TestTLSLastEndpointWithShortBudget' ./internal/catalog ./internal/resolver ./internal/dnsroute
+```
 
 ## Development
 

@@ -16,15 +16,18 @@
 
 ## Проверить код
 
-Для [сборки и тестов](.github/workflows/ci.yml) нужны Go 1.26.12, .NET SDK 10.0.405, Python 3 и доступ к модулям Go, пакетам NuGet и закреплённому архиву zapret2. Если [оригинальный ZIP](THIRD_PARTY.md#автономный-системный-движок) уже скачан, укажите его полный путь в переменной окружения `VOLNA_TEST_ARCHIVE`. Сборка проверит архив и встроит в ядро только необходимые файлы. Запустите команды из корня репозитория.
+Для [сборки и тестов](.github/workflows/ci.yml) нужны Go 1.26.12, .NET SDK 10.0.405, Python 3, Node.js 22 или новее и доступ к модулям Go, пакетам NuGet и закреплённому архиву zapret2. Если [оригинальный ZIP](THIRD_PARTY.md#автономный-системный-движок) уже скачан, укажите его полный путь в переменной окружения `VOLNA_TEST_ARCHIVE`. Сборка проверит архив и встроит в ядро только необходимые файлы. Запустите команды из корня репозитория.
 
 ```sh
 go mod verify
 go vet ./...
 go test ./...
 go run ./scripts/build.go
-python3 -I scripts/check_package.py --compare-build --tag v0.3.1
+python3 -I scripts/check_package.py --compare-build --tag v1.0.0
 python3 -B scripts/test_package.py
+python3 -B scripts/test_directory.py
+python3 -B scripts/test_manifest.py
+node --test scripts/test-playback.mjs
 ```
 
 ### Покрытие Go
@@ -45,6 +48,13 @@ go tool cover -html=coverage.out -o coverage.html
 - В Linux запустите `(cd licenses/source && sha256sum --strict --check SHA256SUMS)`. При замене движка проверьте контрольные суммы, [лицензии и исходный код](THIRD_PARTY.md) его компонентов.
 - При изменении автонастройки добавьте контрольные замеры в [тесты подбора](internal/tune/tune_test.go). Проверьте [память сетей](internal/app/memory_test.go), сохранение ручных настроек, отмену и откат при отказе DNS.
 - При добавлении сервиса согласуйте [карточки и поиск](desktop/SurveyCatalog.cs), [владение доменами](internal/profiles/services.go), [контрольные запросы](internal/probe/services.go) и [категории DNS](internal/catalog/catalog.go). Добавьте подписи и проверку интерфейса на обоих языках. Для пользовательских сайтов сохраняйте ограничение на точное публичное имя.
+
+### Дополнительные сайты
+
+В [таблице](catalog/services.tsv) используется UTF-8, символ табуляции и LF. Повышайте целую ревизию в заголовке при изменении данных. Сайт должен быть публичным, с точным доменом вне встроенных 17 сервисов. Добавляйте короткое название и варианты для поиска через `|`. Перед публикацией выполните `python3 -B scripts/test_directory.py
+python3 -B scripts/test_manifest.py` и `go test ./internal/profiles`.
+
+После проверки изменений в `main` владелец может запустить [Publish service directory](.github/workflows/catalog.yml) в GitHub Actions. [Сценарий публикации](scripts/publish_directory.py) записывает `catalog/verified.tsv` в ветку `catalog-v1`, сверяет коммит и подпись, затем сохраняет таблицу, подписанный текст коммита и подпись в файле `catalog/response.bin` ветки `catalog-feed-v1`. При прерывании между этими шагами повторите запуск для той же ревизии. Если таблица не изменилась, сценарий повторно проверит исходный коммит и создаст только недостающий файл. Чтобы вернуть содержимое прошлой версии всем пользователям, опубликуйте эти данные с новым номером. Запускать код из каталога или передавать туда параметры профиля запрещено форматом.
 
 ### Окно и движок Windows
 
