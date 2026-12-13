@@ -225,7 +225,7 @@ namespace Volna {
 		}
 	}
 	setupArgs = append(setupArgs, "-define:VOLNA_SETUP", "UpdateWorker.cs", "UpdateFiles.cs",
-		"ReleaseFeed.cs", "UpdateLink.cs", "UpdateCache.cs", "UpdateSetup.cs", "EnglishUpdates.cs")
+		"ReleaseFeed.cs", "GitHubSignature.cs", "UpdateLink.cs", "UpdateCache.cs", "UpdateSetup.cs", "EnglishUpdates.cs")
 	// Compile normalized, sorted inputs so checkout line endings and local
 	// paths don't leak into the managed executable or embedded XAML.
 	for _, pattern := range []string{"volna.manifest", "*.cs", "*.xaml"} {
@@ -447,7 +447,7 @@ func bundle() error {
 func sourceLinks(data []byte) []byte {
 	base := "https://github.com/byShadow64/volna/blob/v" + version + "/"
 	s := string(data)
-	for _, folder := range []string{"internal/", "cmd/", "desktop/", "scripts/", ".github/"} {
+	for _, folder := range []string{"internal/", "cmd/", "catalog/", "desktop/", "scripts/", ".github/"} {
 		for _, prefix := range []string{"(", "(../"} {
 			s = strings.ReplaceAll(s, prefix+folder, "("+base+folder)
 		}

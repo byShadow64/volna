@@ -61,7 +61,7 @@ func fixture(t *testing.T) toolchain {
 	for _, f := range []string{"catalog/services.tsv", "desktop/Playback.html", "desktop/volna.manifest", "desktop/Source.cs", "desktop/Window.xaml", "desktop/byShadow64.jpg", "cmd/volna/winres/volna.png", "THIRD_PARTY.md", "licenses/go.txt", "licenses/winws2-notices.txt", "licenses/zapret2.txt", "CHANGELOG.md", "SECURITY.md", "CONTRIBUTING.md", "docs/panel.png", "docs/dns.png", "docs/dark.png", "docs/volna.svg", "docs/ARCHITECTURE.md"} {
 		writeFixture(t, f, "data\r\n")
 	}
-	writeFixture(t, "README.md", "[Go](cmd/volna)\r\n")
+	writeFixture(t, "README.md", "[Go](cmd/volna) [catalog](catalog/services.tsv)\r\n")
 	writeFixture(t, "dist/secret.txt", "not for release")
 	return toolchain{
 		unpack: func(dir, id, ver, want, prefix string, files []string) error {
@@ -183,7 +183,7 @@ func TestBuildReleaseAndStage(t *testing.T) {
 	}
 	for path, want := range map[string]string{
 		exeName: desktopImage, coreName: coreImage, "docs/dns.png": "data\r\n", "docs/volna.svg": "data\n", "licenses/go.txt": "data\n",
-		"README.md": "[Go](https://github.com/byShadow64/volna/blob/v" + version + "/cmd/volna)\n",
+		"README.md": "[Go](https://github.com/byShadow64/volna/blob/v" + version + "/cmd/volna) [catalog](https://github.com/byShadow64/volna/blob/v" + version + "/catalog/services.tsv)\n",
 	} {
 		got, err := fs.ReadFile(z, path)
 		if err != nil || string(got) != want {
@@ -194,7 +194,7 @@ func TestBuildReleaseAndStage(t *testing.T) {
 	if got := string(readFixture(t, "dist/SHA256SUMS.txt")); got != sums {
 		t.Fatalf("invalid checksums file %s", got)
 	}
-	writeFixture(t, "README.md", "[Go](cmd/volna)\n")
+	writeFixture(t, "README.md", "[Go](cmd/volna) [catalog](catalog/services.tsv)\n")
 	if err := tools.build(nil); err != nil {
 		t.Fatal(err)
 	}

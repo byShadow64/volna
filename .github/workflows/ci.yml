@@ -114,6 +114,7 @@ jobs:
           python3 -I scripts/check_package.py --compare-build
           python3 -B scripts/test_package.py
           python3 -B scripts/test_directory.py
+          python3 -B scripts/test_manifest.py
           node --test scripts/test-playback.mjs
           echo "manifest=$(sha256sum dist/SHA256SUMS.txt | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Stage this exact archive for Windows tests and release
@@ -196,6 +197,12 @@ jobs:
             dist/Volna-*-windows-amd64.zip
             dist/SHA256SUMS.txt
           create-storage-record: false
+      - name: Publish the signed checksum digest for the in-app installer
+        if: github.repository == 'byShadow64/volna'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANIFEST: ${{ needs.package.outputs.manifest }}
+        run: python3 -I scripts/publish_manifest.py
       - name: Publish Windows archive and checksums
         env:
           GH_TOKEN: ${{ github.token }}

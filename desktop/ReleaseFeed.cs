@@ -82,6 +82,7 @@ namespace Volna
             {
                 var release = await FetchRelease(client, ct).ConfigureAwait(false);
                 Require(Newer(current, release.Version) && Key(release) == key);
+                await VerifyPublication(client, release, ct).ConfigureAwait(false);
                 byte[] hashes, zip;
                 if (UpdateCache.Read(root, key, (int)release.Hashes.size, (int)release.Archive.size, out hashes, out zip) &&
                     Digest(hashes) == release.Hashes.digest.Substring(7) && Digest(zip) == release.Archive.digest.Substring(7))
@@ -128,6 +129,7 @@ namespace Volna
 
         private static async Task<UpdatePayload> DownloadImages(HttpClient client, Release release, CancellationToken ct)
         {
+            await VerifyPublication(client, release, ct).ConfigureAwait(false);
             var hashes = await Fetch(client, release.Hashes.download, (int)release.Hashes.size, ct).ConfigureAwait(false);
             CheckAsset(release.Hashes, hashes);
             var archive = await Fetch(client, release.Archive.download, (int)release.Archive.size, ct).ConfigureAwait(false);
@@ -250,7 +252,7 @@ namespace Volna
                     if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308)
                     {
                         target = response.Headers.Location;
-                        Require(hop == 0 && url != Api + "latest" && IsAssetRedirect(target));
+                        Require(hop == 0 && url.StartsWith(Repository + "download/", StringComparison.Ordinal) && IsAssetRedirect(target));
                         continue;
                     }
                     if (status != 200) throw Failure(response);
@@ -331,6 +333,27 @@ namespace Volna
         {
             var metadata = await Fetch(client, Api + "latest", 256 * 1024, token).ConfigureAwait(false);
             return ParseRelease(metadata);
+        }
+
+        private static async Task VerifyPublication(HttpClient client, Release release, CancellationToken token)
+        {
+            // Historical packages are downloaded only by the live compatibility
+            // test. Production always requires a strictly newer version.
+            if (!Newer("0.3.1", release.Version)) return;
+            var url = "https://api.github.com/repos/byShadow64/volna/commits?sha=release-manifests-v1" +
+                "&path=manifests/" + release.tag_name + ".txt&per_page=1";
+            var log = await Fetch(client, url, 65536, token).ConfigureAwait(false);
+            CheckPublication(log, release);
+        }
+
+        private static void CheckPublication(byte[] log, Release release)
+        {
+            // ParseRelease has already validated the canonical tag and both
+            // asset digests. Verify the signed digest before trusting a cache
+            // hit or downloading a single image. The manifest covers the ZIP
+            // and BOTH binaries, including the versioned embedded installer.
+            GitHubSignature.VerifyHistory(log, "Volna byShadow64/volna update " +
+                release.tag_name + " SHA256 " + release.Hashes.digest.Substring(7));
         }
 
         private static Release ParseRelease(byte[] metadata)

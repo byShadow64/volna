@@ -57,7 +57,7 @@ namespace Volna
                         using (var playback = new PlaybackCheck(en))
                         {
                             string pac = state.pac;
-                            if (!OpenSample(playback.Url, pac)) throw new IOException();
+                            await OpenSample(playback.Url, pac, test.Token);
                             result = ExplainPlayback(await playback.RunAsync(test.Token), en);
                         }
                     }
@@ -91,35 +91,51 @@ namespace Volna
             }
         }
 
-        private static bool OpenSample(string url, string pac)
+        private static async Task OpenSample(string url, string pac, CancellationToken cancel)
         {
-            // Generated locally. Never pass a website, user input or arbitrary
-            // protocol to the desktop shell, especially when Volna is elevated.
-            if (!System.Text.RegularExpressions.Regex.IsMatch(url,
-                @"\Ahttp://127\.0\.0\.1:[1-9][0-9]{3,4}/[0-9a-f]{32}/\z")) return false;
-            if (!String.IsNullOrEmpty(pac))
+            var prefix = AiBrowser.PlaybackPrefix(url, pac);
+            if (prefix == null) throw new InvalidDataException();
+            if (!IsElevated())
             {
-                // In browser mode use the same local PAC and browser profile
-                // as the core. Never silently fall back to a direct test.
-                var cmd = AiBrowser.PlaybackCommand(url, pac);
-                if (cmd == null) return false;
-                if (IsElevated())
+                if (!OpenSampleAsUser(url, pac)) throw new IOException();
+                return;
+            }
+            // Explorer may also be elevated. Only the installed helper can
+            // open the browser, after checking its own token. Use the same
+            // one-byte readiness handshake and basic-user fallback as AI.
+            using (await OpenHelper(prefix, true, cancel)) { }
+        }
+
+        private static int RunPlayback(string[] args)
+        {
+            if (args.Length != 5) return 1;
+            var url = "http://127.0.0.1:" + args[2] + "/" + args[1] + "/";
+            var pac = args[3] == "0" ? null : "http://127.0.0.1:" + args[3] + "/volna.pac";
+            if (AiBrowser.PlaybackPrefix(url, pac) != "--playback " + args[1] + " " + args[2] + " " + args[3] + " ") return 1;
+            try
+            {
+                using (var link = UpdateLink.ListenAI(args[4]))
                 {
-                    dynamic desktop = DesktopShell();
-                    desktop.ShellExecute(cmd.FileName, cmd.Arguments, cmd.WorkingDirectory, "open", 1);
-                    return true;
+                    if (!AiBrowser.StandardUser()) { link.Send(NeedStandardUser); return 1; }
+                    if (!OpenSampleAsUser(url, pac)) return 1;
+                    link.Send(ReadyToInstall);
+                    return 0;
                 }
-                if (!AiBrowser.StandardUser()) return false;
-                using (var child = Process.Start(cmd)) return child != null;
             }
-            if (IsElevated())
+            catch (Exception) { return 1; }
+        }
+
+        private static bool OpenSampleAsUser(string url, string pac)
+        {
+            if (!AiBrowser.StandardUser() || AiBrowser.PlaybackPrefix(url, pac) == null) return false;
+            if (String.IsNullOrEmpty(pac))
             {
-                dynamic shell = DesktopShell();
-                shell.ShellExecute(url, "", "", "open", 1);
-                return true;
+                using (Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })) return true;
             }
-            if (!AiBrowser.StandardUser()) return false;
-            using (Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })) return true;
+            // Never silently fall back to a direct test of the browser route.
+            var cmd = AiBrowser.PlaybackCommand(url, pac);
+            if (cmd == null) return false;
+            using (var child = Process.Start(cmd)) return child != null;
         }
     }
 }

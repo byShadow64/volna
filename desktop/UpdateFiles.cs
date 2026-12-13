@@ -488,7 +488,7 @@ namespace Volna
                 bool coreDeleted = RemoveOwned(core.Backup, core.Original);
                 bool desktopDeleted = RemoveOwned(desktop.Backup, desktop.Original);
                 if (!coreDeleted || !desktopDeleted || setupId != null)
-                    Remember(folders, nonce, desktop, core, setupId);
+                    Remember(folders, nonce, desktop, core, setupId, coreDeleted);
             }
         }
 
@@ -544,11 +544,14 @@ namespace Volna
 
         // Windows normally keeps the old executable mapped until process exit.
         // Bind a single cleanup receipt to this user, installation and file IDs.
-        private static void Remember(Folders folders, string nonce, Image desktop, Image core, string setup)
+        private static void Remember(Folders folders, string nonce, Image desktop, Image core, string setup, bool coreDeleted)
         {
             try
             {
-                var text = String.Join("|", nonce, desktop.Original, desktop.Staged, core.Staged, setup ?? "", core.Original);
+                // Keep receipts readable by 0.3.x when no old core remains.
+                // An identity is only useful while its backup actually exists.
+                var text = String.Join("|", nonce, desktop.Original, desktop.Staged, core.Staged, setup ?? "");
+                if (!coreDeleted) text += "|" + core.Original;
                 var token = ProtectedData.Protect(Encoding.ASCII.GetBytes(text),
                     Encoding.UTF8.GetBytes(folders.Marker), DataProtectionScope.CurrentUser);
                 using (var file = new FileStream(folders.Marker, FileMode.CreateNew, FileAccess.Write, FileShare.None))

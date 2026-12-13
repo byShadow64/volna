@@ -276,32 +276,40 @@ function Test-UpdateFiles([Reflection.Assembly]$Assembly) {
             if ($scenario.Step -eq 'before') { return $false }
             $null = $finishSetup.Invoke($null, @($root.PSObject.BaseObject, $nonce, $nextSetup))
             if ($scenario.Step -eq 'locked') { $scenario.Lock = [IO.File]::OpenRead($setup) }
-            if ($scenario.Step -eq 'healthy') {
+            if ($scenario.Step -eq 'locked-core') {
                 $scenario.CoreBackup = "$core.$nonce.bak"
                 $scenario.Lock = [IO.File]::OpenRead($scenario.CoreBackup)
             }
-            return ($scenario.Step -eq 'healthy')
+            return ($scenario.Step -in 'healthy','locked-core')
         }
-        foreach ($step in 'before','after','locked','healthy') {
+        foreach ($step in 'before','after','locked','healthy','locked-core') {
             $scenario.Step = $step
             $scenario.Entered = $false
+            $shouldInstall = $step -in 'healthy','locked-core'
             $installed = $false
             try {
                 $commit.Invoke($null, @($root.PSObject.BaseObject, $payload.PSObject.BaseObject,
                     $Assembly.GetName().Version.ToString(), (Get-ImageDigest $core), $confirm, $true))
                 $installed = $true
-                if ($step -eq 'healthy') {
+                if ($shouldInstall) {
+                    $token = [IO.File]::ReadAllBytes($marker)
+                    $record = $type.GetMethod('Unprotect', $hidden).Invoke($null, @($marker.PSObject.BaseObject, $token))
+                    $count = [Text.Encoding]::ASCII.GetString($record).Split('|').Length
+                    $expectedFields = if ($step -eq 'healthy') { 5 } else { 6 }
+                    if ($count -ne $expectedFields) { throw "Incompatible cleanup receipt for $step." }
+                }
+                if ($step -eq 'locked-core') {
                     $cleanup.Invoke($null, @($root.PSObject.BaseObject))
                     if (![IO.File]::Exists($marker) -or ![IO.File]::Exists($scenario.CoreBackup)) {
                         throw 'Cleanup lost the receipt for a temporarily locked old core.'
                     }
                 }
             } catch {
-                if ($step -eq 'healthy' -or !$scenario.Entered) { throw }
+                if ($shouldInstall -or !$scenario.Entered) { throw }
             } finally {
                 if ($scenario.Lock) { $scenario.Lock.Dispose(); $scenario.Lock = $null }
             }
-            if ($installed -ne ($step -eq 'healthy')) { throw "Incorrect commit result for $step." }
+            if ($installed -ne $shouldInstall) { throw "Incorrect commit result for $step." }
             if ($step -eq 'locked') {
                 if (![IO.File]::Exists($journal)) { throw 'A partial rollback did not leave a recovery journal.' }
                 $null = $recover.Invoke($null, @($root.PSObject.BaseObject))
@@ -319,7 +327,7 @@ function Test-UpdateFiles([Reflection.Assembly]$Assembly) {
                 throw "Unexpected installer after $step."
             }
         }
-        Write-Host 'Read-only update cache and retry after a locked old core passed.'
+        Write-Host 'Read-only cache, 0.3.x receipt compatibility and locked core cleanup retry passed.'
         if ([Diagnostics.FileVersionInfo]::GetVersionInfo($setup).FileVersion -ne $Assembly.GetName().Version.ToString()) {
             throw 'Embedded installer has the wrong version.'
         }

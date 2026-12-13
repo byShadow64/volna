@@ -13,7 +13,7 @@ namespace Volna
         // from the feed, shell commands or credentials enter this interface.
         internal static void StartBasicUser(string args)
         {
-            if (args == null || !Regex.IsMatch(args, @"\A(?:--prepare [a-f0-9]{64} |--ai-window )[a-f0-9]{32}\z"))
+            if (args == null || !Regex.IsMatch(args, @"\A(?:--prepare [a-f0-9]{64} |--ai-window |--playback [a-f0-9]{32} [1-9][0-9]{3,4} (?:0|[1-9][0-9]{3,4}) )[a-f0-9]{32}\z"))
                 throw new ArgumentException(nameof(args));
             var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "runas.exe")) {
                 Arguments = "/trustlevel:0x20000 \"\\\"" + Launcher + "\\\" " + args + "\"",

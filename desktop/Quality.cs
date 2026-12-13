@@ -13,6 +13,10 @@ namespace Volna
         private bool detailedCheck, qualityOpen, updatingQuality;
         private string qualityListKey, qualityViewKey;
         private readonly QualityHistory qualityHistory = new QualityHistory();
+        // A private note about a real call, separate from the UDP sample,
+        // network reports, saved settings and automatic profile selection.
+        private bool? discordCallWorked;
+        private string discordCallConnection;
 
         private void InitializeQuality()
         {
@@ -28,7 +32,32 @@ namespace Volna
             On("PlaybackCheck", () => { if (!Busy && !MediaBusy) StartPlaybackCheck(); });
             On("CallCheck", () => { if (!Busy && !MediaBusy) StartCallCheck(); });
             On("CancelMedia", () => CancelMediaTests());
+            On("DiscordWorks", () => MarkDiscordCall(true));
+            On("DiscordIssues", () => MarkDiscordCall(false));
+            On("DiscordReset", () => MarkDiscordCall(null));
             Get<ComboBox>("QualityService").SelectionChanged += (_, e) => RenderQuality();
+        }
+
+        private void MarkDiscordCall(bool? worked)
+        {
+            if (state == null || closing || disconnected || Busy || networkChanged ||
+                VolatileNetwork != networkVersion || !qualityOpen || page != "Diagnostics" ||
+                (Get<ComboBox>("QualityService").SelectedItem as Choice)?.id != "discord") return;
+            discordCallWorked = worked;
+            discordCallConnection = worked.HasValue ? QualityIdentity() : null;
+            RenderQuality();
+        }
+
+        private void RenderDiscordCall(string id)
+        {
+            Show("DiscordFeedback", id == "discord");
+            if (id != "discord") return;
+            Enable("DiscordFeedback", !Busy && !networkChanged && VolatileNetwork == networkVersion);
+            Enable("DiscordReset", discordCallWorked.HasValue);
+            Mark("DiscordWorks", discordCallWorked == true);
+            Mark("DiscordIssues", discordCallWorked == false);
+            Text("DiscordCallMark", English.T(discordCallWorked == true ? "Ваша отметка · Работает" :
+                discordCallWorked == false ? "Ваша отметка · Есть сбои" : "Отметьте результат после звонка."));
         }
 
         private void ShowQuality(bool open)
@@ -42,7 +71,9 @@ namespace Volna
             RenderQuality();
             var panel = Get<StackPanel>("QualityPanel");
             Enter(panel);
-            panel.BringIntoView();
+            panel.Dispatcher.InvokeAsync(() => {
+                if (panel.IsVisible && !closing) panel.BringIntoView();
+            }, System.Windows.Threading.DispatcherPriority.Loaded);
         }
 
         // Reports keep the combined AI group so an update never rewrites a
@@ -88,7 +119,18 @@ namespace Volna
 
         private void RenderQuality()
         {
-            if (!qualityOpen || updatingQuality || page != "Diagnostics" || closing || disconnected || state == null) return;
+            if (updatingQuality || closing || disconnected || state == null) return;
+            // Invalidate even while the panel is hidden. Returning to the
+            // previous route later must not revive an earlier call rating.
+            if (discordCallWorked.HasValue && (networkChanged || VolatileNetwork != networkVersion ||
+                observation == "start" || observation == "stop" || observation == "tune" ||
+                observation == "compare" || observation == "dns" || observation == "dns-off" ||
+                discordCallConnection != QualityIdentity()))
+            {
+                discordCallWorked = null;
+                discordCallConnection = null;
+            }
+            if (!qualityOpen || page != "Diagnostics") return;
             updatingQuality = true;
             try
             {
@@ -103,10 +145,10 @@ namespace Volna
                 Enable("CallCheck", !Busy && !MediaBusy && valid);
                 Show("QualityPlayback", id == "youtube");
                 Show("QualityCall", valid);
+                RenderDiscordCall(id);
 
                 string call = valid ? CallStatus() : null;
                 if (String.IsNullOrEmpty(call)) call = English.T("Качество связи по UDP до Cloudflare ещё не проверено.");
-                if (id == "discord") call += " " + English.T("Реальный звонок проверяется в Discord.");
                 Text("QualityCallResult", call);
                 string playback = id == "youtube" ? PlaybackStatus() : null;
                 Text("QualityVideoResult", String.IsNullOrEmpty(playback)

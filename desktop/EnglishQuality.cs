@@ -23,7 +23,15 @@ namespace Volna
             map["Для подробной проверки нажмите «Проверить сервисы»."] = "Select Test services to run a detailed check.";
             map["Видео ещё не проверено. Тестовый ролик YouTube откроется в браузере."] = "Playback untested. A YouTube sample will open in your browser.";
             map["Качество связи по UDP до Cloudflare ещё не проверено."] = "UDP quality to Cloudflare is untested.";
-            map["Реальный звонок проверяется в Discord."] = "Verify a live call in Discord.";
+            map["Звонок в Discord"] = "Discord call";
+            map["Отметьте результат после звонка."] = "Mark the result after your call.";
+            map["Ваша отметка · Работает"] = "Your rating · Works";
+            map["Ваша отметка · Есть сбои"] = "Your rating · Has issues";
+            map["Только для текущего подключения. Отметка не влияет на автонастройку."] = "For this connection only. Your rating does not affect Auto-tune.";
+            map["Работает"] = "Works";
+            map["Есть сбои"] = "Has issues";
+            map["Сбросить"] = "Reset";
+            map["Сбросить отметку о звонке"] = "Reset your call rating";
             map["Проверка TLS подтверждает защищённое соединение с узлом. Вход и функции приложения проверяются отдельно."] = "TLS verifies the secure connection to an endpoint. Check sign-in and app features separately.";
             map["Часть запросов завершилась с ошибкой. Повторите проверку."] = "Some requests failed. Run the test again.";
             map["Страница плеера"] = "Player page";

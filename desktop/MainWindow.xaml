@@ -707,6 +707,22 @@
                   <Button Name="CallCheck" DockPanel.Dock="Right" Content="Проверить UDP" Margin="14,0,0,0" VerticalAlignment="Center"/>
                   <TextBlock Name="QualityCallResult" Style="{StaticResource Small}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
                 </DockPanel>
+                <DockPanel Name="DiscordFeedback" Visibility="Collapsed" Margin="0,12,0,0"
+                           ToolTip="Только для текущего подключения. Отметка не влияет на автонастройку.">
+                  <Button Name="DiscordReset" DockPanel.Dock="Right" Content="Сбросить" Style="{StaticResource Quiet}"
+                          VerticalAlignment="Center" Margin="6,0,0,0" AutomationProperties.Name="Сбросить отметку о звонке"/>
+                  <Border DockPanel.Dock="Right" Background="{DynamicResource Soft}" CornerRadius="10"
+                          VerticalAlignment="Center" Padding="3" Margin="12,0,0,0">
+                    <UniformGrid Rows="1">
+                      <Button Name="DiscordWorks" Content="Работает" Style="{StaticResource Mode}" Padding="12,3"/>
+                      <Button Name="DiscordIssues" Content="Есть сбои" Style="{StaticResource Mode}" Padding="12,3"/>
+                    </UniformGrid>
+                  </Border>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Name="DiscordCallTitle" Text="Звонок в Discord" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                    <TextBlock Name="DiscordCallMark" Style="{StaticResource Small}" AutomationProperties.LiveSetting="Polite"/>
+                  </StackPanel>
+                </DockPanel>
               </StackPanel>
             </StackPanel>
           </Border>

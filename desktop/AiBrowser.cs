@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Security.Principal;
+using System.Text.RegularExpressions;
 
 namespace Volna
 {
@@ -103,15 +104,27 @@ namespace Volna
         public static bool OpenLocal(string host, int port) => Launch(host, LocalRoute(port));
         public static bool OpenDirect(string host, string pac) => Launch(host, DirectRoute(pac));
 
+        // A helper only receives the two validated loopback ports (zero
+        // means system browser) and the randomly generated sample token.
+        internal static string PlaybackPrefix(string url, string pac)
+        {
+            var sample = Regex.Match(url ?? "", @"\Ahttp://127\.0\.0\.1:([1-9][0-9]{3,4})/([0-9a-f]{32})/\z");
+            if (!sample.Success || !UInt16.TryParse(sample.Groups[1].Value, out var port) || port < 1024) return null;
+            var proxy = "0";
+            if (!String.IsNullOrEmpty(pac))
+            {
+                var route = Regex.Match(pac, @"\Ahttp://127\.0\.0\.1:([1-9][0-9]{3,4})/volna\.pac\z");
+                if (!route.Success || !UInt16.TryParse(route.Groups[1].Value, out var p) || p < 1024 || p == port) return null;
+                proxy = route.Groups[1].Value;
+            }
+            return "--playback " + sample.Groups[2].Value + " " + sample.Groups[1].Value + " " + proxy + " ";
+        }
+
         // A sample always uses the same flags and user data directory as
-        // internal/browser. Elevated UI delegates opening to the desktop shell.
+        // internal/browser. Only the standard user opens or creates the profile.
         internal static ProcessStartInfo PlaybackCommand(string url, string pac)
         {
-            if (!System.Text.RegularExpressions.Regex.IsMatch(url ?? "",
-                    @"\Ahttp://127\.0\.0\.1:[1-9][0-9]{3,4}/[0-9a-f]{32}/\z") ||
-                !System.Text.RegularExpressions.Regex.IsMatch(pac ?? "",
-                    @"\Ahttp://127\.0\.0\.1:[1-9][0-9]{3,4}/volna\.pac\z") ||
-                !Uri.TryCreate(pac, UriKind.Absolute, out var address) || address.Port < 1024) return null;
+            if (!StandardUser() || String.IsNullOrEmpty(pac) || PlaybackPrefix(url, pac) == null) return null;
             var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             if (!LocalFolder(local)) return null;
             foreach (bool edge in new[] { true, false })
@@ -124,8 +137,7 @@ namespace Volna
                 if (!File.Exists(exe) || !PlainDirectory(new DirectoryInfo(folder), false) ||
                     (File.GetAttributes(exe) & FileAttributes.ReparsePoint) != 0) continue;
                 var profile = Path.Combine(local, "Volna", "Browser", edge ? "Edge" : "Chrome");
-                // Do not create user data directories as an elevated process.
-                if (!PlainDirectory(new DirectoryInfo(profile), StandardUser())) return null;
+                if (!PlainDirectory(new DirectoryInfo(profile), true)) return null;
                 return new ProcessStartInfo(exe) {
                     UseShellExecute = false, WorkingDirectory = folder,
                     Arguments = "--user-data-dir=\"" + profile + "\" --proxy-pac-url=" + pac +

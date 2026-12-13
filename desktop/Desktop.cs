@@ -39,6 +39,7 @@ namespace Volna
             {
                 English.LoadPreference();
                 if (HandlePendingStartup(args) || TryElevatedStartup(args)) return 0;
+                if (args.Length != 0 && args[0] == "--playback") return RunPlayback(args);
                 if (args.Length != 0 && args[0] == "--ai-window") return RunAiWindow(args);
                 if (args.Length != 0 && args[0] == "--prepare") return RunUpdateWorker(args);
                 if (args.Length > 0 && args[0] == "--updated" && !ValidRestart(args))
