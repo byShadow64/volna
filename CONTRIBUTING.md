@@ -37,7 +37,7 @@ go tool cover -func=coverage.out
 go tool cover -html=coverage.out -o coverage.html
 ```
 
-В Windows опустите `-race`, как в CI. Из каждого запуска GitHub Actions можно скачать отчёты `go-coverage-Linux` и `go-coverage-Windows` с профилем, таблицей функций и HTML. Сравнивайте результаты одной ОС. Состав пакетов зависит от платформы и тегов сборки. Тесты WPF, скриптов установки, сетевые испытания и работа дочерних процессов проверяются отдельно.
+Для PowerShell в Windows используйте `go test -count=1 -shuffle=on '-coverprofile=coverage.out' ./...` и `go tool cover '-func=coverage.out'`. Для проверок установки укажите `VOLNA_TEST_ARCHIVE`, как в CI. Из каждого запуска GitHub Actions можно скачать отчёты `go-coverage-Linux` и `go-coverage-Windows` с профилем, таблицей функций и HTML. Сравнивайте результаты одной ОС. Состав пакетов зависит от платформы и тегов сборки. Тесты WPF, скриптов установки, сетевые испытания и работа дочерних процессов проверяются отдельно.
 
 ### Сборка и сценарии проверки
 

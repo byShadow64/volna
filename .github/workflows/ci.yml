@@ -25,11 +25,22 @@ jobs:
           go-version: '1.26.12'
           cache: false
       - run: go vet ./...
+      - name: Provide the pinned ZIP for offline install and repair tests
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'zapret2-v1.0.8.zip'
+          $url = 'https://github.com/bol-van/zapret2/releases/download/v1.0.8/zapret2-v1.0.8.zip'
+          Invoke-WebRequest -Uri $url -OutFile $archive -MaximumRetryCount 2 -TimeoutSec 90
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne
+              'f2b84934a72536ec0ab4fdf71881a7d596ba67aef3f241dc8c9bc6260e534dd2') {
+            throw 'Unexpected engine archive digest.'
+          }
+          "VOLNA_TEST_ARCHIVE=$archive" >> $env:GITHUB_ENV
       - if: runner.os == 'Linux'
         run: go test ./...
       - name: Run Windows tests with statement coverage
         if: runner.os == 'Windows'
-        run: go test -count=1 -shuffle=on -coverprofile=coverage.out ./...
+        run: go test -count=1 -shuffle=on '-coverprofile=coverage.out' ./...
       - name: Test temporary Windows DNS rules for a reserved .test zone
         if: runner.os == 'Windows' && runner.environment == 'github-hosted' && github.event_name == 'push'
         env:
@@ -39,7 +50,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          go run ./cmd/fetch-engine "$env:RUNNER_TEMP\engine"
+          go run ./cmd/fetch-engine -archive "$env:VOLNA_TEST_ARCHIVE" "$env:RUNNER_TEMP\engine"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:VOLNA_WINDOWS_ENGINE = "$env:RUNNER_TEMP\engine"
           go test -count=1 -run TestWindowsEngine -v ./internal/profiles

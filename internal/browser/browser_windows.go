@@ -22,7 +22,11 @@ func openServices(args []string) error {
 	if !unelevated(windows.GetCurrentProcessToken()) {
 		return errors.New("Для отдельного окна перезапустите Волну без прав администратора")
 	}
-	local, err := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, 0)
+	return openInstalled(args, windows.KnownFolderPath, launch)
+}
+
+func openInstalled(args []string, folder func(*windows.KNOWNFOLDERID, uint32) (string, error), start func(string, ...string) bool) error {
+	local, err := folder(windows.FOLDERID_LocalAppData, 0)
 	if err != nil {
 		return errors.New("Не удалось найти папку данных пользователя")
 	}
@@ -34,7 +38,7 @@ func openServices(args []string) error {
 		{"Chrome", `Google\Chrome\Application\chrome.exe`},
 	} {
 		for _, id := range []*windows.KNOWNFOLDERID{windows.FOLDERID_ProgramFiles, windows.FOLDERID_ProgramFilesX86} {
-			root, err := windows.KnownFolderPath(id, 0)
+			root, err := folder(id, 0)
 			if err != nil {
 				continue
 			}
@@ -49,7 +53,7 @@ func openServices(args []string) error {
 			if !plainDirectory(profile, true) {
 				return errors.New("Не удалось создать отдельный профиль браузера")
 			}
-			if launch(exe, append([]string{"--user-data-dir=" + profile}, args...)...) {
+			if start(exe, append([]string{"--user-data-dir=" + profile}, args...)...) {
 				return nil
 			}
 			return errors.New("Не удалось открыть отдельное окно браузера")
