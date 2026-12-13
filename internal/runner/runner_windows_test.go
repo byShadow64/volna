@@ -152,14 +152,26 @@ func TestWindowsLaunchDiagnostics(t *testing.T) {
 	}
 }
 
-func TestWindowsWaitRequiresProcess(t *testing.T) {
-	// This private event is already signaled. Waiting succeeds, but requesting
-	// an exit code must fail. wait owns and closes the handle in both cases.
-	h, err := windows.CreateEvent(nil, 1, 1, nil)
+func TestWindowsWaitWithoutQueryAccess(t *testing.T) {
+	// Use a real child with only SYNCHRONIZE on the duplicate. Windows
+	// permits the wait but GetExitCodeProcess requires process query access.
+	c, err := launch(helperDir(t), []string{"-test.run=^TestEngineHelper$", "--", "clean-exit"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = (winChild{process: h}).wait()
+	defer c.closeJob()
+	child := c.(winChild)
+	defer windows.CloseHandle(child.process)
+	self := windows.CurrentProcess()
+	var restricted windows.Handle
+	if err := windows.DuplicateHandle(self, child.process, self, &restricted, windows.SYNCHRONIZE, false, 0); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := windows.WaitForSingleObject(child.process, 10000); err != nil || status != windows.WAIT_OBJECT_0 {
+		windows.CloseHandle(restricted)
+		t.Fatalf("helper did not exit: %v %v", status, err)
+	}
+	err = (winChild{process: restricted}).wait() // owns the duplicate
 	if err == nil || !strings.Contains(err.Error(), "код выхода") {
 		t.Fatalf("missing process status reported as %v", err)
 	}
