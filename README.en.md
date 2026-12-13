@@ -35,7 +35,7 @@ Choose from 17 services or add up to four domains. Regular profiles keep your pu
 
 Volna supports Windows 10 x64 (version 1903 or later) and Windows 11 x64. You need .NET Framework 4.8 or 4.8.1.
 
-1. Download `Volna-0.3.0-windows-amd64.zip` and `SHA256SUMS.txt` from the [latest release](https://github.com/byShadow64/volna/releases/latest). [Verify the ZIP file’s SHA-256 checksum](SECURITY.md#установка-и-права). The executables are unsigned.
+1. Download `Volna-0.3.1-windows-amd64.zip` and `SHA256SUMS.txt` from the [latest release](https://github.com/byShadow64/volna/releases/latest). [Verify the ZIP file’s SHA-256 checksum](SECURITY.md#установка-и-права). The executables are unsigned.
 2. **Extract the entire ZIP** into a new folder. Keep `Volna.exe` next to the `app` folder. When you open `Volna.exe`, Windows asks for administrator privileges. Choose **No** for a separate browser window, or hold **Shift** while opening Volna to skip the prompt. Choose **Yes** for [System mode](#system-mode) or Windows DNS rules.
 3. Click **Auto-tune** on Overview. In **What isn’t working?** select services and optionally describe the symptoms. Click **Auto-tune** to start. For manual setup, open **Profiles**, select a mode and click **Enable**.
 4. In **Browser** mode, click **Open sites** for a separate Edge or Chrome window. In **System** mode open the app you normally use. Click the mode below the power button to open **Profiles**.
@@ -247,7 +247,7 @@ By default Volna checks stable GitHub releases at startup and every 12 hours. Ex
 - **Later** keeps the current version until the next launch. Windows sign-in counts as a launch and returns Volna to the tray after installation. You can cancel in Settings before restarting. The installer needs GitHub access to revalidate the release.
 - **Automatic updates** controls background checks and downloads. Normal and administrator sessions have separate preferences.
 
-When upgrading from 0.2.9, click **Update** in the old version. The **Install** and **Later** prompt applies to subsequent updates from 0.3.0.
+In 0.3.0, wait for the download to finish, then choose **Install**. In 0.2.9, click **Update**. Check the version in the main window after the restart.
 
 **If an earlier version asks you to hold Shift or reopens the old version**, check **⚙ → Updates**. If the version stays the same, use **× → Stop and exit** in every copy, including tray instances. Download the [latest release](https://github.com/byShadow64/volna/releases/latest), [verify SHA-256](SECURITY.md#установка-и-права) and extract the entire archive into a new writable local folder. Launch `Volna.exe` from that folder, check the version and update your shortcut. If you use launch at sign-in, disable it in the old copy before moving and enable it in the new one.
 

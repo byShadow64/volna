@@ -23,12 +23,26 @@ go mod verify
 go vet ./...
 go test ./...
 go run ./scripts/build.go
-python3 -I scripts/check_package.py --compare-build --tag v0.3.0
+python3 -I scripts/check_package.py --compare-build --tag v0.3.1
 python3 -B scripts/test_package.py
 ```
 
+### Покрытие Go
+
+Для воспроизведения замера в Linux выполните команды из корня проекта.
+
+```sh
+go test -count=1 -shuffle=on -race -coverprofile=coverage.out ./...
+go tool cover -func=coverage.out
+go tool cover -html=coverage.out -o coverage.html
+```
+
+В Windows опустите `-race`, как в CI. Из каждого запуска GitHub Actions можно скачать отчёты `go-coverage-Linux` и `go-coverage-Windows` с профилем, таблицей функций и HTML. Сравнивайте результаты одной ОС. Состав пакетов зависит от платформы и тегов сборки. Тесты WPF, скриптов установки, сетевые испытания и работа дочерних процессов проверяются отдельно.
+
+### Сборка и сценарии проверки
+
 - При проверке другой версии возьмите тег из `scripts/build.go`. Для сборки без упаковки ZIP есть флаг `-stage`. После изменения ядра пересоберите оба файла. Окно сверяет SHA-256 ядра при каждом запуске.
-- В Linux запустите `go test -race ./...` и `(cd licenses/source && sha256sum --strict --check SHA256SUMS)`. При замене движка проверьте контрольные суммы, [лицензии и исходный код](THIRD_PARTY.md) его компонентов.
+- В Linux запустите `(cd licenses/source && sha256sum --strict --check SHA256SUMS)`. При замене движка проверьте контрольные суммы, [лицензии и исходный код](THIRD_PARTY.md) его компонентов.
 - При изменении автонастройки добавьте контрольные замеры в [тесты подбора](internal/tune/tune_test.go). Проверьте [память сетей](internal/app/memory_test.go), сохранение ручных настроек, отмену и откат при отказе DNS.
 - При добавлении сервиса согласуйте [карточки и поиск](desktop/SurveyCatalog.cs), [владение доменами](internal/profiles/services.go), [контрольные запросы](internal/probe/services.go) и [категории DNS](internal/catalog/catalog.go). Добавьте подписи и проверку интерфейса на обоих языках. Для пользовательских сайтов сохраняйте ограничение на точное публичное имя.
 

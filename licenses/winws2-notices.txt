@@ -248,7 +248,7 @@ differs from WinDivert-2.2.2-A x64 in two bytes of the DLL's PE header.
 The DYNAMIC_BASE flag is set and the CheckSum field reflects this change.
 The Windows driver is unchanged. For exact differences and accompanying
 source code, see THIRD_PARTY.md and
-https://github.com/byShadow64/volna/tree/v0.3.0/licenses/source
+https://github.com/byShadow64/volna/tree/v0.3.1/licenses/source
 
 WinDivert is dual-licensed under your choice of the GNU Lesser General Public
 License (LGPL) Version 3 or the GNU General Public License (GPL) Version 2.
@@ -1448,7 +1448,7 @@ https://www.cygwin.com/licensing.html
 
 The text of the GNU LGPL version 3 and GNU GPL version 3 is included above.
 Corresponding source code and build recipe for Cygwin 3.4.10-1:
-https://github.com/byShadow64/volna/tree/v0.3.0/licenses/source
+https://github.com/byShadow64/volna/tree/v0.3.1/licenses/source
 
 THIS SOFTWARE IS PROVIDED ``AS IS'' AND WITHOUT ANY EXPRESSED OR
 IMPLIED WARRANTIES, INCLUDING, WITHOUT LIMITATION, THE IMPLIED

@@ -1,6 +1,6 @@
 # Exercise the old WPF entry point and its real in-place update on a disposable
 # GitHub Windows runner. Run with Windows PowerShell 5.1, without a GitHub token.
-param([ValidateSet('0.2.4', '0.2.5', '0.2.6', '0.2.7', '0.2.8', '0.2.9')][string]$FromVersion = '0.2.4', [switch]$Worker)
+param([ValidateSet('0.2.4', '0.2.5', '0.2.6', '0.2.7', '0.2.8', '0.2.9', '0.3.0')][string]$FromVersion = '0.2.4', [switch]$Worker)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -18,10 +18,11 @@ $pins = @{
     '0.2.7' = '919f02699aa82673f717092e329c620b29270b715a603e5f3cba48832dd3cf20'
     '0.2.8' = 'd312cd9367c7359bad0067d4b250b2d7fa06c80977ad769604ff3a7d04bfcb06'
     '0.2.9' = '6614a0c70627fe361080f0700cb60864793cc6c56753638b730f9bede11937e6'
+    '0.3.0' = 'b710fcdc9ec3cc15a4e80de7bd83a4fedabf093ee7f24266a5bdc2c248d47b75'
 }
 # 0.2.6 shipped --prepare. Only earlier releases need a local test build
 # when explicitly exercising the worker instead of their --update entry point.
-$publishedWorker = $FromVersion -in '0.2.6', '0.2.7', '0.2.8', '0.2.9'
+$publishedWorker = $FromVersion -in '0.2.6', '0.2.7', '0.2.8', '0.2.9', '0.3.0'
 $useWorker = $publishedWorker -or $Worker
 $testElevatedShell = $Worker -and $FromVersion -eq '0.2.4'
 $installOnExit = $Worker -and $FromVersion -eq '0.2.5'
@@ -435,6 +436,19 @@ try {
         $gui.MainWindowTitle -notin @($title, 'Volna') -or
         !(Get-Process -Id $backend.ProcessId -ErrorAction SilentlyContinue)) {
         throw 'Unexpected version or early process exit.'
+    }
+    if ([version]$installed -ge [version]'0.3.0') {
+        $stage = 'check the installer after the confirmed desktop restart'
+        $timer.Restart()
+        do {
+            if ($timer.Elapsed.TotalSeconds -gt 25) { throw 'Installer cleanup did not complete.' }
+            Start-Sleep -Milliseconds 250
+        } until ([IO.File]::Exists($setup) -and
+            [Diagnostics.FileVersionInfo]::GetVersionInfo($setup).FileVersion -eq "$next.0" -and
+            [IO.Directory]::GetFiles((Split-Path $setup), 'Volna.Setup.exe*').Count -eq 1 -and
+            ![IO.File]::Exists((Join-Path $folder '.volna-update.receipt')) -and
+            ![IO.File]::Exists((Join-Path $folder '.volna-update.transaction')))
+        Write-Host "Verified a single v$next installer and clean recovery state."
     }
     Write-Host "PASS | v$installed to v$next | old process exited, both hashes, restarted WPF window and core verified."
 } catch {

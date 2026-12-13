@@ -25,7 +25,11 @@ jobs:
           go-version: '1.26.12'
           cache: false
       - run: go vet ./...
-      - run: go test ./...
+      - if: runner.os == 'Linux'
+        run: go test ./...
+      - name: Run Windows tests with statement coverage
+        if: runner.os == 'Windows'
+        run: go test -count=1 -shuffle=on -coverprofile=coverage.out ./...
       - name: Test temporary Windows DNS rules for a reserved .test zone
         if: runner.os == 'Windows' && runner.environment == 'github-hosted' && github.event_name == 'push'
         env:
@@ -39,8 +43,25 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:VOLNA_WINDOWS_ENGINE = "$env:RUNNER_TEMP\engine"
           go test -count=1 -run TestWindowsEngine -v ./internal/profiles
-      - if: runner.os == 'Linux'
-        run: go test -race ./...
+      - name: Run Linux tests with the race detector and statement coverage
+        if: runner.os == 'Linux'
+        run: go test -count=1 -shuffle=on -race -coverprofile=coverage.out ./...
+      - name: Summarize Go coverage on this platform
+        shell: bash
+        run: |
+          go tool cover -func=coverage.out > coverage.txt
+          go tool cover -html=coverage.out -o coverage.html
+          result=$(tail -1 coverage.txt | awk '{ print $NF }')
+          echo "Go statement coverage on $RUNNER_OS — $result" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Save coverage profile, function list and annotated source
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-coverage-${{ runner.os }}
+          if-no-files-found: error
+          path: |
+            coverage.out
+            coverage.txt
+            coverage.html
 
   vulnerabilities:
     runs-on: ubuntu-latest

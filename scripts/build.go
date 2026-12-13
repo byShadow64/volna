@@ -23,31 +23,47 @@ import (
 )
 
 const (
-	version  = "0.3.0"
+	version  = "0.3.1"
 	exeName  = "Volna.exe"
 	coreName = "app/Volna.Core.exe"
 	zipName  = "Volna-" + version + "-windows-amd64.zip"
 )
 
 func main() {
-	stage := flag.Bool("stage", false, "собрать только приложение и ядро без архива")
-	flag.Parse()
-	if os.Getenv("GITHUB_REF_TYPE") == "tag" && os.Getenv("GITHUB_REF_NAME") != "v"+version {
-		log.Fatal("Тег выпуска должен совпадать с версией v" + version)
-	}
-	if err := compile(); err != nil {
+	tools := toolchain{run: (*exec.Cmd).Run, unpack: unpack}
+	if err := tools.build(os.Args[1:]); err != nil && err != flag.ErrHelp {
 		log.Fatal(err)
 	}
-	if !*stage {
-		if err := bundle(); err != nil {
-			log.Fatal(err)
-		}
+}
+
+// Keep subprocess execution and package retrieval separate from the
+// deterministic preparation of compiler inputs and release files.
+type toolchain struct {
+	run    func(*exec.Cmd) error
+	unpack func(dir, id, ver, want, prefix string, files []string) error
+}
+
+func (tools toolchain) build(args []string) error {
+	flags := flag.NewFlagSet("build", flag.ContinueOnError)
+	stage := flags.Bool("stage", false, "собрать только приложение и ядро без архива")
+	if err := flags.Parse(args); err != nil {
+		return err
 	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("неожиданный аргумент сборки %q", flags.Arg(0))
+	}
+	if os.Getenv("GITHUB_REF_TYPE") == "tag" && os.Getenv("GITHUB_REF_NAME") != "v"+version {
+		return fmt.Errorf("Тег выпуска должен совпадать с версией v%s", version)
+	}
+	if err := tools.compile(); err != nil || *stage {
+		return err
+	}
+	return bundle()
 }
 
 // Use exact compiler and reference files on every OS. Only the two resulting
 // executables are staged. Roslyn and .NET reference assemblies stay out of dist.
-func compile() error {
+func (tools toolchain) compile() error {
 	if _, err := exec.LookPath("dotnet"); err != nil {
 		return fmt.Errorf("для сборки нужен .NET SDK 10: %w", err)
 	}
@@ -56,7 +72,7 @@ func compile() error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	overlay, err := engineOverlay(dir)
+	overlay, err := tools.engineOverlay(dir)
 	if err != nil {
 		return err
 	}
@@ -67,14 +83,14 @@ func compile() error {
 		"-o", corePath, "./cmd/volna")
 	cmd.Env = append(os.Environ(), "GOOS=windows", "GOARCH=amd64", "GOAMD64=v1", "CGO_ENABLED=0")
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
+	if err := tools.run(cmd); err != nil {
 		return err
 	}
 	core, err := os.ReadFile(corePath)
 	if err != nil {
 		return err
 	}
-	if err := desktop(dir, sha256.Sum256(core)); err != nil {
+	if err := tools.desktop(dir, sha256.Sum256(core)); err != nil {
 		return err
 	}
 	gui, err := os.ReadFile(filepath.Join(dir, exeName))
@@ -96,15 +112,15 @@ func compile() error {
 // Prepare a private deterministic archive from fetch-engine's validated,
 // Windows-only output. The Go overlay supplies go:embed without placing a
 // binary inside the checkout, even during concurrent builds.
-func engineOverlay(dir string) (string, error) {
+func (tools toolchain) engineOverlay(dir string) (string, error) {
 	engine := filepath.Join(dir, "engine")
 	args := []string{"run", "-mod=readonly", "./cmd/fetch-engine"}
-	if archive := os.Getenv("VOLNA_TEST_ARCHIVE"); archive != "" {
+	if archive, ok := os.LookupEnv("VOLNA_TEST_ARCHIVE"); ok {
 		args = append(args, "-archive", archive)
 	}
 	cmd := exec.Command("go", append(args, engine)...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
+	if err := tools.run(cmd); err != nil {
 		return "", err
 	}
 	var buf bytes.Buffer
@@ -157,10 +173,10 @@ var references = []string{
 	"System.IO.Compression", "System.IO.Compression.FileSystem",
 }
 
-func desktop(dir string, digest [32]byte) error {
+func (tools toolchain) desktop(dir string, digest [32]byte) error {
 	compiler := []string{"csc.dll", "csc.deps.json", "csc.runtimeconfig.json",
 		"Microsoft.CodeAnalysis.dll", "Microsoft.CodeAnalysis.CSharp.dll"}
-	if err := unpack(dir, "microsoft.net.compilers.toolset", "5.0.0",
+	if err := tools.unpack(dir, "microsoft.net.compilers.toolset", "5.0.0",
 		"e3f0207e7a8caf2cf79ad8f276eb20b2b880b3a7bb0e8ad27b4d3183d0a81627",
 		"tasks/netcore/bincore/", compiler); err != nil {
 		return err
@@ -174,7 +190,7 @@ func desktop(dir string, digest [32]byte) error {
 		assemblies = append(assemblies, name+".dll")
 		args = append(args, "-reference:"+name+".dll")
 	}
-	if err := unpack(dir, "microsoft.netframework.referenceassemblies.net48", "1.0.3",
+	if err := tools.unpack(dir, "microsoft.netframework.referenceassemblies.net48", "1.0.3",
 		"8a7e348538e7eb91351696911689f49e3d4f63f8bab517432bbe159b8b1104a2",
 		"build/.NETFramework/v4.8/", assemblies); err != nil {
 		return err
@@ -237,7 +253,7 @@ namespace Volna {
 	setup := exec.Command("dotnet", setupArgs...)
 	setup.Dir = dir
 	setup.Stdout, setup.Stderr = os.Stdout, os.Stderr
-	if err := setup.Run(); err != nil {
+	if err := tools.run(setup); err != nil {
 		return err
 	}
 	args = append(args, "-resource:Volna.Setup.exe,Volna.Setup.exe")
@@ -252,7 +268,7 @@ namespace Volna {
 	cmd := exec.Command("dotnet", args...)
 	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	return cmd.Run()
+	return tools.run(cmd)
 }
 
 // Windows Vista and later support a 256x256 PNG directly inside an ICO file.
@@ -276,8 +292,8 @@ func unpack(dir, id, ver, want, prefix string, files []string) error {
 	}
 	name := id + "." + ver + ".nupkg"
 	path := filepath.Join(cache, "volna-build", name)
-	data, err := os.ReadFile(path)
-	if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != want {
+	data := cachedPackage(path)
+	if data == nil || fmt.Sprintf("%x", sha256.Sum256(data)) != want {
 		fmt.Println("NuGet", name)
 		client := http.Client{Timeout: 2 * time.Minute}
 		resp, err := client.Get("https://api.nuget.org/v3-flatcontainer/" + id + "/" + ver + "/" + name)
@@ -288,16 +304,14 @@ func unpack(dir, id, ver, want, prefix string, files []string) error {
 		if resp.StatusCode != http.StatusOK {
 			return fmt.Errorf("%s: %s", name, resp.Status)
 		}
-		data, err = io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+		data, err = readPackage(resp.Body, maxPackageBytes)
 		if err != nil {
 			return err
 		}
 		if fmt.Sprintf("%x", sha256.Sum256(data)) != want {
 			return fmt.Errorf("не совпала контрольная сумма SHA-256 пакета %s", name)
 		}
-		if err := os.MkdirAll(filepath.Dir(path), 0700); err == nil {
-			_ = os.WriteFile(path, data, 0600) // The cache is optional.
-		}
+		cachePackage(path, data)
 	}
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -318,6 +332,53 @@ func unpack(dir, id, ver, want, prefix string, files []string) error {
 		}
 	}
 	return nil
+}
+
+const maxPackageBytes = 32 << 20
+
+// Apply the same limit to both local and remote packages. Check one
+// extra byte so an oversized package cannot pass as a valid prefix.
+func readPackage(r io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("пакет NuGet превышает допустимый размер (%d байт)", limit)
+	}
+	return data, err
+}
+
+func cachedPackage(path string) []byte {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxPackageBytes {
+		return nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	data, err := readPackage(f, maxPackageBytes)
+	if err != nil {
+		return nil
+	}
+	return data
+}
+
+// A cache miss is harmless. Never truncate an existing path, which could
+// be a link to another file or be in use by a concurrent build.
+func cachePackage(path string, data []byte) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return
+	}
+	f, err := os.CreateTemp(dir, ".nuget-*")
+	if err != nil {
+		return
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	if closeErr := f.Close(); err == nil && closeErr == nil {
+		_ = os.Rename(f.Name(), path)
+	}
 }
 
 func normalize(data []byte) []byte {
