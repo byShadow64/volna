@@ -50,13 +50,23 @@ function Save-IntroFrames([Reflection.Assembly]$Assembly) {
 function Test-Intro([Reflection.Assembly]$Assembly) {
     $introType = $Assembly.GetType('Volna.Intro', $true)
     $intro = [Activator]::CreateInstance($introType, $true)
+    # Check Skip inside Loaded. On a cold runner the first dispatcher pump
+    # can also process the auto-close timer before it returns to PowerShell.
+    $skipCheck = @{ Opened = $false; Closed = $false }
+    $onLoaded = [System.Windows.RoutedEventHandler]{
+        param($sender, $eventArgs)
+        $skipCheck.Opened = $sender.IsVisible -and -not $sender.Finished.IsCompleted
+        $sender.Skip()
+        $skipCheck.Closed = -not $sender.IsVisible -and $sender.Finished.IsCompleted
+    }
     try {
+        $intro.add_Loaded($onLoaded)
         $intro.Show()
         Invoke-UiEvents
-        if (-not $intro.IsVisible -or $intro.Finished.IsCompleted) { throw 'Intro did not open.' }
-        $intro.Skip()
-        if ($intro.IsVisible -or -not $intro.Finished.IsCompleted) { throw 'Skip did not close the intro immediately.' }
+        if (-not $skipCheck.Opened) { throw 'Intro was not visible at Loaded.' }
+        if (-not $skipCheck.Closed) { throw 'Skip did not close the intro immediately.' }
     } finally {
+        $intro.remove_Loaded($onLoaded)
         if ($intro.IsVisible) { $intro.Close() }
     }
 
