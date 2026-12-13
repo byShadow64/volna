@@ -21,6 +21,7 @@ namespace Volna
             new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly DispatcherTimer timer = new DispatcherTimer();
         private readonly Border root;
+        private readonly Storyboard story = new Storyboard();
         public Task Finished => ended.Task;
 
         public Intro()
@@ -60,7 +61,7 @@ namespace Volna
                 }
             };
             Loaded += Play;
-            Closed += (_, e) => { timer.Stop(); ended.TrySetResult(true); };
+            Closed += (_, e) => { timer.Stop(); story.Remove(root); ended.TrySetResult(true); };
         }
 
         public void Skip()
@@ -105,44 +106,54 @@ namespace Volna
             };
         }
 
-        private static void Reveal(UIElement item, int delay, int length, double scale = 1)
+        // A single timeline keeps the mark, name and ripples in sync even
+        // when a slow first layout delays presentation of the first frame.
+        private void Animate(DependencyObject target, DependencyProperty property, AnimationTimeline animation)
+        {
+            Storyboard.SetTarget(animation, target);
+            Storyboard.SetTargetProperty(animation, new PropertyPath(property));
+            story.Children.Add(animation);
+        }
+
+        private void Reveal(UIElement item, int delay, int length, double scale = 1)
         {
             item.Opacity = 0;
-            item.BeginAnimation(OpacityProperty, Tween(0, 1, delay, length));
+            Animate(item, OpacityProperty, Tween(0, 1, delay, length));
             if (scale == 1) return;
             var transform = new ScaleTransform(scale, scale);
             item.RenderTransform = transform;
-            transform.BeginAnimation(ScaleTransform.ScaleXProperty, Tween(scale, 1, delay, length));
-            transform.BeginAnimation(ScaleTransform.ScaleYProperty, Tween(scale, 1, delay, length));
+            Animate(transform, ScaleTransform.ScaleXProperty, Tween(scale, 1, delay, length));
+            Animate(transform, ScaleTransform.ScaleYProperty, Tween(scale, 1, delay, length));
         }
 
         private void Play(object sender, RoutedEventArgs args)
         {
             Loaded -= Play;
-            timer.Start();
             var opacity = new DoubleAnimationUsingKeyFrames();
             void Frame(double value, int ms) => opacity.KeyFrames.Add(new LinearDoubleKeyFrame(
                 value, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(ms))));
             Frame(0, 0); Frame(1, 150); Frame(1, 1450); Frame(0, 1640);
-            root.BeginAnimation(OpacityProperty, opacity);
+            Animate(root, OpacityProperty, opacity);
             var drift = new TranslateTransform();
             Element<Canvas>("Ripples").RenderTransform = drift;
-            drift.BeginAnimation(TranslateTransform.XProperty, Tween(-56, 20, 0, 2100));
-            drift.BeginAnimation(TranslateTransform.YProperty, Tween(42, -4, 0, 1750));
+            Animate(drift, TranslateTransform.XProperty, Tween(-56, 20, 0, 2100));
+            Animate(drift, TranslateTransform.YProperty, Tween(42, -4, 0, 1750));
             Reveal(Element<Grid>("IconTile"), 35, 430, .76);
             foreach (var id in new [] { "Wave1", "Wave2" })
             {
                 var wave = Element<Path>(id);
                 wave.StrokeDashOffset = 10;
-                wave.BeginAnimation(Shape.StrokeDashOffsetProperty, Tween(10, 0, id == "Wave1" ? 130 : 225, 470));
+                Animate(wave, Shape.StrokeDashOffsetProperty, Tween(10, 0, id == "Wave1" ? 130 : 225, 470));
             }
             var name = Element<TextBlock>("Wordmark");
             var slide = new TranslateTransform(-20, 0);
             name.RenderTransform = slide;
-            slide.BeginAnimation(TranslateTransform.XProperty, Tween(-20, 0, 240, 460));
+            Animate(slide, TranslateTransform.XProperty, Tween(-20, 0, 240, 460));
             Reveal(name, 240, 440);
             Reveal(Element<Rectangle>("Divider"), 430, 300);
             Reveal(Element<Grid>("Signature"), 460, 470, .82);
+            story.Begin(root, true);
+            timer.Start();
         }
     }
 
