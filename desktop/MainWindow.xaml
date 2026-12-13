@@ -651,7 +651,7 @@
         </Border>
         <StackPanel Name="DiagnosticsHead" Visibility="Collapsed">
           <Border Name="TrafficChart" Style="{StaticResource Card}" Padding="20"/>
-          <Border Style="{StaticResource Card}" Margin="0,14,0,14" Padding="20,12">
+          <Border Name="DiagnosticServices" Style="{StaticResource Card}" Margin="0,14,0,14" Padding="20,12">
             <StackPanel>
               <DockPanel>
                 <Button Name="DiagCompare" DockPanel.Dock="Right" Content="Сравнить профили" Padding="11,5"/>

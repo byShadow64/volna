@@ -72,7 +72,14 @@ namespace Volna
             var panel = Get<StackPanel>("QualityPanel");
             Enter(panel);
             panel.Dispatcher.InvokeAsync(() => {
-                if (panel.IsVisible && !closing) panel.BringIntoView();
+                if (!panel.IsVisible || closing) return;
+                // Keep the tabs and action buttons together. Scrolling only
+                // the result rows into view can leave a sliced chart heading.
+                var scroll = Get<ScrollViewer>("Scroll");
+                var card = Get<Border>("DiagnosticServices");
+                var y = card.TranslatePoint(new Point(), scroll).Y;
+                if (y < 0 || y + card.ActualHeight + 10 > scroll.ViewportHeight)
+                    scroll.ScrollToVerticalOffset(Math.Max(0, scroll.VerticalOffset + y - 10));
             }, System.Windows.Threading.DispatcherPriority.Loaded);
         }
 

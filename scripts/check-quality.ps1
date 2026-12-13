@@ -80,11 +80,17 @@ function Test-Quality {
                 (Get-UiElement 'QualityNotice').Text -notmatch 'browser')) {
                 throw 'A player page was labeled as playback, or user action was omitted.'
             }
-            (Get-UiElement 'QualityPanel').BringIntoView()
             Invoke-UiEvents
             $window.UpdateLayout()
             if ((Get-UiElement 'Scroll').ScrollableWidth -gt 1 -or $selector.ActualWidth -lt 100) {
                 throw 'The quality panel overflows the compact layout.'
+            }
+            $scroll = Get-UiElement 'Scroll'
+            $card = Get-UiElement 'DiagnosticServices'
+            $offset = $card.TranslatePoint([System.Windows.Point]::new(0,0),$scroll).Y
+            if ($offset -lt -1 -or ($offset + $card.ActualHeight -gt $scroll.ViewportHeight + 1 -and
+                    $card.ActualHeight + 20 -le $scroll.ViewportHeight)) {
+                throw 'Quality tab or controls were scrolled outside the viewport.'
             }
             if ($english) { Save-UiView 'quality-dark-en' } else { Save-UiView 'quality' }
             $selector.SelectedIndex = 1
