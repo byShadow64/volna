@@ -6,9 +6,9 @@ import (
 	"syscall"
 )
 
-func aiListenConfig() net.ListenConfig {
+func loopbackConfig() net.ListenConfig {
 	return net.ListenConfig{Control: func(_, _ string, raw syscall.RawConn) error {
-		// Prevent a second process from sharing the fixed PAC endpoint.
+		// Prevent a second process from sharing a PAC endpoint.
 		const exclusive = ^syscall.SO_REUSEADDR // SO_EXCLUSIVEADDRUSE
 		var optErr error
 		if err := raw.Control(func(fd uintptr) {

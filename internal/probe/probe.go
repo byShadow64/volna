@@ -28,6 +28,9 @@ type Report struct {
 }
 
 type Result struct {
+	// Successful rows have no Problem code. Let auto-repair distinguish
+	// interactive or regional refusals from lost replies in partial series.
+	PolicyInterrupted bool `json:"-"`
 	// Present only in the separate AI window. No IP addresses or page text.
 	IPv4      *FamilyCheck `json:"ipv4,omitempty"`
 	IPv6      *FamilyCheck `json:"ipv6,omitempty"`
@@ -213,7 +216,11 @@ func measure(ctx context.Context, client *http.Client, target endpoint, rounds i
 		} else {
 			failed = append(failed, ms)
 			problems = append(problems, problem)
-			last = problem
+			// A later timeout or sign-in page cannot explain an explicit
+			// regional denial. Keep that evidence for the repair decision.
+			if last != region {
+				last = problem
+			}
 		}
 	}
 	ok := len(times) > rounds/2
@@ -236,8 +243,11 @@ func measure(ctx context.Context, client *http.Client, target endpoint, rounds i
 	if len(times) > 0 {
 		tail = slices.Max(times)
 	}
+	policyOnly := ok && len(problems) > 0 && !slices.ContainsFunc(problems, func(p issue) bool {
+		return p != login && p != challenge && p != region
+	})
 	return Result{Service: target.service, Kind: kind(target), Host: target.host, OK: ok, Ms: ms, Detail: detail, Problem: code,
-		Attempts: len(times) + len(failed), Successes: len(times), TailMs: tail}, problems
+		Attempts: len(times) + len(failed), Successes: len(times), TailMs: tail, PolicyInterrupted: policyOnly}, problems
 }
 
 func resultDetail(successes, rounds int, problem issue) string {
@@ -290,6 +300,12 @@ func check(ctx context.Context, client *http.Client, target endpoint) issue {
 	if err != nil {
 		return describe(err)
 	}
+	// A custom site may legitimately return plain text (or omit the
+	// content type). Check it for portal and block notices before accepting
+	// HTTP 200, without requiring the body to contain HTML markup.
+	if target.mediaType == siteProbe && (kind == "text/plain" || kind == "") && len(prefix) > 0 {
+		return checkPage(prefix, true, kind)
+	}
 	if inspect && kind != "text/html" {
 		if denied := interruptionBody(prefix, kind); denied.code != "" {
 			return denied
@@ -302,7 +318,7 @@ func check(ctx context.Context, client *http.Client, target endpoint) issue {
 		return issue{"empty", "Пустой ответ"}
 	}
 	if kind == "text/html" {
-		return checkPage(prefix, inspect)
+		return checkPage(prefix, inspect, kind)
 	}
 	if target.mediaType == siteProbe {
 		return issue{}
@@ -344,7 +360,7 @@ func Better(candidate, baseline Report) bool {
 	stable := true
 	for i, old := range baseline.Results {
 		cur := candidate.Results[i] // Run always emits the same order, independent of timing.
-		if cur.Service != old.Service || cur.Host != old.Host {
+		if cur.Service != old.Service || cur.Host != old.Host || cur.Kind != old.Kind {
 			return false
 		}
 		// A faster median cannot offset a less reliable connection.

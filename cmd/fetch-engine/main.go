@@ -41,23 +41,28 @@ func parse(args []string, out io.Writer) (dir, archive string, err error) {
 }
 
 func main() {
-	dir, archive, err := parse(os.Args[1:], os.Stderr)
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(args []string, out, diag io.Writer) int {
+	dir, archive, err := parse(args, diag)
 	if errors.Is(err, flag.ErrHelp) {
-		return
+		return 0
 	}
 	if err != nil {
-		os.Exit(2)
+		return 2
 	}
 	if archive != "" {
 		err = bundle.Import(archive, dir)
 	} else {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
-		err = bundle.Fetch(ctx, dir, func(s string) { fmt.Fprintln(os.Stderr, s) })
+		err = bundle.Fetch(ctx, dir, func(s string) { fmt.Fprintln(diag, s) })
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		fmt.Fprintln(diag, err)
+		return 1
 	}
-	fmt.Printf("zapret2 %s (Windows x64) проверен: %s\n", bundle.Version, dir)
+	fmt.Fprintf(out, "zapret2 %s (Windows x64) проверен: %s\n", bundle.Version, dir)
+	return 0
 }

@@ -4,4 +4,4 @@ package native
 
 import "net"
 
-func aiListenConfig() net.ListenConfig { return net.ListenConfig{} }
+func loopbackConfig() net.ListenConfig { return net.ListenConfig{} }

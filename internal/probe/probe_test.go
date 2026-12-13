@@ -201,3 +201,53 @@ func TestManualComparisonRejectsUnconfirmedSpeedup(t *testing.T) {
 		t.Fatal("stable recovery was rejected")
 	}
 }
+
+func TestRunCancelledBeforeDispatch(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	got := Run(ctx, []string{"youtube", "discord", "ai", "site:example.org"}, 5)
+	if got.Total != 0 || got.Results == nil || len(got.Results) != 0 {
+		t.Fatal(got)
+	}
+}
+
+func TestRefuseMalformedTargets(t *testing.T) {
+	for _, target := range []endpoint{targets[0], applicationTargets[0]} {
+		target.path = "/private\n"
+		got := check(t.Context(), nil, target)
+		if got.code != "invalid" || strings.Contains(got.text, "private") {
+			t.Fatalf("malformed URL %q returned %+v", target.path, got)
+		}
+	}
+}
+
+func TestTruncatedBody(t *testing.T) {
+	for status, want := range map[int]string{200: "network", 403: "http_403"} {
+		client := probeClient(roundTrip(func(*http.Request) (*http.Response, error) {
+			resp := response(status, "text/html", "")
+			r, w := io.Pipe()
+			w.CloseWithError(errors.New("private body error"))
+			resp.Body = r
+			return resp, nil
+		}))
+		if got := check(t.Context(), client, targets[4]); got.code != want || strings.Contains(got.text, "private") {
+			t.Fatalf("HTTP %d: %+v", status, got)
+		}
+	}
+}
+
+func TestBetterRejectsIncomparableChecks(t *testing.T) {
+	base := fixture(300)
+	faster := fixture(70)
+	for _, change := range []func(*Result){
+		func(r *Result) { r.Service = "discord" },
+		func(r *Result) { r.Host = "i.ytimg.com" },
+		func(r *Result) { r.Kind = "tls" },
+	} {
+		candidate := fixture(70)
+		change(&candidate.Results[0])
+		if !Better(faster, base) || Better(candidate, base) {
+			t.Fatal("compared different checks", candidate.Results[0])
+		}
+	}
+}

@@ -63,12 +63,27 @@ func verify(dir string, manifest []artifact) error {
 		return err
 	}
 	defer root.Close()
-	for _, a := range manifest {
+	_, err = inspect(root, manifest)
+	return err
+}
+
+// Scan the entire installation before deciding whether to repair it. A
+// missing file must not hide a later hard link or an unreadable component.
+func inspect(root *os.Root, manifest []artifact) ([]int, error) {
+	var damaged []int
+	var first error
+	for i, a := range manifest {
 		if err := a.check(root); err != nil {
-			return err
+			if !repairable(err) {
+				return nil, err
+			}
+			if first == nil {
+				first = err
+			}
+			damaged = append(damaged, i)
 		}
 	}
-	return nil
+	return damaged, first
 }
 
 // Fetch installs missing or corrupt components. Packaged cores use only
@@ -81,21 +96,30 @@ func Fetch(ctx context.Context, dir string, progress func(string)) error {
 	if err := Verify(dir); !repairable(err) {
 		return err
 	}
-	if Embedded {
+	data := embedded
+	if !Embedded {
 		if progress != nil {
-			progress("Проверка файлов zapret2 и установка")
+			progress("Загрузка zapret2 " + Version + " с GitHub (9,5 МиБ)")
 		}
-		if err := ctx.Err(); err != nil {
+		var err error
+		data, err = download(ctx)
+		if err != nil {
 			return err
 		}
-		return installFiles(embedded, dir, files, true)
 	}
 	if progress != nil {
-		progress("Загрузка zapret2 " + Version + " с GitHub (9,5 МиБ)")
+		progress("Проверка файлов zapret2 и установка")
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return installFiles(data, dir, files, Embedded)
+}
+
+func download(ctx context.Context) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ArchiveURL, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	client := &http.Client{Timeout: 2 * time.Minute, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if req.URL.Scheme != "https" || len(via) > 5 {
@@ -110,23 +134,13 @@ func Fetch(ctx context.Context, dir string, progress func(string)) error {
 		if errors.As(err, &u) {
 			err = u.Err
 		}
-		return fmt.Errorf("загрузка zapret2: %w", err)
+		return nil, fmt.Errorf("загрузка zapret2: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("загрузка zapret2: HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("загрузка zapret2: HTTP %d", resp.StatusCode)
 	}
-	data, err := archive.read(resp.Body)
-	if err != nil {
-		return err
-	}
-	if progress != nil {
-		progress("Проверка файлов zapret2 и установка")
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return install(data, dir, files)
+	return archive.read(resp.Body)
 }
 
 // Import installs from an unmodified official ZIP without any network calls.
@@ -143,18 +157,24 @@ func Import(path, dir string) error {
 		return err
 	}
 	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() || !os.SameFile(entry, info) {
-		return errors.New("Ожидается файл ZIP без ссылок")
-	}
-	data, err := archive.read(f)
+	data, err := archive.readSource(f, entry)
 	if err != nil {
 		return err
 	}
 	return install(data, dir, files)
+}
+
+// Verify the opened file still identifies the entry inspected before open.
+// Hash only the bytes read through that same handle.
+func (a artifact) readSource(f *os.File, entry fs.FileInfo) ([]byte, error) {
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || !os.SameFile(entry, info) {
+		return nil, errors.New("Ожидается файл ZIP без ссылок")
+	}
+	return a.read(f)
 }
 
 func (a artifact) read(r io.Reader) ([]byte, error) {
@@ -269,15 +289,15 @@ func installFiles(data []byte, dir string, manifest []artifact, subset bool) err
 		return err
 	}
 	defer root.Close()
+	damaged, err := inspect(root, manifest)
+	if err != nil && !repairable(err) {
+		return err
+	}
 	if err := root.Mkdir("lua", 0700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	for i, a := range manifest {
-		if err := a.check(root); err == nil {
-			continue
-		} else if !repairable(err) {
-			return err
-		}
+	for _, i := range damaged {
+		a := manifest[i]
 		// Never truncate an existing path, which could be a hard link.
 		// A partial write is rejected by Verify and can be retried.
 		if err := root.Remove(a.name); err != nil && !errors.Is(err, fs.ErrNotExist) {

@@ -180,3 +180,18 @@ func TestAllGeneratedAIRoutesRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestDirectAIWhileOtherServicesAreRouted(t *testing.T) {
+	for _, id := range []string{"ai", "chatgpt", "studio"} {
+		s := Selection{
+			Profile: SmartBrowser, Services: []string{"discord", id},
+			Routes: map[string]string{"discord": "local", id: "direct"},
+		}
+		if err := s.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		if s.Routed("ai") || s.Routed(id) || !s.Routed("discord") {
+			t.Fatalf("direct AI service reported as active for %+v", s)
+		}
+	}
+}

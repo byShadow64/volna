@@ -217,3 +217,58 @@ func TestAIShutdown(t *testing.T) {
 		})
 	}
 }
+
+type failingAIHub struct{ fakeAIHub }
+
+func (h *failingAIHub) Close() error {
+	h.closed++
+	return io.ErrClosedPipe
+}
+
+func TestAIInterruptedPipes(t *testing.T) {
+	// Reject an unfinished object even when the action itself was valid.
+	if got := decodeAI([]byte(`{"action":"quit",}`)); got != (aiRequest{}) {
+		t.Fatal(got)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if quit, err := readAI(ctx, strings.NewReader("{\"action\":\"ai-auto\"}\n"), nil); err != nil || quit {
+		t.Fatal("blocked send did not stop", err)
+	}
+
+	t.Run("reader failed", func(t *testing.T) {
+		in, send := io.Pipe()
+		defer in.Close()
+		send.CloseWithError(io.ErrUnexpectedEOF)
+		w := new(aiWindow)
+		if err := w.serve(in, io.Discard); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatal("lost input failure", err)
+		}
+	})
+	t.Run("writer failed", func(t *testing.T) {
+		in := io.NopCloser(strings.NewReader("{}\n"))
+		recv, out := io.Pipe()
+		defer out.Close()
+		recv.Close()
+		h := new(fakeAIHub)
+		w := aiWindow{active: h}
+		if err := w.serve(in, out); !errors.Is(err, io.ErrClosedPipe) || h.closed != 1 || w.active != nil {
+			t.Fatal("failed response retained listener", err)
+		}
+	})
+	t.Run("quit cleanup failed", func(t *testing.T) {
+		h := new(failingAIHub)
+		w := aiWindow{active: h}
+		var out bytes.Buffer
+		if err := w.serve(strings.NewReader("{\"action\":\"quit\"}\n"), &out); err == nil || err.Error() != "route" || out.Len() != 0 || h.closed != 1 {
+			t.Fatal("acknowledged quit despite cleanup error", err, out.String())
+		}
+	})
+	t.Run("recheck cleanup failed", func(t *testing.T) {
+		h := new(failingAIHub)
+		w := aiWindow{active: h}
+		if reply := w.check(t.Context(), aiRequest{action: "ai-auto"}); reply.Error != "route" || h.closed != 1 || reply.PAC != "" {
+			t.Fatal("kept a stale AI route", reply)
+		}
+	})
+}

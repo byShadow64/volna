@@ -59,11 +59,18 @@ type Session struct {
 }
 
 func Listen() (*Hub, error) {
-	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	return listenLoopback(0, nil)
+}
+
+// Use an exclusive loopback endpoint for both browser profiles. The regular
+// profile gets an ephemeral port, while the separate AI window has a fixed PAC.
+func listenLoopback(port uint16, familyDialer func(bool) dialer) (*Hub, error) {
+	config := loopbackConfig()
+	l, err := config.Listen(context.Background(), "tcp4", "127.0.0.1:"+strconv.Itoa(int(port)))
 	if err != nil {
 		return nil, err
 	}
-	return serve(l, nil), nil
+	return serve(l, familyDialer), nil
 }
 
 func serve(l net.Listener, familyDialer func(bool) dialer) *Hub {
@@ -266,6 +273,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	client, buf, err := http.NewResponseController(w).Hijack()
 	if err != nil {
+		http.Error(w, "unavailable", http.StatusBadGateway)
 		return
 	}
 	defer client.Close()

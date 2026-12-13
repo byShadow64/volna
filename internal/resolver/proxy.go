@@ -93,7 +93,8 @@ func (r *Resolver) tunnel(ctx context.Context, p *url.URL, req *http.Request) (n
 	if err != nil || resp.StatusCode < 100 || resp.StatusCode > 599 {
 		return nil, errProxy
 	}
-	if resp.StatusCode != http.StatusOK {
+	// RFC 9110 §9.3.6 switches CONNECT to tunnel mode for any 2xx reply.
+	if resp.StatusCode/100 != 2 {
 		return nil, connectStatus(resp.StatusCode)
 	}
 	if !stop() || c.SetDeadline(time.Time{}) != nil {

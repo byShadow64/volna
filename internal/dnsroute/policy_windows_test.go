@@ -47,6 +47,11 @@ func TestHostedWindowsPolicy(t *testing.T) {
 
 func checkWindowsPolicy(t *testing.T, zone, want string) {
 	t.Helper()
+	// The in-app diagnostic must pick the same address as the real
+	// listener and immediately release both sockets for activation.
+	if got, err := CheckPort(); err != nil || got != want {
+		t.Fatalf("DNS port diagnostic before activation: got %q, want %q (%v)", got, want, err)
+	}
 	names := []string{zone, "media." + zone}
 	server, err := listen(53, mock(t, providers["google"], func(m *dns.Message) {
 		if m.Questions[0].Type != dns.TypeA {

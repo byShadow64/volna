@@ -55,33 +55,40 @@ func OpenServices(pacURL string, services []string) error {
 }
 
 func browserArgs(pacURL string, services []string) ([]string, error) {
+	if err := profiles.ValidateServices(services); err != nil {
+		return nil, err
+	}
+	tabs := make([]string, len(services))
+	for i, service := range services {
+		tabs[i] = profiles.Home(service)
+	}
+	return windowArgs(pacURL, tabs...)
+}
+
+// Only the fixed blank tab and the HTTPS destinations from profiles.Home
+// may follow Chromium's flags. Never pass an unknown service as an empty tab.
+func windowArgs(pacURL string, tabs ...string) ([]string, error) {
 	if localPath(pacURL) != "volna.pac" {
 		return nil, errors.New("Неверный локальный адрес PAC")
 	}
-	if err := profiles.ValidateServices(services); err != nil {
-		return nil, err
+	for _, tab := range tabs {
+		if tab != "about:blank" && !strings.HasPrefix(tab, "https://") {
+			return nil, errors.New("Неизвестный сервис")
+		}
 	}
 	args := []string{
 		"--proxy-pac-url=" + pacURL,
 		"--disable-quic", "--no-first-run", "--no-default-browser-check",
 		"--disable-background-mode", "--new-window",
 	}
-	for _, s := range services {
-		home := profiles.Home(s)
-		if home == "" {
-			return nil, errors.New("Неизвестный сервис")
-		}
-		args = append(args, home)
-	}
-	return args, nil
+	return append(args, tabs...), nil
 }
 
 // OpenWindow launches just a blank tab for DNS-only browsing.
 func OpenWindow(pacURL string) error {
-	args, err := browserArgs(pacURL, []string{"youtube"})
+	args, err := windowArgs(pacURL, "about:blank")
 	if err != nil {
 		return err
 	}
-	args[len(args)-1] = "about:blank"
 	return openServices(args)
 }

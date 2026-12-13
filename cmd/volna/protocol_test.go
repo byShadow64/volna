@@ -50,6 +50,7 @@ func TestCoreProcess(t *testing.T) {
 			t.Setenv("VOLNA_TEST_CHILD", "yes")
 			if finish == "invalid-mode" {
 				t.Setenv("VOLNA_TEST_BAD_MODE", "yes")
+				t.Setenv("VOLNA_LANGUAGE", "en")
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()

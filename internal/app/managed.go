@@ -44,6 +44,14 @@ func (c *Controller) prepareLocked(req *Request) error {
 			!sameServices(c.state.AutoServices, req.Services) || profiles.Native(c.managed.Profile) != profiles.Native(req.Profile) {
 			return errors.New("Автоматическое восстановление для этого профиля отключено")
 		}
+		// A pending Windows rollback invalidates the probe used to identify
+		// failing routes. Never fall through to an unscoped background tune.
+		if c.sys.RetryDNSCleanup != nil {
+			return errors.New(dnsCleanupRequired)
+		}
+		// Even without a desktop hint, repair must not resume a cached
+		// combination that would also change a healthy service.
+		req.Full = true
 		req.Selection = c.managed.Selection
 		req.Symptoms = maps.Clone(c.managed.Symptoms)
 		req.Scope, req.DNS = c.managed.Scope, maps.Clone(c.managed.DNS)

@@ -267,3 +267,50 @@ func TestDirectAddressFallbackKeepsDeadlineAndCancellation(t *testing.T) {
 		})
 	}
 }
+
+func TestAIDirectKeepsRegionWhenAnotherAttemptTimesOut(t *testing.T) {
+	calls := 0
+	client := probeClient(roundTrip(func(*http.Request) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			return response(403, "text/plain", "Service is not available in your country"), nil
+		}
+		return nil, context.DeadlineExceeded
+	}))
+	row, failures := measure(t.Context(), client, targets[4], 2)
+	got := directOutcome(row, failures)
+	if row.Problem != "region" || got.available || got.row.Problem != "region" || !strings.Contains(got.row.Detail, region.text) {
+		t.Fatalf("regional refusal overwritten by timeout: %+v / %+v", row, got)
+	}
+}
+
+func TestDirectTransportLookupError(t *testing.T) {
+	failure := &net.DNSError{Err: "private resolution error", IsNotFound: true}
+	tr := directTransport("tcp6", func(context.Context, string, string) ([]netip.Addr, error) {
+		return nil, failure
+	}, func(context.Context, string, string) (net.Conn, error) {
+		t.Fatal("dial after DNS failure")
+		return nil, nil
+	})
+	defer tr.CloseIdleConnections()
+	if _, err := tr.DialContext(t.Context(), "tcp", "chatgpt.com:443"); !errors.Is(err, failure) || describe(err).code != "dns" {
+		t.Fatal(err)
+	}
+}
+
+func TestDirectComparisonPrefersMoreRepliesBeforeLatency(t *testing.T) {
+	one := directResult{row: Result{Problem: "http_403", Successes: 1, Attempts: 2, Ms: 600}}
+	none := directResult{row: Result{Problem: "http_503", Attempts: 2, Ms: 20}}
+	if !one.better(none) || none.better(one) {
+		t.Fatal("fast failure masked a usable response")
+	}
+}
+
+func TestLowercaseProxyExclusions(t *testing.T) {
+	clearProxyEnv(t)
+	t.Setenv("https_proxy", "http://proxy.invalid")
+	t.Setenv("no_proxy", "claude.ai:443")
+	if proxyRequired("claude.ai") || !proxyRequired("chatgpt.com") {
+		t.Fatal("lowercase proxy exclusions ignored")
+	}
+}

@@ -88,7 +88,7 @@ func TestGatewayOverTLS(t *testing.T) {
 }
 
 func TestGatewayRejectionAndCancellation(t *testing.T) {
-	for _, failure := range []string{"status", "key", "connection", "frame", "cancel"} {
+	for _, failure := range []string{"status", "key", "connection", "frame", "cancel", "late"} {
 		t.Run(failure, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -106,6 +106,9 @@ func TestGatewayRejectionAndCancellation(t *testing.T) {
 					resp.Header.Set("Connection", "Notupgrade")
 				case "frame":
 					resp.Body = io.NopCloser(strings.NewReader("error"))
+				case "late":
+					// Even a complete greeting cannot win after cancellation.
+					cancel()
 				case "cancel":
 					reader, writer := io.Pipe()
 					t.Cleanup(func() { writer.Close() })
@@ -116,7 +119,7 @@ func TestGatewayRejectionAndCancellation(t *testing.T) {
 			}))
 			start := time.Now()
 			err := check(ctx, c, applicationTargets[0])
-			if failure == "cancel" {
+			if failure == "cancel" || failure == "late" {
 				if err.code == "" || time.Since(start) > time.Second {
 					t.Fatal(err)
 				}

@@ -30,8 +30,13 @@ func checkAIProxy(ctx context.Context, port uint16, dial dialFunc) Report {
 		return Report{Results: []Result{}}
 	}
 	listener := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port).String()
-	tr := transportFor(http.ProxyURL(&url.URL{Scheme: "socks5h", Host: listener}))
+	tr := proxyTransport(listener, dial)
 	defer tr.CloseIdleConnections()
+	return run(ctx, []string{"ai"}, 1, tr)
+}
+
+func proxyTransport(listener string, dial dialFunc) *http.Transport {
+	tr := transportFor(http.ProxyURL(&url.URL{Scheme: "socks5h", Host: listener}))
 	// Fail closed even if a future transport change attempts to bypass
 	// the proxy. The only permitted socket is the numeric loopback address.
 	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -40,7 +45,7 @@ func checkAIProxy(ctx context.Context, port uint16, dial dialFunc) Report {
 		}
 		return dial(ctx, network, addr)
 	}
-	return run(ctx, []string{"ai"}, 1, tr)
+	return tr
 }
 
 var (
@@ -92,7 +97,7 @@ func interruptionBody(prefix []byte, kind string) issue {
 		message, _ := data["message"].(string)
 		denied = checkAccess(strings.ToLower(message), "")
 	case "text/html", "text/plain", "":
-		denied = checkPage(prefix, true)
+		denied = checkPage(prefix, true, kind)
 	}
 	switch denied {
 	case region, login, challenge:

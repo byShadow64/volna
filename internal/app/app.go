@@ -61,6 +61,8 @@ type Measurement struct {
 
 const Direct = "direct"
 
+const dnsCleanupRequired = "Сначала завершите очистку DNS. Перезапустите Волну от имени администратора."
+
 const stoppedMessage = "Профиль и DNS Волны отключены"
 
 type State struct {
@@ -159,11 +161,14 @@ func (c *Controller) reapLocked() {
 			c.state.Error = "Движок завершил работу"
 		}
 		c.recent = nil
-		last := c.state.Active
+		last, exited := c.state.Active, c.proc
 		c.state.Active, c.proc, c.state.Message = nil, nil, ""
 		c.stopPending = false
 		c.clearCheckLocked()
-		if c.sys.Recover && c.canRecover && !c.closed && last != nil && !profiles.Native(last.Profile) {
+		// On an exited system process Stop returns the job cleanup result
+		// immediately. A failed cleanup must survive instead of triggering
+		// an automatic restart that would hide the error.
+		if c.sys.Recover && c.canRecover && !c.closed && last != nil && !profiles.Native(last.Profile) && exited.Stop() == nil {
 			c.canRecover = false
 			c.state.Busy, c.state.Error, c.state.Progress = "recover", pending, "Перезапускаем профиль после сбоя…"
 			ctx, cancel := context.WithCancel(context.Background())
@@ -237,7 +242,7 @@ func (c *Controller) Start(req Request) error {
 			return errors.New("Для системного DNS запустите Волну от имени администратора")
 		}
 	case "install":
-		if !c.sys.Supported || c.proc != nil {
+		if !c.sys.Supported || c.sys.Install == nil || c.proc != nil {
 			return errors.New("Сначала остановите профиль на Windows")
 		}
 	case "reference":
@@ -336,7 +341,7 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 		case c.state.Scope == "windows":
 			msg = "Порт 53 уже используется DNS Волны."
 		case c.sys.RetryDNSCleanup != nil:
-			err = errors.New("Сначала завершите очистку DNS. Перезапустите Волну от имени администратора.")
+			err = errors.New(dnsCleanupRequired)
 		default:
 			var addr string
 			addr, err = c.sys.CheckDNSPort()

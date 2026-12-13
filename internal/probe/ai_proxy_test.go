@@ -178,3 +178,17 @@ func TestCheckAILocalPort(t *testing.T) {
 		t.Fatalf("unexpected local proxy report: %+v", report)
 	}
 }
+
+func TestAIProxyBlocksUnexpectedSockets(t *testing.T) {
+	const listener = "127.0.0.1:19087"
+	tr := proxyTransport(listener, func(context.Context, string, string) (net.Conn, error) {
+		t.Fatal("dialled a socket outside the configured local proxy")
+		return nil, nil
+	})
+	defer tr.CloseIdleConnections()
+	for network, addr := range map[string]string{"udp": listener, "tcp": "chatgpt.com:443", "tcp6": "[::1]:19087"} {
+		if conn, err := tr.DialContext(t.Context(), network, addr); conn != nil || !errors.Is(err, errProxyConfig) {
+			t.Fatal(network, addr, conn, err)
+		}
+	}
+}

@@ -47,10 +47,6 @@ func supervise(ctx context.Context, c child, grace time.Duration) (*Process, err
 	}()
 	select {
 	case <-p.done:
-		if p.stopErr != nil {
-			return nil, errors.Join(p.Err(), p.stopErr)
-		}
-		return nil, p.Err()
 	case <-ctx.Done():
 	case <-time.After(grace):
 	}
@@ -59,9 +55,6 @@ func supervise(ctx context.Context, c child, grace time.Duration) (*Process, err
 	}
 	select {
 	case <-p.done:
-		if p.stopErr != nil {
-			return nil, errors.Join(p.Err(), p.stopErr)
-		}
 		return nil, p.Err()
 	default:
 		return p, nil
@@ -73,6 +66,11 @@ func (p *Process) finish(err error) {
 	p.once.Do(func() {
 		p.exitErr = err
 		p.stopErr = p.child.closeJob()
+		// Preserve cleanup errors even for exits after the startup window.
+		// Keep the bare DLL error eligible for retry only on clean teardown.
+		if p.stopErr != nil {
+			p.exitErr = errors.Join(err, p.stopErr)
+		}
 	})
 }
 
@@ -94,7 +92,7 @@ func (p *Process) Stop() error {
 // Done is closed after the engine exits.
 func (p *Process) Done() <-chan struct{} { return p.done }
 
-// Err reports an unexpected exit. While running or after Stop it returns nil.
+// Err reports exit and cleanup errors. It is nil before Done or after a clean stop.
 func (p *Process) Err() error {
 	select {
 	case <-p.done:

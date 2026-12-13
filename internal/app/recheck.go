@@ -158,7 +158,7 @@ func failedServices(report probe.Report, services []string) []string {
 		if slices.ContainsFunc(report.Results, func(row probe.Result) bool {
 			switch row.Problem {
 			case "", "network", "timeout", "dns", "blocked":
-				return row.Service == id && (!row.OK || row.Attempts != row.Successes)
+				return row.Service == id && !row.PolicyInterrupted && (!row.OK || row.Attempts != row.Successes)
 			}
 			return false
 		}) {

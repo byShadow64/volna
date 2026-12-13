@@ -1,7 +1,6 @@
 package native
 
 import (
-	"context"
 	"errors"
 
 	"github.com/byShadow64/volna/internal/profiles"
@@ -13,12 +12,7 @@ var errAIMode = errors.New("Для прямого подключения к ИИ
 // ListenAI keeps one PAC URL across restarts of the dedicated browser profile.
 // A port conflict must fail before any browser is pointed at that address.
 func ListenAI() (*Hub, error) {
-	config := aiListenConfig()
-	l, err := config.Listen(context.Background(), "tcp4", "127.0.0.1:19088")
-	if err != nil {
-		return nil, err
-	}
-	return serve(l, func(ipv6 bool) dialer { return resolver.WithFamily(ipv6) }), nil
+	return listenLoopback(19088, func(ipv6 bool) dialer { return resolver.WithFamily(ipv6) })
 }
 
 // StartAI accepts only exact AI probe names. An omitted service remains

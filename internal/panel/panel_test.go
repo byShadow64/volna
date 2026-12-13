@@ -268,3 +268,28 @@ func TestRestartChoiceDoesNotActivate(t *testing.T) {
 		t.Fatal("selection validation changed the connection")
 	}
 }
+
+func TestOpenRevalidatesLocalAddress(t *testing.T) {
+	for _, command := range []string{start, dns} {
+		t.Run(command, func(t *testing.T) {
+			p := testPanel(func() error { return nil })
+			defer p.Controller.Close()
+			// A stale or corrupted PAC base must never launch the browser.
+			p.Address = func() string { return "localhost:0" }
+			req, err := decode([]byte(command))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := p.action(req); err != nil {
+				t.Fatal(err)
+			}
+			end := time.Now().Add(3 * time.Second)
+			for p.Controller.Snapshot().Busy != "" && time.Now().Before(end) {
+				time.Sleep(time.Millisecond)
+			}
+			if err := p.action(app.Request{Action: "open"}); err == nil || err.Error() != "Неверный локальный адрес PAC" {
+				t.Fatalf("invalid PAC was not rejected by browser launcher: %v", err)
+			}
+		})
+	}
+}

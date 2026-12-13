@@ -94,3 +94,20 @@ func TestRejectInvalidInputs(t *testing.T) {
 		}
 	}
 }
+
+func TestBlankWindowDoesNotOpenServiceTabs(t *testing.T) {
+	args, err := windowArgs(pac, "about:blank")
+	if err != nil || !slices.Contains(args, "--proxy-pac-url="+pac) || args[len(args)-1] != "about:blank" {
+		t.Fatal(args, err)
+	}
+	for _, arg := range args[:len(args)-1] {
+		if !strings.HasPrefix(arg, "--") {
+			t.Fatalf("unexpected tab %q", arg)
+		}
+	}
+	for _, tab := range []string{"", "--new-window", "http://example.org/", "file:///example"} {
+		if args, err := windowArgs(pac, tab); err == nil || args != nil {
+			t.Fatal("invalid destination", args, err)
+		}
+	}
+}

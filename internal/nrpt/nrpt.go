@@ -71,7 +71,15 @@ func apply(list string, server netip.AddrPort, build factory) (func() error, err
 	cmd.Env = append(cmd.Env, "VOLNA_NRPT_SERVER="+server.Addr().String())
 	release, err := run(cmd, true)
 	if err != nil {
-		if !errors.Is(err, errConflict) && !errors.Is(err, errIgnored) && cleanup(build) != nil {
+		if errors.Is(err, errConflict) || errors.Is(err, errIgnored) {
+			return nil, err
+		}
+		// Code 4 describes the original guard's cleanup. The activation
+		// failed, but only the retry decides whether to keep DNS open.
+		if IsCleanupError(err) {
+			err = errGuard
+		}
+		if cleanup(build) != nil {
 			return nil, errors.Join(err, errCleanup)
 		}
 		return nil, err
@@ -129,6 +137,10 @@ func exitError(err error) error {
 }
 
 func run(cmd *exec.Cmd, apply bool) (func() error, error) {
+	return runWithTimeouts(cmd, apply, 18*time.Second, 12*time.Second)
+}
+
+func runWithTimeouts(cmd *exec.Cmd, apply bool, startup, shutdown time.Duration) (func() error, error) {
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, errGuard
@@ -163,7 +175,7 @@ func run(cmd *exec.Cmd, apply bool) (func() error, error) {
 		select {
 		case <-done:
 			return result
-		case <-time.After(12 * time.Second):
+		case <-time.After(shutdown):
 			// This is our private helper, never an existing PowerShell process.
 			_ = cmd.Process.Kill()
 			out.Close()
@@ -181,7 +193,7 @@ func run(cmd *exec.Cmd, apply bool) (func() error, error) {
 			return nil, errGuard
 		}
 		return nil, result
-	case <-time.After(18 * time.Second):
+	case <-time.After(startup):
 		return nil, errors.Join(errTimeout, stop())
 	}
 }

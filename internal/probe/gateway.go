@@ -22,7 +22,7 @@ func checkGateway(ctx context.Context, client *http.Client, target endpoint) iss
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "GET", "https://"+target.host+target.path, nil)
 	if err != nil {
-		return describe(err)
+		return issue{"invalid", "Ошибка адреса"}
 	}
 	var nonce [16]byte
 	rand.Read(nonce[:])

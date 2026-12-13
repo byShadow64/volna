@@ -328,3 +328,32 @@ func TestValidateRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestCancelledDNSChecks(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if r, err := Ping(ctx); !errors.Is(err, context.Canceled) || r != nil {
+		t.Fatalf("cancelled ping returned results %v %v", r, err)
+	}
+	if _, ok := measure(ctx, "quad9", "example.org"); ok {
+		t.Fatal("cancelled lookup counted as successful")
+	}
+	if n := OptimizeTotal("unknown"); n != 0 {
+		t.Fatal("unknown category scheduled DNS requests", n)
+	}
+}
+
+func TestDNSCancellationDuringFinalLookup(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var started atomic.Int32
+	plan, err := selectWith(ctx, map[string]string{"chat": "google"}, func(ctx context.Context, provider, host string) (time.Duration, bool) {
+		if started.Add(1) == int32(sampleCount("chat")) {
+			cancel()
+		}
+		return time.Millisecond, true
+	})
+	if plan != nil || !errors.Is(err, context.Canceled) || int(started.Load()) != sampleCount("chat") {
+		t.Fatal("published partial plan after cancellation", plan, err)
+	}
+}

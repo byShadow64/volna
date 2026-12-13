@@ -156,3 +156,71 @@ func TestExtendedSelectionRoundTrip(t *testing.T) {
 		t.Fatalf("incomplete profile: %+v", got)
 	}
 }
+
+func TestSelectionDoesNotFollowLinkedConfigDirectory(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "other")
+	selected := profiles.Selection{Profile: "secure", Services: []string{"discord"}}
+	if err := save(filepath.Join(real, "selection.json"), selected); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "Volna")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	path := filepath.Join(link, "selection.json")
+	expectSelection(t, path, false, "local", "youtube", "discord")
+	if err := save(path, profiles.Selection{Profile: "local", Services: []string{"youtube"}}); err == nil {
+		t.Fatal("overwrote a profile outside the app folder")
+	}
+	expectSelection(t, filepath.Join(real, "selection.json"), false, "secure", "discord")
+}
+
+func TestSaveRejectsLinkedFileAndInvalidFolder(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "plain")
+	if err := os.WriteFile(target, []byte("unchanged"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sel := profiles.Selection{Profile: "local", Services: []string{"discord"}}
+	if err := save(filepath.Join(target, "selection.json"), sel); err == nil {
+		t.Fatal("selection directory is a file")
+	}
+	link := filepath.Join(dir, "selection.json")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := save(link, sel); err == nil {
+		t.Fatal("linked file replaced")
+	}
+	if raw, err := os.ReadFile(link); err != nil || string(raw) != "unchanged" {
+		t.Fatal("modified linked file")
+	}
+}
+
+func TestProtectedSelectionPreserved(t *testing.T) {
+	if runtime.GOOS != "linux" || os.Geteuid() == 0 {
+		return // POSIX permissions must be enforced for this scenario.
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "selection.json")
+	first := profiles.Selection{Profile: "secure", Services: []string{"discord"}}
+	if err := save(path, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0000); err != nil {
+		t.Fatal(err)
+	}
+	expectSelection(t, path, false, "local", "youtube", "discord")
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
+	if err := save(path, profiles.Selection{Profile: "local", Services: []string{"ai"}}); !os.IsPermission(err) {
+		t.Fatalf("read-only folder returned %v", err)
+	}
+	expectSelection(t, path, false, first.Profile, first.Services...)
+}

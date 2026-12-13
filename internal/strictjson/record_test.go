@@ -1,6 +1,7 @@
 package strictjson
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -26,5 +27,17 @@ func TestRecord(t *testing.T) {
 	var out struct{ Profile string }
 	if Decode([]byte(sample), &out) {
 		t.Fatal("accepted unknown field")
+	}
+}
+
+func TestRejectOutOfRangeNumberInNestedRecord(t *testing.T) {
+	// RawMessage permits an otherwise valid object with an unrepresentable
+	// number. Walking its tokens must still reject it, including in an array.
+	var dst struct{ Items json.RawMessage }
+	if Decode([]byte(`{"items":[{"n":1e9999}]}`), &dst) {
+		t.Fatal("accepted out-of-range numeric token")
+	}
+	if !Decode([]byte(`{"items":[{"n":1e99}]}`), &dst) {
+		t.Fatal("rejected finite numeric token")
 	}
 }

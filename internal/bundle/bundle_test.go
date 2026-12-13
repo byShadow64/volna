@@ -189,3 +189,65 @@ func TestImportRejectsSymlinkBeforeReading(t *testing.T) {
 		t.Fatalf("read a linked archive: %v", err)
 	}
 }
+
+// Discovering a shared DLL or executable must block the whole repair,
+// including earlier files in the manifest which are missing or damaged.
+func TestUnsafeInstallationRejectedBeforeAnyRepair(t *testing.T) {
+	data, manifest := fixture(t)
+	tmp := t.TempDir()
+	dir := filepath.Join(tmp, "engine")
+	if err := install(data, dir, manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(dir, "winws2.exe"), filepath.Join(tmp, "external")); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	lua := filepath.Join(dir, "lua", "zapret-lib.lua")
+	if err := os.Remove(lua); err != nil {
+		t.Fatal(err)
+	}
+	if err := verify(dir, manifest); err == nil || repairable(err) {
+		t.Errorf("shared executable masked by missing Lua file: %v", err)
+	}
+	if err := install(data, dir, manifest); err == nil || repairable(err) {
+		t.Fatalf("unsafe destination accepted: %v", err)
+	}
+	if _, err := os.Lstat(lua); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("partially repaired a rejected installation: %v", err)
+	}
+}
+
+func TestReadSourceChecksIdentityAndHandle(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "archive.zip")
+	_, manifest := fixture(t)
+	// Identical content should not hide that the file itself changed.
+	if err := os.WriteFile(path, []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Windows defers looking up the Lstat file ID until SameFile, so
+	// keep both identities present while comparing them.
+	path = filepath.Join(dir, "replacement.zip")
+	if err := os.WriteFile(path, []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, problem := manifest[1].readSource(f, before)
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if problem == nil || errors.Is(problem, errIntegrity) {
+		t.Fatalf("replaced source should be rejected before hashing: %v", problem)
+	}
+	var pathErr *os.PathError
+	if _, err := manifest[1].readSource(f, before); !errors.As(err, &pathErr) {
+		t.Fatalf("lost source handle error: %v", err)
+	}
+}

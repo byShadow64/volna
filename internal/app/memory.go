@@ -90,20 +90,7 @@ func (m *NetworkMemory) read(now time.Time) networkHistory {
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxMemoryBytes {
 		return h
 	}
-	f, err := os.Open(m.Path)
-	if err != nil {
-		return h
-	}
-	opened, err := f.Stat()
-	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(fi, opened) || opened.Size() > maxMemoryBytes {
-		f.Close()
-		return h
-	}
-	b, err := io.ReadAll(io.LimitReader(f, maxMemoryBytes+1))
-	f.Close()
-	if err != nil || !strictjson.DecodeLimit(b, &h, maxMemoryBytes) || len(h.Entries) > maxNetworks {
-		return networkHistory{}
-	}
+	h = m.readVerified(fi)
 	count := len(h.Entries)
 	h.Entries = slices.DeleteFunc(h.Entries, func(rec networkRecord) bool {
 		return rec.Version != m.Version || !validDigest(rec.Key) || !validDigest(rec.Selection) ||
@@ -112,6 +99,29 @@ func (m *NetworkMemory) read(now time.Time) networkHistory {
 	})
 	if len(h.Entries) < count {
 		_ = m.store(h)
+	}
+	return h
+}
+
+// Verify that the open handle still refers to the same regular file
+// inspected before opening. Replacements invalidate the whole snapshot.
+func (m *NetworkMemory) readVerified(expected os.FileInfo) networkHistory {
+	f, err := os.Open(m.Path)
+	if err != nil {
+		return networkHistory{}
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	// On Windows SameFile may resolve a path's identity lazily. Also
+	// compare metadata captured at inspection time to reject stale reads.
+	if err != nil || !opened.Mode().IsRegular() || opened.Size() != expected.Size() ||
+		!opened.ModTime().Equal(expected.ModTime()) || !os.SameFile(expected, opened) {
+		return networkHistory{}
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxMemoryBytes+1))
+	var h networkHistory
+	if err != nil || int64(len(b)) != opened.Size() || !strictjson.DecodeLimit(b, &h, maxMemoryBytes) || len(h.Entries) > maxNetworks {
+		return networkHistory{}
 	}
 	return h
 }
@@ -139,8 +149,14 @@ func (m *NetworkMemory) store(h networkHistory) error {
 	if err != nil {
 		return err
 	}
+	return m.replace(f, data)
+}
+
+// replace owns the temporary file. Publish only after Write and Close
+// both succeeded so that even a delayed write error leaves history intact.
+func (m *NetworkMemory) replace(f *os.File, data []byte) error {
 	defer os.Remove(f.Name())
-	_, err = f.Write(data)
+	_, err := f.Write(data)
 	if err = errors.Join(err, f.Close()); err != nil {
 		return err
 	}

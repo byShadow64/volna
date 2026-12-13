@@ -10,7 +10,7 @@ import (
 // A successful HTTPS exchange can still lead to an interstitial. Look only
 // for explicit notices in visible text within the bounded response prefix.
 // The legitimate pages can vary by locale, template and experiment.
-func checkPage(prefix []byte, ai bool) issue {
+func checkPage(prefix []byte, ai bool, mediaType string) issue {
 	z := html.NewTokenizer(bytes.NewReader(prefix))
 	var visible, title strings.Builder
 	var markup, hidden, inTitle bool
@@ -63,7 +63,7 @@ func checkPage(prefix []byte, ai bool) issue {
 			return issue{"blocked", "Возможно, доступ к сайту ограничен"}
 		}
 	}
-	if !markup {
+	if !markup && mediaType == "text/html" {
 		return issue{"content", "Неожиданный формат страницы"}
 	}
 	return issue{}

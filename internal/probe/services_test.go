@@ -74,11 +74,16 @@ func TestSurveyResponseEvidence(t *testing.T) {
 		{"copilot", "text/plain; charset=utf-8", "OK\n", 200, ""},
 		{"copilot", "text/plain", "No", 200, "content"},
 		{"npm", "application/json", "{}", 200, ""},
+		{"npm", "text/html", "<html>Not a registry response</html>", 200, "content"},
+		{"npm", "application/json; charset", "{}", 200, "content"},
 		{"npm", "application/json", `{"error":"unavailable"}`, 200, "content"},
 		{"npm", "application/json", "null", 200, "content"},
 		{"site:example.org", "application/json", `{"status":"public"}`, 200, ""},
 		{"site:example.org", "application/json", `{"error":"unsupported_region"}`, 200, "region"},
 		{"site:example.org", "text/plain", "OK", 200, ""},
+		{"site:example.org", "text/plain", "Доступ к сайту ограничен", 200, "blocked"},
+		{"site:example.org", "", "Network authentication required", 200, "portal"},
+		{"site:example.org", "text/plain", "Access denied", 403, "http_403"},
 		{"site:example.org", "text/html", "<title>Just a moment</title>", 200, "challenge"},
 		{"site:example.org", "text/html", "", 200, "empty"},
 		{"site:example.org", "text/html", "<title>Login</title>", 200, "login"},
@@ -159,5 +164,19 @@ func TestSurveyViaSelectedProfile(t *testing.T) {
 	report := Via(ctx, []string{"site:example.org", "discord"}, 1, proxy.Listener.Addr().String())
 	if count.Load() != 4 || report.Total != 4 || report.Passed != 0 {
 		t.Fatal(count.Load(), report)
+	}
+}
+
+func TestCustomSiteProxyPolicyAndCancellation(t *testing.T) {
+	req := httptest.NewRequest("GET", "https://example.org/", nil)
+	direct := customTransport(t.Context(), transportFor(http.ProxyURL(nil)))
+	defer direct.CloseIdleConnections()
+	if p, err := direct.Proxy(req); err != nil || p != nil {
+		t.Fatal(p, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if c, err := direct.DialContext(ctx, "tcp", "example.org:443"); c != nil || err == nil || errors.Is(err, errProxyConfig) {
+		t.Fatal("cancelled direct route", c, err)
 	}
 }

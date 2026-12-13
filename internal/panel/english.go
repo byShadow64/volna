@@ -237,6 +237,8 @@ var englishText = map[string]string{
 	"Настройте адрес PAC в отдельном профиле браузера вручную":                                                   "Set the PAC address manually in a separate browser profile.",
 	"Для отдельного окна перезапустите Волну без прав администратора":                                            "To open a separate window, restart Volna without administrator privileges.",
 	"Не удалось найти папку данных пользователя":                                                                 "Could not locate the user data folder.",
+	"Недопустимая папка настроек Волны":                                                                          "Invalid Volna settings folder.",
+	"Недопустимый файл настроек Волны":                                                                           "Invalid Volna settings file.",
 	"Не удалось создать отдельный профиль браузера":                                                              "Could not create a separate browser profile.",
 	"Не удалось открыть отдельное окно браузера":                                                                 "Could not open a separate browser window.",
 	"Edge или Chrome не найдены в Program Files. Настройте PAC вручную":                                          "Neither Edge nor Chrome was found in Program Files. Set up PAC manually.",

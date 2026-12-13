@@ -1,6 +1,7 @@
 package probe
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"io"
@@ -171,6 +172,7 @@ func TestAIRedirectAllowlist(t *testing.T) {
 		{"http://accounts.google.com/ServiceLogin", "http_302", "http_302"},
 		{"https://accounts.google.com/other?next=/ServiceLogin", "http_302", "http_302"},
 		{"/sign-in?next=private", "login", "login"},
+		{"/auth/unsupported-country?state=private", "region", "region"},
 		{"/auth/error?error=unsupported_country&state=private", "region", "region"},
 		{"https://other.invalid/auth/error?error=unsupported_country", "http_302", "http_302"},
 	} {
@@ -241,5 +243,37 @@ func TestAIDenialReadIsBounded(t *testing.T) {
 	})}
 	if got := check(t.Context(), client, targets[6]); got.code != "http_403" || size-body.Len() != 512 {
 		t.Fatalf("read %d bytes, issue %v", size-body.Len(), got)
+	}
+}
+
+func TestPartialSuccessDistinguishesServicePolicyFromConnectionLoss(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		text   string
+		policy bool
+	}{
+		"login":     {401, "", true},
+		"challenge": {403, "<title>Just a moment</title>", true},
+		"region":    {403, "<title>Unsupported country</title>", true},
+		"timeout":   {0, "", false},
+		"complete":  {200, "<title>Home</title>", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			client := probeClient(roundTrip(func(*http.Request) (*http.Response, error) {
+				calls++
+				if calls != 1 {
+					return response(200, "text/html", "<title>Home</title>"), nil
+				}
+				if tc.status == 0 {
+					return nil, context.DeadlineExceeded
+				}
+				return response(tc.status, "text/html", tc.text), nil
+			}))
+			got, _ := measure(t.Context(), client, targets[4], 3)
+			if !got.OK || got.Problem != "" || got.Attempts != 3 || got.PolicyInterrupted != tc.policy {
+				t.Fatalf("wrong repair signal: %+v", got)
+			}
+		})
 	}
 }

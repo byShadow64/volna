@@ -1,6 +1,7 @@
 package dnsroute
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -227,4 +228,97 @@ func TestListenFailureDetailLimit(t *testing.T) {
 	if len(msg) > len(errListen.Error())+3+192 || !strings.HasSuffix(msg, "...)") || !strings.Contains(msg, "UDP6 PID 1000000000") {
 		t.Fatalf("unbounded diagnostic: %s", msg)
 	}
+}
+
+func TestTruncatedAndInvalidTCPFrames(t *testing.T) {
+	response := wire(t, dns.Message{Header: dns.Header{Response: true}})
+	for name, frame := range map[string][]byte{
+		"short length": {0, 11}, "oversized": {0x10, 1}, "partial body": {0, 12, 1, 2},
+		"response instead of request": append([]byte{0, 12}, response...),
+		"client gone during write":    append([]byte{0, 12}, make([]byte, 12)...),
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, peer := net.Pipe()
+			defer peer.Close()
+			s := &Server{ctx: t.Context()}
+			done := make(chan struct{})
+			go func() { defer close(done); s.stream(c) }()
+			peer.SetDeadline(time.Now().Add(time.Second))
+			if _, err := peer.Write(frame); err != nil {
+				t.Fatal(err)
+			}
+			if name == "partial body" || name == "client gone during write" {
+				peer.Close()
+			} else if _, err := peer.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+				t.Fatal(err)
+			}
+			select {
+			case <-done:
+			case <-time.After(time.Second):
+				t.Fatal("stream did not exit")
+			}
+		})
+	}
+}
+
+func TestShutdownClosesIdleStream(t *testing.T) {
+	c, peer := net.Pipe()
+	defer peer.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	s := &Server{ctx: ctx}
+	done := make(chan struct{})
+	go func() { defer close(done); s.stream(c) }()
+	peer.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := peer.Write([]byte{0}); err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	cancel()
+	if _, err := peer.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatal(err)
+	}
+	<-done
+}
+
+func TestBusyListenerRecovers(t *testing.T) {
+	s, err := listen(0, nil, func(string) Route { return Route{} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	addr := s.Addr().String()
+	for range cap(s.workers) {
+		s.workers <- struct{}{}
+	}
+	c, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := c.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatal("busy listener did not close the new connection", err)
+	}
+	for range cap(s.workers) {
+		<-s.workers
+	}
+	u, err := net.DialTimeout("udp", addr, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer u.Close()
+	u.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := u.Write(make([]byte, maxQuery+1)); err != nil {
+		t.Fatal(err)
+	}
+	q := question("example.org", dns.TypeA)
+	if _, err := u.Write(wire(t, q)); err != nil {
+		t.Fatal(err)
+	}
+	var message dns.Message
+	buf := make([]byte, 512)
+	if n, err := u.Read(buf); err != nil || message.Unpack(buf[:n]) != nil || message.ID != q.ID || message.RCode != dns.RCodeRefused {
+		t.Fatal(message, err)
+	}
+	checkRefused(t, "tcp4", addr)
 }

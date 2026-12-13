@@ -115,12 +115,6 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 		return "", err
 	}
 	c.progress("DNS · проверяем выбранные правила…")
-	// Browser replacements are atomic. Windows must release the old lease.
-	if r.Scope == "windows" && len(before.DNS) > 0 {
-		if err = c.stopDNS(); err != nil {
-			return "", err
-		}
-	}
 	restoreDNS := func() error {
 		c.mu.Lock()
 		closing := c.closed
@@ -137,6 +131,17 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 			return fmt.Errorf("не удалось восстановить исходный DNS: %w", err)
 		}
 		return nil
+	}
+	// Browser replacements are atomic. Windows must release the old lease.
+	if r.Scope == "windows" && len(before.DNS) > 0 {
+		if err = c.stopDNS(); err != nil {
+			return "", err
+		}
+		// Releasing Windows DNS can block in the policy service. If the
+		// user cancelled in the meantime, restore only the original lease.
+		if err = ctx.Err(); err != nil {
+			return "", errors.Join(err, restoreDNS())
+		}
 	}
 	if err = c.applyDNS(next, r.Scope); err != nil {
 		if r.Scope == "windows" && c.sys.RetryDNSCleanup != nil {

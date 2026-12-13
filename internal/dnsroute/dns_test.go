@@ -102,6 +102,8 @@ func TestRejectMalformed(t *testing.T) {
 	q := question("discord.com", dns.TypeA)
 	for _, modify := range []func(*dns.Message){
 		func(m *dns.Message) { m.ID++ },
+		func(m *dns.Message) { m.Answers = append(m.Answers, m.Answers[0]) },
+		func(m *dns.Message) { m.Answers[1].Header.Name = m.Questions[0].Name },
 		func(m *dns.Message) { m.Truncated = true },
 		func(m *dns.Message) { m.Response = false },
 		func(m *dns.Message) { m.Questions[0].Type = dns.TypeAAAA },
