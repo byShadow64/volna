@@ -8,6 +8,39 @@
         TextOptions.TextFormattingMode="Display">
   <Grid Name="SurveyRoot">
     <Grid.Resources>
+      <Style x:Key="SiteCard" TargetType="Button">
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Margin" Value="4"/>
+        <Setter Property="Template">
+          <Setter.Value>
+            <ControlTemplate TargetType="Button">
+              <Border Name="Shell" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}"
+                      BorderThickness="1" CornerRadius="11" Padding="12,9">
+                <DockPanel>
+                  <TextBlock Name="Action" Text="+" FontSize="20" DockPanel.Dock="Right" Margin="9,0,1,0"
+                             Foreground="{DynamicResource Accent}" VerticalAlignment="Center"/>
+                  <ContentPresenter VerticalAlignment="Center"/>
+                </DockPanel>
+              </Border>
+              <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                  <Setter TargetName="Shell" Property="Background" Value="{DynamicResource Soft}"/>
+                  <Setter TargetName="Shell" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                </Trigger>
+                <Trigger Property="IsKeyboardFocused" Value="True">
+                  <Setter TargetName="Shell" Property="BorderBrush" Value="{DynamicResource Ink}"/>
+                  <Setter TargetName="Shell" Property="BorderThickness" Value="2"/>
+                  <Setter TargetName="Shell" Property="Padding" Value="11,8"/>
+                </Trigger>
+                <Trigger Property="IsEnabled" Value="False">
+                  <Setter TargetName="Shell" Property="Background" Value="{DynamicResource Tint}"/>
+                  <Setter TargetName="Action" Property="Text" Value="✓"/>
+                </Trigger>
+              </ControlTemplate.Triggers>
+            </ControlTemplate>
+          </Setter.Value>
+        </Setter>
+      </Style>
       <Style x:Key="SurveyTile" TargetType="ToggleButton">
         <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
         <Setter Property="Cursor" Value="Hand"/>
@@ -79,6 +112,8 @@
         <StackPanel Grid.Row="1" Name="SearchBar" Margin="24,16,24,0">
           <DockPanel>
             <StackPanel Name="SurveyActions" DockPanel.Dock="Right" Orientation="Horizontal" Margin="8,0,0,0">
+              <Button Name="DirectoryToggle" Content="Каталог" Style="{StaticResource Tab}"
+                      Foreground="{DynamicResource Accent}" Padding="10,5" FontSize="13"/>
               <Button Name="SurveyAll" Content="Выбрать всё" Style="{StaticResource Quiet}"
                       Foreground="{DynamicResource Accent}" FontSize="13"/>
               <Button Name="SurveyNone" Content="Снять выбор" Style="{StaticResource Quiet}" FontSize="13"/>
@@ -120,7 +155,28 @@
         <ScrollViewer Grid.Row="2" Name="SurveyScroll" Margin="20,7,5,10"
                       VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
           <Grid Margin="0,0,15,0">
-            <StackPanel Name="SurveyTiles"/>
+            <StackPanel Name="SurveyPanels">
+              <StackPanel Name="SurveyTiles"/>
+              <StackPanel Name="DirectoryPanel" Visibility="Collapsed">
+                <WrapPanel Margin="4,5,4,0" VerticalAlignment="Center">
+                  <TextBlock Name="DirectorySource" Margin="0,0,12,0" FontWeight="SemiBold" FontSize="13"
+                             Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
+                  <WrapPanel Name="DirectoryActions">
+                    <Button Name="DirectoryUpdate" Content="Обновить каталог" FontSize="13" MinHeight="30"
+                            Style="{StaticResource Quiet}" Foreground="{DynamicResource Accent}"/>
+                    <Button Name="DirectoryUndo" Content="Вернуть прошлый" FontSize="13" MinHeight="30"
+                            Style="{StaticResource Quiet}" Visibility="Collapsed"/>
+                    <Button Name="DirectoryReset" Content="Вернуть встроенный" FontSize="13" MinHeight="30"
+                            Style="{StaticResource Quiet}" Visibility="Collapsed"/>
+                  </WrapPanel>
+                </WrapPanel>
+                <TextBlock Name="DirectoryHint" Margin="4,5,4,6" Style="{StaticResource Small}"
+                           Text="До четырёх сайтов, включая добавленные вручную. Проверяется только указанный домен."/>
+                <TextBlock Name="DirectoryStatus" Margin="4,0,4,6" Style="{StaticResource Small}"
+                           AutomationProperties.LiveSetting="Polite" Visibility="Collapsed"/>
+                <UniformGrid Name="DirectorySites" Columns="2"/>
+              </StackPanel>
+            </StackPanel>
             <StackPanel Name="SurveyIssues" Visibility="Collapsed" Margin="4,9,4,0"/>
           </Grid>
         </ScrollViewer>

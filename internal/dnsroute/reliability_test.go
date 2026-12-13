@@ -128,8 +128,9 @@ func TestPartialFamilyErrors(t *testing.T) {
 					tc.change(m)
 				}
 			})
+			start := time.Now()
 			ips, ttl, err := lookup(t.Context(), c, "cloudflare", "discord.com")
-			if err != nil || len(ips) != 1 || ips[0].Is4() != (tc.failure == dns.TypeAAAA) || ttl != tc.want {
+			if err != nil || len(ips) != 1 || ips[0].Is4() != (tc.failure == dns.TypeAAAA) || !validLife(start, ttl, tc.want) {
 				t.Fatalf("got %v, TTL %v, %v", ips, ttl, err)
 			}
 		})

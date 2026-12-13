@@ -785,6 +785,11 @@ def verify_browser_tune(results, params, out, previous=None):
     replies = 0
     for category, item in dns.items():
         expected = 2 * dns_samples(out, category)
+        # 1.0 adds cdn.discordapp.com to both chat rounds in this scenario.
+        # The standalone DNS preview and earlier releases use fixed samples.
+        if (category == "chat" and "discord" in params["services"] and
+                tuple(map(int, out["version"].split("."))) >= (1, 0, 0)):
+            expected += 2
         if item["passed"] != expected or item["total"] != expected or item["provider"] not in PROVIDERS:
             raise RuntimeError("Unverified DNS selection after tuning")
         replies += expected

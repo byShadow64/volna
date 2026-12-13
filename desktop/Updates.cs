@@ -35,8 +35,7 @@ namespace Volna
                 if (HasPreparedUpdate) DeferUpdate();
                 else if (updateRequest != null || deferredOffer)
                 {
-                    StopUpdateCheck();
-                    UpdateState(English.T("Обновление отменено"));
+                    if (StopUpdateCheck()) UpdateState(English.T("Обновление отменено"));
                 }
                 else _ = CheckUpdates();
             });
@@ -60,7 +59,11 @@ namespace Volna
             auto.Click += (sender,args) =>
             {
                 bool enabled = auto.IsChecked == true;
-                if (!enabled) StopUpdateCheck();
+                if (!enabled && !StopUpdateCheck())
+                {
+                    auto.IsChecked = true;
+                    return;
+                }
                 bool saved = Remember(UpdatePreference, enabled);
                 UpdateState(saved ? OfferLabel() : English.T("Настройка действует до закрытия окна"));
                 if (enabled && !closing) ScheduleUpdateCheck(1);
@@ -214,8 +217,17 @@ namespace Volna
             }
         }
 
-        private void StopUpdateCheck()
+        private bool StopUpdateCheck()
         {
+            // A previous offline start can leave a pending decision on disk
+            // without a matching in-memory offer. Never report cancellation
+            // unless the scheduled installation has actually been cleared.
+            if (!closing && (deferredOffer || UpdateCache.Deferred(InstallFolder) != null) &&
+                !UpdateCache.Defer(InstallFolder, null))
+            {
+                UpdateState(English.T("Не удалось отменить установку при следующем запуске. Повторите попытку."));
+                return false;
+            }
             updateTimer.Stop();
             var active = updateRequest;
             updateRequest = null;
@@ -223,13 +235,13 @@ namespace Volna
             active?.Cancel();
             if (!closing)
             {
-                if (deferredOffer) UpdateCache.Defer(InstallFolder, null);
                 deferredOffer = false;
                 if (preparedLink != null)
                     try { preparedLink.Send(CancelDownload); } catch { }
                 ForgetInstaller();
                 ScheduleUpdateCheck(TimeSpan.FromHours(12).TotalSeconds);
             }
+            return true;
         }
 
         private async Task InstallOnExit()

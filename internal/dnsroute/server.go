@@ -198,15 +198,37 @@ func (s *Server) worker(fn func()) bool {
 	}
 }
 
+// A transient receive/accept error must not strand Windows DNS rules
+// pointing at a dead loopback server. Back off on persistent failures and
+// interrupt the wait immediately when the owner stops the listener.
+func retryListener(ctx context.Context, err error, delay *time.Duration) bool {
+	if errors.Is(err, net.ErrClosed) {
+		return false
+	}
+	next := 2 * (*delay)
+	*delay = min(time.Second, max(10*time.Millisecond, next))
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(*delay):
+		return true
+	}
+}
+
 func (s *Server) serveUDP() {
 	defer s.wg.Done()
 	// A short receive buffer would raise WSAEMSGSIZE on Windows.
 	buf := make([]byte, 65535)
+	var delay time.Duration
 	for {
 		n, addr, err := s.udp.ReadFromUDPAddrPort(buf)
 		if err != nil {
+			if retryListener(s.ctx, err, &delay) {
+				continue
+			}
 			return
 		}
+		delay = 0
 		if !addr.Addr().IsLoopback() || n > maxQuery {
 			continue
 		}
@@ -221,11 +243,16 @@ func (s *Server) serveUDP() {
 
 func (s *Server) serveTCP() {
 	defer s.wg.Done()
+	var delay time.Duration
 	for {
 		conn, err := s.tcp.AcceptTCP()
 		if err != nil {
+			if retryListener(s.ctx, err, &delay) {
+				continue
+			}
 			return
 		}
+		delay = 0
 		if !conn.RemoteAddr().(*net.TCPAddr).IP.IsLoopback() || !s.worker(func() { s.stream(conn) }) {
 			conn.Close()
 		}

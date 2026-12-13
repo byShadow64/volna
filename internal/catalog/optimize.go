@@ -1,7 +1,9 @@
 package catalog
 
 import (
+	"cmp"
 	"context"
+	"maps"
 	"net"
 	"net/netip"
 	"slices"
@@ -11,8 +13,8 @@ import (
 )
 
 // OptimizeTotal is the number of DNS replies required for two full rounds.
-func OptimizeTotal(id string) int {
-	for _, c := range Categories {
+func OptimizeTotal(ctx context.Context, id string) int {
+	for _, c := range trialCategories(ctx) {
 		if c.ID == id {
 			return 2 * len(c.samples)
 		}
@@ -53,7 +55,11 @@ func optimizeWith(ctx context.Context, choices map[string]string, doh measuremen
 	}
 
 	baselines := make(map[string]*dnsTrial)
-	eligible := make(map[string][]Result)
+	type candidate struct {
+		result Result
+		focus  time.Duration
+	}
+	eligible := make(map[string][]candidate)
 	for i := range jobs {
 		job := &jobs[i]
 		id := job.category.ID
@@ -68,20 +74,38 @@ func optimizeWith(ctx context.Context, choices map[string]string, doh measuremen
 		if before := baselines[id]; before != nil && !job.improves(before) {
 			continue
 		}
-		eligible[id] = append(eligible[id], r)
+		eligible[id] = append(eligible[id], candidate{r, job.focusLatency(r.Ms)})
 	}
 	plan := make(Plan, len(eligible))
 	for id, results := range eligible {
 		// Preserve provider order on ties. Manual choices have no alternate.
-		slices.SortStableFunc(results, func(a, b Result) int { return a.Ms - b.Ms })
-		best := results[0]
+		slices.SortStableFunc(results, func(a, b candidate) int {
+			return cmp.Or(cmp.Compare(a.focus, b.focus), cmp.Compare(a.result.Ms, b.result.Ms))
+		})
+		// When the known primary and backup both pass every fresh check,
+		// a tiny timing reversal shouldn't swap a healthy pair and trigger
+		// a new search. Require the same meaningful gain as for system DNS.
+		if old := priorDNS(ctx)[id]; len(results) == 2 && old.Provider == results[1].result.Provider &&
+			old.Backup == results[0].result.Provider && !latencyWin(results[1].focus, results[0].focus) {
+			results[0], results[1] = results[1], results[0]
+		}
+		best := results[0].result
 		if len(results) > 1 {
-			best.Backup = results[1].Provider
+			best.Backup = results[1].result.Provider
 		}
 		plan[id] = best
 	}
-	if prior := priorDNS(ctx); !plan.retains(prior, choices) {
-		return optimizeWith(context.WithValue(ctx, priorPlanKey{}, Plan(nil)), choices, doh, resolve)
+	if retry := plan.recheck(priorDNS(ctx), choices); len(retry) > 0 {
+		// A stale hint in one category cannot invalidate other categories'
+		// fresh results or cause manual selections to be queried twice.
+		full, err := optimizeWith(context.WithValue(ctx, priorPlanKey{}, Plan(nil)), retry, doh, resolve)
+		if err != nil {
+			return nil, err
+		}
+		for id := range retry {
+			delete(plan, id)
+		}
+		maps.Copy(plan, full)
 	}
 	return plan, nil
 }
@@ -112,19 +136,17 @@ func (job *dnsTrial) improves(before *dnsTrial) bool {
 			return false
 		}
 	}
-	for _, a := range before.answers {
-		if !a.ok {
-			return true
-		}
-	}
-	for round := range 2 {
-		// Rounding each endpoint for display can move a measurement
-		// across either threshold in both directions.
-		old, _ := sampleMedian(before.round(round))
-		current, _ := sampleMedian(job.round(round))
-		if old-current < 20*time.Millisecond || 4*(old-current) < old {
-			return false
-		}
-	}
-	return true
+	return !allPassed(before.answers) || job.faster(*before, 0) && job.faster(*before, 1)
+}
+
+// Rounding each endpoint for display can move a measurement across either
+// threshold. The initial screening and final decision use exact timings.
+func (job dnsTrial) faster(before dnsTrial, round int) bool {
+	old, _ := sampleMedian(before.round(round))
+	current, _ := sampleMedian(job.round(round))
+	return latencyWin(old, current)
+}
+
+func latencyWin(old, current time.Duration) bool {
+	return old-current >= 20*time.Millisecond && 4*(old-current) >= old
 }

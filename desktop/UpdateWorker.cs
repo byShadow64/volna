@@ -205,12 +205,12 @@ namespace Volna
                 using (var link = PrepareAsUser(key, deadline.Token, false).GetAwaiter().GetResult())
                 {
                     // Consume the user's decision before changing any files.
-                    if (!UpdateCache.Defer(InstallFolder, null)) return false;
+                    if (!UpdateCache.ConsumeDeferred(InstallFolder, key)) return false;
                     link.Send(tray ? ConfirmTray : ConfirmStop);
                     if (link.Receive(45000) == Restarted) return true;
                 }
             }
-            catch (ReleaseFeed.VerificationFailure) { UpdateCache.Defer(InstallFolder, null); }
+            catch (ReleaseFeed.VerificationFailure) { UpdateCache.ConsumeDeferred(InstallFolder, key); }
             catch { }
             return false;
         }

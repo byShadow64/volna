@@ -58,7 +58,7 @@ func fixture(t *testing.T) toolchain {
 		}
 		writeFixture(t, cmd, "")
 	}
-	for _, f := range []string{"desktop/volna.manifest", "desktop/Source.cs", "desktop/Window.xaml", "desktop/byShadow64.jpg", "cmd/volna/winres/volna.png", "THIRD_PARTY.md", "licenses/go.txt", "licenses/winws2-notices.txt", "licenses/zapret2.txt", "CHANGELOG.md", "SECURITY.md", "CONTRIBUTING.md", "docs/panel.png", "docs/dns.png", "docs/dark.png", "docs/volna.svg", "docs/ARCHITECTURE.md"} {
+	for _, f := range []string{"catalog/services.tsv", "desktop/Playback.html", "desktop/volna.manifest", "desktop/Source.cs", "desktop/Window.xaml", "desktop/byShadow64.jpg", "cmd/volna/winres/volna.png", "THIRD_PARTY.md", "licenses/go.txt", "licenses/winws2-notices.txt", "licenses/zapret2.txt", "CHANGELOG.md", "SECURITY.md", "CONTRIBUTING.md", "docs/panel.png", "docs/dns.png", "docs/dark.png", "docs/volna.svg", "docs/ARCHITECTURE.md"} {
 		writeFixture(t, f, "data\r\n")
 	}
 	writeFixture(t, "README.md", "[Go](cmd/volna)\r\n")
@@ -134,7 +134,7 @@ func fixture(t *testing.T) toolchain {
 					if string(readFixture(t, filepath.Join(cmd.Dir, "Volna.Setup.exe"))) != "installer" {
 						t.Fatal("installer must be built first")
 					}
-					for _, v := range []string{"-out:" + exeName, "Source.cs", "-resource:Window.xaml,Window.xaml", "-resource:Volna.Setup.exe,Volna.Setup.exe", "-resource:byShadow64.jpg,byShadow64.jpg"} {
+					for _, v := range []string{"-out:" + exeName, "Source.cs", "-resource:Window.xaml,Window.xaml", "-resource:directory.tsv,directory.tsv", "-resource:Playback.html,Playback.html", "-resource:Volna.Setup.exe,Volna.Setup.exe", "-resource:byShadow64.jpg,byShadow64.jpg"} {
 						if !slices.Contains(args, v) {
 							t.Fatalf("missing desktop argument %s", v)
 						}
@@ -273,7 +273,7 @@ func TestBuildFailClosed(t *testing.T) {
 			}
 		})
 	}
-	for _, missing := range []string{"desktop/volna.manifest", "desktop/byShadow64.jpg", "cmd/volna/winres/volna.png", "SECURITY.md"} {
+	for _, missing := range []string{"catalog/services.tsv", "desktop/Playback.html", "desktop/volna.manifest", "desktop/byShadow64.jpg", "cmd/volna/winres/volna.png", "SECURITY.md"} {
 		t.Run(missing, func(t *testing.T) {
 			tools := fixture(t)
 			if err := os.Remove(missing); err != nil {
@@ -311,7 +311,7 @@ func TestBuildFailClosed(t *testing.T) {
 }
 
 func TestBuildRejectsBlockedPaths(t *testing.T) {
-	for _, name := range []string{"dist/app", "dist/" + coreName, "dist/" + zipName, "desktop/Source.cs", "BuildInfo.g.cs", "Window.xaml", "byShadow64.jpg", "windows-amd64.zip"} {
+	for _, name := range []string{"dist/app", "dist/" + coreName, "dist/" + zipName, "desktop/Source.cs", "BuildInfo.g.cs", "Window.xaml", "byShadow64.jpg", "directory.tsv", "Playback.html", "windows-amd64.zip"} {
 		t.Run(name, func(t *testing.T) {
 			tools := fixture(t)
 			switch name {

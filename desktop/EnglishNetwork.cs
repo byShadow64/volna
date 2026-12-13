@@ -8,7 +8,6 @@ namespace Volna
             map["Нет замера"] = "Not tested";
             map["Последняя проверка в "] = "Last checked at ";
             map[" и "] = " and ";
-            map["HTTPS в "] = "HTTPS at ";
             map["Прокси "] = "Proxy ";
             map["Ошибка ответа"] = "Invalid response";
             map["Ошибка TLS"] = "TLS error";
@@ -86,7 +85,7 @@ namespace Volna
             map["Порт 53"] = "Port 53";
             map["Для DNS в Windows нужны свободные TCP и UDP на одном локальном адресе. Если порт недоступен, найдите указанный PID на вкладке «Подробности» в диспетчере задач. Для отдельного окна выберите «DNS по категориям» → «Браузер» → «Авто для всех» → «Проверить и применить»."] = "Windows DNS needs both TCP and UDP on the same local address. If the port is unavailable, look up the reported PID in Task Manager under Details. For a separate window, choose DNS by category → Browser → Auto for all → Check and apply.";
             map["DNS по категориям"] = "DNS by category";
-            map["Выберите браузер или Windows и укажите нужные категории. В режиме «Авто» Волна сравнивает девять провайдеров. На вкладке DNS проверка идёт в один раунд — на каждом сервере Волна проверяет 5 имён для ИИ и по 2 для остальных выбранных категорий. При полной автонастройке Волна также сравнивает их с системным DNS и проводит два раунда — 10 проверок для ИИ и по 4 для других категорий на каждом сервере. Волна выбирает основной DNS и, если возможно, резервный. При сбое запрос может получить резервный сервер. Смена DNS не меняет ваш IP-адрес. При выборе вручную запросы получает только один оператор. Для AdGuard, Mullvad и Control D используются варианты без фильтрации. Для Windows нужны права администратора. Чтобы отключить только DNS, нажмите «Отключить DNS Волны»."] = "Choose Browser or Windows and select your categories. In Auto mode, Volna compares nine providers. The DNS tab runs one round of checks per server, testing 5 names for AI and 2 for each other selected category. A full Auto-tune also compares the providers with system DNS and runs two rounds, for a total of 10 checks for AI and 4 for each other category per server. Volna picks a primary DNS server and, when possible, a backup. If the primary fails, the backup may receive the query. Changing DNS does not change your IP address. If you choose a provider manually, only that provider receives queries. Volna uses unfiltered DNS for AdGuard, Mullvad and Control D. Windows mode requires administrator rights. To disable DNS only, click “Turn off Volna DNS”.";
+            map["Выберите браузер или Windows и укажите нужные категории. В режиме «Авто» Волна сравнивает девять провайдеров. На вкладке DNS проверка идёт в один раунд — на каждом сервере Волна проверяет 5 имён для ИИ и по 2 для остальных выбранных категорий. При автонастройке Волна добавляет адреса выбранных сервисов, сравнивает ответы с системным DNS и подтверждает выбор во втором раунде. Ваши собственные сайты в подборе DNS не участвуют. Волна выбирает основной DNS и, если возможно, резервный. При сбое запрос может получить резервный сервер. Смена DNS не меняет ваш IP-адрес. При выборе вручную запросы получает только один оператор. Для AdGuard, Mullvad и Control D используются варианты без фильтрации. Для Windows нужны права администратора. Чтобы отключить только DNS, нажмите «Отключить DNS Волны»."] = "Choose Browser or Windows and select your categories. In Auto mode, Volna compares nine providers. The DNS tab runs one round of checks per server, testing 5 names for AI and 2 for each other selected category. Auto-tune adds the selected services, compares results with system DNS and confirms the selection in a second round. Custom sites are excluded from DNS selection. Volna picks a primary DNS server and, when possible, a backup. If the primary fails, the backup may receive the query. Changing DNS does not change your IP address. If you choose a provider manually, only that provider receives queries. Volna uses unfiltered DNS for AdGuard, Mullvad and Control D. Windows mode requires administrator rights. To disable DNS only, click “Turn off Volna DNS”.";
             map["Пинг DNS"] = "Test DNS";
             map["В разделе DNS нажмите «Пинг DNS». Волна отправит каждому серверу три запроса для example.com и покажет число успешных ответов и медиану задержки. Профиль и правила DNS не изменятся."] = "Click “Test DNS” on the DNS tab. Volna looks up example.com three times on each server and shows the number of successful responses and median latency. Your profile and DNS rules stay unchanged.";
             map["Проверка соединения"] = "Connection check";
@@ -100,11 +99,11 @@ namespace Volna
             map["Контрольный замер выполнен до смены сети"] = "Baseline recorded before the network changed";
             map["Контрольный замер   ·   "] = "Baseline   ·   ";
             map["Контрольный замер выполнен для других сервисов"] = "Baseline recorded for different services";
-            map["Доступность по HTTPS. Видео и голосовая связь проверяются отдельно."] = "HTTPS availability. Check video and voice separately.";
+            map["Доступность узлов. Видео и голосовая связь проверяются отдельно."] = "Endpoint availability. Check video and voice separately.";
             map[" из "] = " of ";
             map[" мс"] = " ms";
             map["— мс"] = "— ms";
-            map["Последняя проверка HTTPS   ·   "] = "Last HTTPS check   ·   ";
+            map["Последняя проверка   ·   "] = "Last check   ·   ";
             map["Раскройте строку для просмотра ответов и времени каждого адреса."] = "Expand a row to see each address’s response and timing.";
             map["Нет стабильного ответа. Проверьте подключение и DNS."] = "No consistent response. Check your connection and DNS.";
             map["Профили не дали устойчивого преимущества."] = "No profile showed a consistent improvement.";
@@ -123,7 +122,7 @@ namespace Volna
             map["Только профили подключения"] = "Connection profiles only";
             map["Все категории"] = "All categories";
             map["Категории · "] = "Categories · ";
-            map["В режиме «Авто» Волна сравнит системный DNS и девять провайдеров. Для ИИ проверяются пять имён в два раунда (10 проверок на сервер), для остальных выбранных категорий — по два имени. "] = "In Auto mode, Volna compares system DNS with nine providers. It tests five names for AI over two rounds (10 checks per server) and two names per other selected category. ";
+            map["В режиме «Авто» Волна сравнит системный DNS и провайдеров на адресах выбранных сервисов и контрольных сайтах каждой категории. Победитель должен пройти два раунда. "] = "In Auto mode, Volna compares system DNS and providers using the selected services and reference sites in each category. A provider must pass both rounds. ";
             map["Изменить выбор можно на вкладке «DNS по категориям». Действующие правила сохранятся."] = "Change your selection on the DNS by category tab. Active rules stay in place.";
             map["Автовыбор DNS   ·   "] = "Automatic DNS selection   ·   ";
             map["Показать домены"] = "Show domains";

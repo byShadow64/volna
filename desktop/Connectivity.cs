@@ -58,6 +58,8 @@ namespace Volna
             int current = Volatile.Read(ref addressVersion);
             if (current == networkVersion) return false;
             networkVersion = current;
+            ClearMedia();
+            qualityHistory.Clear();
             firstFailures.Clear();
             ScheduleHealth(12);
             lastCheck = null;
@@ -71,6 +73,9 @@ namespace Volna
         private void BeginObservation(string action)
         {
             SyncNetwork();
+            if (action == "stop") qualityHistory.Clear();
+            if (action == "start" || action == "stop" || action == "tune" || action == "compare" ||
+                action == "dns" || action == "dns-off") ClearMedia();
             if (action == "cancel")
             {
                 observationCancelled = true;
@@ -175,6 +180,7 @@ namespace Volna
                 lastCheck = restored ? null : reports.LastOrDefault(m => m.profile == (state.active?.profile ?? "direct"));
                 if (lastCheck == null) return action == "tune" && (state.autoManaged || state.active != null);
                 checkedAt = DateTime.Now.ToString("HH:mm:ss");
+                RecordQuality();
             }
             return false;
         }
@@ -224,6 +230,9 @@ namespace Volna
                     advice.Add(label + " · " + group.Key);
                 }
             }
+            if (report != null && state.slowChecks > 0 && health.IsEnabled &&
+                health.Interval == TimeSpan.FromSeconds(15) && CanRepair())
+                advice.Add(English.T("Задержка выросла. Волна повторит замер."));
             // Explain explicit policy refusals before suggesting another check.
             var box = Get<Border>("AdviceBox");
             Grid.SetRow(box, region ? 0 : 2);
@@ -231,7 +240,7 @@ namespace Volna
             Text("Advice", String.Join(Environment.NewLine, advice));
             Show("AdviceBox", advice.Count > 0);
             if (state.measurements?.Length == 1 && !Busy && report != null)
-                Text("Caption", English.T("HTTPS в ") + checkedAt + "   ·   " + NameOf(profile));
+                Text("Caption", English.T("Последняя проверка в ") + checkedAt + "   ·   " + NameOf(profile));
         }
 
         internal static string ShortProblem(Result result)

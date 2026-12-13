@@ -338,7 +338,7 @@ func TestCancelledDNSChecks(t *testing.T) {
 	if _, ok := measure(ctx, "quad9", "example.org"); ok {
 		t.Fatal("cancelled lookup counted as successful")
 	}
-	if n := OptimizeTotal("unknown"); n != 0 {
+	if n := OptimizeTotal(t.Context(), "unknown"); n != 0 {
 		t.Fatal("unknown category scheduled DNS requests", n)
 	}
 }

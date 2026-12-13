@@ -31,9 +31,10 @@ function Test-ReleaseFeed([Reflection.Assembly]$Assembly) {
         return $parse.Invoke($null, (,$data))
     }
 
-    if (!$newer.Invoke($null, @('0.2.9','0.2.10')) -or $newer.Invoke($null, @('1.0.0','0.9.9')) -or
+    if (!$newer.Invoke($null, @('0.2.9','0.2.10')) -or !$newer.Invoke($null, @('0.3.1','1.0.0')) -or
+        $newer.Invoke($null, @('1.0.0','0.9.9')) -or $newer.Invoke($null, @('1.0.0','0.3.1')) -or
         $newer.Invoke($null, @($version,$version))) { throw 'Incorrect release ordering' }
-    foreach ($bad in '1.0.0-rc','10.00.1','2.1','1.2.3.4','v1.2.3') {
+    foreach ($bad in '1.0.0-rc','10.00.1','2.1','1.2.3.4','v1.2.3','65535.0.0','1.65535.0','1.0.65535') {
         Assert-FeedRejected "version $bad" { $newer.Invoke($null, @('0.0.1',$bad)) }
     }
     $cdn = 'release-assets.githubusercontent.com'
@@ -92,6 +93,49 @@ function Test-ReleaseFeed([Reflection.Assembly]$Assembly) {
     $coreHash = (Get-FileHash -LiteralPath (Join-Path $root 'app/Volna.Core.exe') -Algorithm SHA256).Hash
     if ($payload.Version -ne $version -or (Get-BytesHash $payload.Desktop) -ne $desktopHash -or
         (Get-BytesHash $payload.Core) -ne $coreHash) { throw 'Incorrect extracted update' }
+
+    # All API digests and manifest entries agree. A mislabeled or mixed
+    # package must still fail before the desktop offers to stop the profile.
+    $wrongVersion = '42.0.0'
+    $wrongName = "Volna-$wrongVersion-windows-amd64.zip"
+    $badSums = [Text.Encoding]::UTF8.GetBytes([Text.Encoding]::UTF8.GetString($sums).Replace($name,$wrongName))
+    $wrong = $meta.Clone()
+    $wrong.assets = @($meta.assets[0].Clone(),$meta.assets[1].Clone())
+    $wrong.tag_name = "v$wrongVersion"
+    $wrong.html_url = "$web/tag/v$wrongVersion"
+    $wrong.assets[0].name = $wrongName
+    $wrong.assets[0].browser_download_url = "$web/download/v$wrongVersion/$wrongName"
+    $wrong.assets[1].browser_download_url = "$web/download/v$wrongVersion/SHA256SUMS.txt"
+    $wrong.assets[1].size = $badSums.Length
+    $wrong.assets[1].digest = 'sha256:' + (Get-BytesHash $badSums)
+    $badRelease = Read-Fixture $wrong
+    Assert-FeedRejected 'wrong image version' { $verify.Invoke($null, @($badRelease,$badSums,$archive,$token)) }
+
+    $stream = [IO.MemoryStream]::new()
+    try {
+        $stream.Write($archive,0,$archive.Length)
+        $stream.Position = 0
+        $zip = [IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Update,$true)
+        try {
+            $coreEntry = $zip.GetEntry('app/Volna.Core.exe').Open()
+            try {
+                $changedCore = [byte[]]$payload.Core.Clone()
+                $changedCore[-1] = $changedCore[-1] -bxor 1
+                $coreEntry.Write($changedCore,0,$changedCore.Length)
+            } finally { $coreEntry.Dispose() }
+        } finally { $zip.Dispose() }
+        $mixed = $stream.ToArray()
+    } finally { $stream.Dispose() }
+    $manifest = [Text.Encoding]::UTF8.GetString($sums).Replace($coreHash.ToLowerInvariant(), (Get-BytesHash $changedCore))
+    $badSums = [Text.Encoding]::UTF8.GetBytes($manifest.Replace((Get-BytesHash $archive),(Get-BytesHash $mixed)))
+    $wrong = $meta.Clone()
+    $wrong.assets = @($meta.assets[0].Clone(),$meta.assets[1].Clone())
+    $wrong.assets[0].size = $mixed.Length
+    $wrong.assets[0].digest = 'sha256:' + (Get-BytesHash $mixed)
+    $wrong.assets[1].digest = 'sha256:' + (Get-BytesHash $badSums)
+    $badRelease = Read-Fixture $wrong
+    Assert-FeedRejected 'mixed build' { $verify.Invoke($null, @($badRelease,$badSums,$mixed,$token)) }
+    Write-Host 'Major-version ordering, mislabeled desktop and mismatched core verified before shutdown.'
 
     foreach ($field in 'draft','prerelease') {
         $meta[$field] = $true

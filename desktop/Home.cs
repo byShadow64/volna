@@ -216,6 +216,7 @@ namespace Volna
 
         private void RenderHome()
         {
+            RenderQuality();
             var selected = Selected();
             var report = ResultsVisible(selected) ? lastCheck : null;
             var ids = state.active?.services ?? (state.autoManaged ? state.autoServices : null) ?? selected;

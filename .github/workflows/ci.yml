@@ -113,6 +113,8 @@ jobs:
           go run ./scripts/build.go
           python3 -I scripts/check_package.py --compare-build
           python3 -B scripts/test_package.py
+          python3 -B scripts/test_directory.py
+          node --test scripts/test-playback.mjs
           echo "manifest=$(sha256sum dist/SHA256SUMS.txt | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Stage this exact archive for Windows tests and release
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -145,6 +147,13 @@ jobs:
           VOLNA_TEST_LOCAL_PROFILE: '1'
           VOLNA_RECORD_WAVES: '1'
         run: ./scripts/check-desktop.ps1
+      - name: Upgrade a real 0.3.1 install with the candidate before release
+        if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.repository == 'byShadow64/volna'
+        shell: powershell
+        timeout-minutes: 3
+        env:
+          MANIFEST: ${{ needs.package.outputs.manifest }}
+        run: ./scripts/check-upgrade-candidate.ps1
       - name: Check the packaged core with standard Windows permissions
         shell: powershell
         run: ./scripts/check-standard-user.ps1
@@ -165,6 +174,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -177,6 +188,14 @@ jobs:
         env:
           MANIFEST: ${{ needs.package.outputs.manifest }}
         run: python3 -I scripts/check_package.py --tag "$GITHUB_REF_NAME" --manifest-sha256 "$MANIFEST"
+      - name: Attest the exact tested ZIP and checksum manifest
+        if: github.repository == 'byShadow64/volna'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/Volna-*-windows-amd64.zip
+            dist/SHA256SUMS.txt
+          create-storage-record: false
       - name: Publish Windows archive and checksums
         env:
           GH_TOKEN: ${{ github.token }}

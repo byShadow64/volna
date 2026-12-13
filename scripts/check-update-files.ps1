@@ -207,6 +207,45 @@ function Test-UpdateFiles([Reflection.Assembly]$Assembly) {
                 [IO.File]::ReadAllText($cache) -ne 'foreign cache') { throw 'A foreign cache was trusted or replaced.' }
         } finally { [IO.File]::Delete($cache) }
 
+        # A foreign or locked cache is never a reason to discard a verified
+        # in-memory package. Retain the file and retry from GitHub next time.
+        $cacheType = $Assembly.GetType('Volna.UpdateCache', $true)
+        $saveCache = $cacheType.GetMethod('Save', $hidden)
+        $lockedCache = [IO.File]::Open($cache, 'CreateNew', 'ReadWrite', 'None')
+        try {
+            $saveCache.Invoke($null, @($root.PSObject.BaseObject, $binding, $data, $data))
+        } finally { $lockedCache.Dispose() }
+        try {
+            $saveCache.Invoke($null, @($root.PSObject.BaseObject, $binding, $data, $data))
+            if ([IO.FileInfo]::new($cache).Length -ne 0) { throw 'A truncated cache was replaced.' }
+        } finally { [IO.File]::Delete($cache) }
+
+        # A separate randomly named install must be able to cancel or
+        # supersede Later while another process checks the release.
+        $defer = $cacheType.GetMethod('Defer')
+        $pending = $cacheType.GetMethod('Deferred')
+        $consume = $cacheType.GetMethod('ConsumeDeferred')
+        $testRoot = $root.PSObject.BaseObject
+        $second = 'b' * 64
+        try {
+            if (!$defer.Invoke($null, @($testRoot, $binding)) -or
+                $pending.Invoke($null, @($testRoot)) -cne $binding -or
+                !$defer.Invoke($null, @($testRoot, $null)) -or
+                $consume.Invoke($null, @($testRoot, $binding))) {
+                throw 'A cancelled deferred installation could still proceed.'
+            }
+            if (!$defer.Invoke($null, @($testRoot, $binding)) -or
+                !$defer.Invoke($null, @($testRoot, $second)) -or
+                $consume.Invoke($null, @($testRoot, $binding)) -or
+                $pending.Invoke($null, @($testRoot)) -cne $second -or
+                !$consume.Invoke($null, @($testRoot, $second)) -or
+                $consume.Invoke($null, @($testRoot, $second)) -or
+                $null -ne $pending.Invoke($null, @($testRoot))) {
+                throw 'Deferred consent was not bound to a single use of the exact offer.'
+            }
+        } finally { $null = $defer.Invoke($null, @($testRoot, $null)) }
+        Write-Host 'Cancelled, superseded and already-consumed deferred installs rejected.'
+
         $setup = Join-Path $appDir 'Volna.Setup.exe'
         $journal = Join-Path $root '.volna-update.transaction'
         $ensure = $type.GetMethod('EnsureSetup', $hidden)
@@ -230,13 +269,17 @@ function Test-UpdateFiles([Reflection.Assembly]$Assembly) {
 
         # Simulate a child failing before or after provisioning its installer.
         # The locked case leaves a journal for a subsequent ordinary launch.
-        $scenario = @{ Step = ''; Entered = $false; Lock = $null }
+        $scenario = @{ Step = ''; Entered = $false; Lock = $null; CoreBackup = $null }
         $confirm = [Func[string,bool]]{
             param([string]$nonce)
             $scenario.Entered = $true
             if ($scenario.Step -eq 'before') { return $false }
             $null = $finishSetup.Invoke($null, @($root.PSObject.BaseObject, $nonce, $nextSetup))
             if ($scenario.Step -eq 'locked') { $scenario.Lock = [IO.File]::OpenRead($setup) }
+            if ($scenario.Step -eq 'healthy') {
+                $scenario.CoreBackup = "$core.$nonce.bak"
+                $scenario.Lock = [IO.File]::OpenRead($scenario.CoreBackup)
+            }
             return ($scenario.Step -eq 'healthy')
         }
         foreach ($step in 'before','after','locked','healthy') {
@@ -247,6 +290,12 @@ function Test-UpdateFiles([Reflection.Assembly]$Assembly) {
                 $commit.Invoke($null, @($root.PSObject.BaseObject, $payload.PSObject.BaseObject,
                     $Assembly.GetName().Version.ToString(), (Get-ImageDigest $core), $confirm, $true))
                 $installed = $true
+                if ($step -eq 'healthy') {
+                    $cleanup.Invoke($null, @($root.PSObject.BaseObject))
+                    if (![IO.File]::Exists($marker) -or ![IO.File]::Exists($scenario.CoreBackup)) {
+                        throw 'Cleanup lost the receipt for a temporarily locked old core.'
+                    }
+                }
             } catch {
                 if ($step -eq 'healthy' -or !$scenario.Entered) { throw }
             } finally {
@@ -258,7 +307,8 @@ function Test-UpdateFiles([Reflection.Assembly]$Assembly) {
                 $null = $recover.Invoke($null, @($root.PSObject.BaseObject))
             }
             $cleanup.Invoke($null, @($root.PSObject.BaseObject))
-            if ([IO.File]::Exists($journal) -or [IO.Directory]::GetFiles($appDir).Length -ne 2 -or
+            if ([IO.File]::Exists($journal) -or [IO.File]::Exists($marker) -or
+                [IO.Directory]::GetFiles($appDir).Length -ne 2 -or
                 [IO.Directory]::GetFiles($root).Length -ne 2 -or
                 (Get-ImageDigest $exe) -ne (Get-ImageDigest $source) -or
                 (Get-ImageDigest $core) -ne (Get-ImageDigest $sourceCore)) {
@@ -269,6 +319,7 @@ function Test-UpdateFiles([Reflection.Assembly]$Assembly) {
                 throw "Unexpected installer after $step."
             }
         }
+        Write-Host 'Read-only update cache and retry after a locked old core passed.'
         if ([Diagnostics.FileVersionInfo]::GetVersionInfo($setup).FileVersion -ne $Assembly.GetName().Version.ToString()) {
             throw 'Embedded installer has the wrong version.'
         }

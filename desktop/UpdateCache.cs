@@ -28,29 +28,42 @@ namespace Volna
             try
             {
                 using (var settings = Registry.CurrentUser.OpenSubKey(Settings))
-                {
-                    var protectedValue = settings?.GetValue(TokenName(root)) as byte[];
-                    if (protectedValue == null || protectedValue.Length > 4096) return null;
-                    string key = Encoding.ASCII.GetString(ProtectedData.Unprotect(protectedValue, Binding(root), DataProtectionScope.CurrentUser));
-                    return Regex.IsMatch(key, @"\A[a-f0-9]{64}\z") ? key : null;
-                }
+                    return ReadDeferred(settings, root, TokenName(root));
             }
             catch { return null; }
         }
 
-        public static bool Defer(string root, string key)
+        private static string ReadDeferred(RegistryKey settings, string root, string name)
+        {
+            var protectedValue = settings?.GetValue(name) as byte[];
+            if (protectedValue == null || protectedValue.Length > 4096) return null;
+            string key = Encoding.ASCII.GetString(ProtectedData.Unprotect(protectedValue, Binding(root), DataProtectionScope.CurrentUser));
+            return Regex.IsMatch(key, @"\A[a-f0-9]{64}\z") ? key : null;
+        }
+
+        public static bool Defer(string root, string key) => ChangeDeferred(root, key, null);
+
+        // Another window may withdraw or replace consent while the startup
+        // worker contacts GitHub. Consume only the same, still-present offer.
+        public static bool ConsumeDeferred(string root, string expected) =>
+            !String.IsNullOrEmpty(expected) && ChangeDeferred(root, null, expected);
+
+        private static bool ChangeDeferred(string root, string key, string expected)
         {
             try
             {
                 using (var settings = Registry.CurrentUser.CreateSubKey(Settings))
                 {
-                    if (key == null) settings.DeleteValue(TokenName(root), false);
-                    else
+                    string name = TokenName(root);
+                    if (key == null)
                     {
-                        if (!Regex.IsMatch(key, @"\A[a-f0-9]{64}\z")) return false;
-                        var token = ProtectedData.Protect(Encoding.ASCII.GetBytes(key), Binding(root), DataProtectionScope.CurrentUser);
-                        settings.SetValue(TokenName(root), token, RegistryValueKind.Binary);
+                        if (expected != null && ReadDeferred(settings, root, name) != expected) return false;
+                        settings.DeleteValue(name, throwOnMissingValue: expected != null);
+                        return settings.GetValue(name) == null;
                     }
+                    if (!Regex.IsMatch(key, @"\A[a-f0-9]{64}\z")) return false;
+                    var token = ProtectedData.Protect(Encoding.ASCII.GetBytes(key), Binding(root), DataProtectionScope.CurrentUser);
+                    settings.SetValue(name, token, RegistryValueKind.Binary);
                 }
                 return true;
             }
@@ -76,7 +89,12 @@ namespace Volna
             var bytes = new byte[hashes.Length + zip.Length];
             Buffer.BlockCopy(hashes, 0, bytes, 0, hashes.Length);
             Buffer.BlockCopy(zip, 0, bytes, hashes.Length, zip.Length);
-            UpdateFiles.PutCache(root, key, bytes);
+            // A locked, truncated or unwritable cache should not invalidate
+            // an already verified in-memory update. The next launch can
+            // fetch it again. Destination and install checks remain separate.
+            try { UpdateFiles.PutCache(root, key, bytes); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException ||
+                                       ex is CryptographicException || ex is System.Security.SecurityException) { }
         }
     }
 }

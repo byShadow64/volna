@@ -11,6 +11,9 @@ REPO = "byShadow64/volna"
 BRANCH = "catalog-v1"
 TARGET = "catalog/verified.tsv"
 MARK = f"Volna {REPO} directory v1 SHA256 "
+DESKTOP = Path(__file__).resolve().parents[1] / "desktop" / "SurveyCatalog.cs"
+RESERVED = {"arpa", "example", "exe", "home", "internal", "invalid", "lan", "local",
+            "localhost", "onion", "test"}
 
 
 def github(path, body=None):
@@ -20,20 +23,53 @@ def github(path, body=None):
     return json.loads(subprocess.check_output(cmd, input=json.dumps(body).encode() if body else None))
 
 
-def revision(data):
+def built_in_services():
+    # Keep search aliases and domain ownership unambiguous in SurveyCatalog.
+    # TestDesktopDomainOwnership also cross-checks these cards with the core.
+    source = DESKTOP.read_text("utf-8")
+    cards = re.findall(r'new SurveyService\("([^"]+)", "([^"]+)", "[^"]+", "([^"]+)",\s*"([^"]+)"\)', source)
+    if not cards or len(cards) != source.count("new SurveyService("):
+        raise ValueError("Cannot verify built-in service ownership")
+    names, domains = set(), set()
+    for service, name, aliases, hosts in cards:
+        names.update(s.casefold() for s in (service, name, *aliases.split("|")))
+        domains.update(hosts.split(","))
+    return names, domains
+
+
+def revision(data, *, existing=False):
     if not (0 < len(data) <= 12288) or not data.endswith(b"\n") or b"\r" in data:
         raise ValueError("Expected bounded UTF-8 TSV with LF endings")
-    header, *rows = data.decode("utf-8").splitlines()
+    header, *rows = data[:-1].decode("utf-8").split("\n")
     if not re.fullmatch(r"volna-directory-v1\t[1-9][0-9]{0,8}", header) or not 1 <= len(rows) <= 64:
         raise ValueError("Invalid directory version or size")
+    version = int(header.split("\t")[1])
+    if existing:
+        # A previous directory entry may now be a built-in service.
+        return version
+    names, domains = built_in_services()
     seen = set()
     for row in rows:
         name, host, aliases = row.split("\t")
-        if not (name.strip() == name and name and aliases and host not in seen and len(host) <= 253 and
-                re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", host)):
-            raise ValueError("Unexpected directory entry")
+        if (name.strip() != name or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 +\-]{0,35}", name)
+                or name.casefold() in names):
+            raise ValueError("Invalid directory name")
+        names.add(name.casefold())
+        if (host in seen or len(host) > 96 or host.rsplit(".", 1)[-1] in RESERVED
+                or any(host == d or host.endswith("." + d) for d in domains)
+                or any(part.startswith("xn--") for part in host.split("."))
+                or not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", host)):
+            raise ValueError("Invalid directory host")
         seen.add(host)
-    return int(header.split("\t")[1])
+        labels = aliases.split("|")
+        if len(labels) > 6:
+            raise ValueError("Too many aliases")
+        for label in labels:
+            if (label.strip() != label or not re.fullmatch(r"[a-zа-яё0-9][a-zа-яё0-9 +\-]{0,39}", label)
+                    or label.casefold() in names):
+                raise ValueError("Invalid directory alias")
+            names.add(label.casefold())
+    return version
 
 
 def main():
@@ -52,7 +88,7 @@ def main():
     for f in files:
         if f["path"] == TARGET:
             old = base64.b64decode(github(f"contents/{TARGET}?ref={BRANCH}")["content"])
-            if old != data and revision(old) >= version:
+            if old != data and revision(old, existing=True) >= version:
                 raise ValueError("Increase the directory version before publishing changes")
             if old == data:
                 print("Identical directory already published")

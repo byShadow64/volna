@@ -1,6 +1,9 @@
 package catalog
 
-import "context"
+import (
+	"context"
+	"maps"
+)
 
 type priorPlanKey struct{}
 
@@ -11,7 +14,7 @@ func WithPreviousDNS(ctx context.Context, previous Plan) context.Context {
 	if len(previous) == 0 || previous.Validate() != nil {
 		return ctx
 	}
-	return context.WithValue(ctx, priorPlanKey{}, previous)
+	return context.WithValue(ctx, priorPlanKey{}, maps.Clone(previous))
 }
 
 func priorDNS(ctx context.Context) Plan {
@@ -19,16 +22,21 @@ func priorDNS(ctx context.Context) Plan {
 	return plan
 }
 
-func (p Plan) retains(previous Plan, choices map[string]string) bool {
-	for id, choice := range choices {
-		before := previous[id]
-		if choice != "auto" || before.Backup == "" {
+// Expand a stale pair to the full provider list for that category only.
+// A previous primary can still resolve every check yet run much slower
+// than last time. Reconsider alternatives when latency rises by both 60 ms and 25%.
+func (p Plan) recheck(previous Plan, choices map[string]string) map[string]string {
+	retry := make(map[string]string)
+	for id, before := range previous {
+		if choices[id] != "auto" || before.Backup == "" {
 			continue
 		}
 		after := p[id]
-		if after.Provider != before.Provider || after.Backup != before.Backup {
-			return false
+		delta := after.Ms - before.Ms
+		if after.Provider != before.Provider || after.Backup != before.Backup ||
+			(before.Ms > 0 && delta >= 60 && 4*delta >= before.Ms) {
+			retry[id] = "auto"
 		}
 	}
-	return true
+	return retry
 }

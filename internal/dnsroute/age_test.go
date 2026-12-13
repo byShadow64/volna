@@ -8,6 +8,12 @@ import (
 	dns "golang.org/x/net/dns/dnsmessage"
 )
 
+// On a real clock, the first answer arrived between start and now.
+// Its remaining lifetime must stay within the corresponding interval.
+func validLife(start time.Time, got, advertised time.Duration) bool {
+	return got >= max(0, advertised-time.Since(start)) && got <= advertised
+}
+
 func TestDoHAgeReducesRecordLifetimes(t *testing.T) {
 	// mock returns a CNAME with a TTL of 13 and an address with a TTL of 58.
 	for _, tc := range []struct {
@@ -35,8 +41,9 @@ func TestDoHAgeReducesRecordLifetimes(t *testing.T) {
 			if err != nil || len(reply.Answers) != 2 || reply.Answers[0].Header.TTL != tc.alias || reply.Answers[1].Header.TTL != tc.address {
 				t.Fatalf("unexpected DNS records: %v, %v", reply.Answers, err)
 			}
+			start := time.Now()
 			ips, ttl, err := lookup(t.Context(), c, "google", "discord.com")
-			if err != nil || len(ips) != 2 || ttl != time.Duration(tc.alias)*time.Second {
+			if err != nil || len(ips) != 2 || !validLife(start, ttl, time.Duration(tc.alias)*time.Second) {
 				t.Fatal(ips, ttl, err)
 			}
 		})

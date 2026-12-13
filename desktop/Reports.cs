@@ -69,7 +69,7 @@ namespace Volna
             bool compare = set.Length > 1 || state.busy == "compare" || state.busy == "tune";
             Show("Metrics", !compare);
             Show("Caption", set.Length > 0);
-            Get<Border>("Metrics").ToolTip = English.T("Доступность по HTTPS. Видео и голосовая связь проверяются отдельно.");
+            Get<Border>("Metrics").ToolTip = English.T("Доступность узлов. Видео и голосовая связь проверяются отдельно.");
             Show("Recommend", false);
             if (!compare)
             {
@@ -84,7 +84,7 @@ namespace Volna
                 else
                     foreach (var r in m.results) rows.Children.Add(ResultRow(r.host, r, height));
                 Text("Caption", m == null ? "" :
-                    English.T("Последняя проверка HTTPS   ·   ") + NameOf(m.profile));
+                    English.T("Последняя проверка   ·   ") + NameOf(m.profile));
                 return;
             }
             foreach (var report in set)

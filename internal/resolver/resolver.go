@@ -34,6 +34,7 @@ type entry struct {
 	expires      time.Time
 	refreshAfter time.Time
 	replaced     chan struct{} // closed when a cacheable answer adds a new address
+	lastUsed     uint64
 }
 
 type pending struct {
@@ -55,9 +56,11 @@ type Resolver struct {
 	secure  bool
 	proxy   func(*http.Request) (*url.URL, error)
 
-	mu      sync.Mutex
-	cache   map[string]entry
-	flights map[string]*pending
+	mu       sync.Mutex
+	cache    map[string]entry
+	flights  map[string]*pending
+	draining int // canceled lookups that have not returned yet
+	access   uint64
 }
 
 // New selects either strict Google DNS-over-HTTPS (true) or system DNS (false).
@@ -148,7 +151,13 @@ func (r *Resolver) race(ctx context.Context, host string, answer entry, canRefre
 		} else {
 			var fallback <-chan time.Time
 			if active < 2 && len(remaining) > 0 {
-				fallback = time.After(175 * time.Millisecond)
+				// Give the second attempt room to complete even when DNS
+				// consumed most of a short caller deadline.
+				delay := 175 * time.Millisecond
+				if deadline, ok := ctx.Deadline(); ok {
+					delay = max(10*time.Millisecond, min(delay, time.Until(deadline)/2))
+				}
+				fallback = time.After(delay)
 			}
 			select {
 			case <-ctx.Done():
@@ -246,6 +255,9 @@ func (r *Resolver) resolve(ctx context.Context, host string, failed []netip.Addr
 	cached, ok := r.cache[host]
 	if ok && now.Before(cached.expires) {
 		if len(failed) == 0 || &failed[0] != &cached.ips[0] {
+			r.access++
+			cached.lastUsed = r.access
+			r.cache[host] = cached
 			r.mu.Unlock()
 			return cached, !now.Before(cached.refreshAfter), nil
 		}
@@ -253,7 +265,7 @@ func (r *Resolver) resolve(ctx context.Context, host string, failed []netip.Addr
 	}
 	p := r.flights[host]
 	if p == nil {
-		if len(r.flights) >= maxLookups {
+		if len(r.flights)+r.draining >= maxLookups {
 			r.mu.Unlock()
 			return entry{}, false, errDNS
 		}
@@ -272,7 +284,10 @@ func (r *Resolver) resolve(ctx context.Context, host string, failed []netip.Addr
 		r.mu.Lock()
 		p.waiters--
 		if p.waiters == 0 && r.flights[host] == p {
+			// Don't let a new request join an abandoned lookup. Keep its
+			// admission slot until the old resolver actually exits.
 			delete(r.flights, host)
+			r.draining++
 			p.cancel()
 		}
 		r.mu.Unlock()
@@ -291,6 +306,7 @@ func (r *Resolver) fill(ctx context.Context, host string, p *pending) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.flights[host] != p {
+		r.draining--
 		return
 	}
 	delete(r.flights, host)
@@ -304,14 +320,24 @@ func (r *Resolver) fill(ctx context.Context, host string, p *pending) {
 	if ttl <= 0 {
 		return
 	}
-	if _, replacing := r.cache[host]; !replacing && len(r.cache) >= maxCache {
-		for k := range r.cache {
-			delete(r.cache, k)
-			break
-		}
-	}
 	now := time.Now()
-	cached := entry{ips: ips, expires: now.Add(min(ttl, 2*time.Minute))}
+	if _, replacing := r.cache[host]; !replacing && len(r.cache) >= maxCache {
+		// Prefer expired records, then the least recently used name.
+		// This scan runs on cache pressure only and touches at most 128 entries.
+		evict := ""
+		for name, item := range r.cache {
+			if !now.Before(item.expires) {
+				evict = name
+				break
+			}
+			if evict == "" || item.lastUsed < r.cache[evict].lastUsed {
+				evict = name
+			}
+		}
+		delete(r.cache, evict)
+	}
+	r.access++
+	cached := entry{ips: ips, expires: now.Add(min(ttl, 2*time.Minute)), lastUsed: r.access}
 	// DNS ordering can rotate on every response. Reuse the notification
 	// until a new endpoint appears, preserving the normal fallback delay.
 	cached.replaced = p.previous.replaced

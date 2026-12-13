@@ -231,7 +231,11 @@ func (r Route) lookup(ctx context.Context, c *http.Client, host string) ([]netip
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	answers := make(chan dns.Message, 2)
+	type familyResult struct {
+		dns.Message
+		received time.Time
+	}
+	answers := make(chan familyResult, 2)
 	for _, kind := range []dns.Type{dns.TypeA, dns.TypeAAAA} {
 		go func() {
 			q := dns.Message{Questions: []dns.Question{{Name: name, Type: kind, Class: dns.ClassINET}}}
@@ -239,11 +243,12 @@ func (r Route) lookup(ctx context.Context, c *http.Client, host string) ([]netip
 			if err != nil || reply.RCode != dns.RCodeSuccess {
 				reply = dns.Message{}
 			}
-			answers <- reply
+			answers <- familyResult{reply, time.Now()}
 		}()
 	}
 	var ips []netip.Addr
-	ttl := ^uint32(0)
+	var expires time.Time
+	partial := false
 	var grace <-chan time.Time
 collect:
 	for i := range 2 {
@@ -252,17 +257,22 @@ collect:
 			return nil, 0, ctx.Err()
 		case <-grace:
 			// Retry the missing family soon, without extending short TTLs.
-			ttl = min(ttl, partialTTL)
+			partial = true
 			break collect
 		case reply := <-answers:
 			// A transport failure, invalid answer or DNS error is as temporary as
 			// a timeout. Valid NOERROR/NODATA responses retain their normal TTL.
 			if !reply.Response {
-				ttl = min(ttl, partialTTL)
+				partial = true
 				continue
 			}
 			for _, a := range reply.Answers {
-				ttl = min(ttl, a.Header.TTL)
+				// The faster family's TTL already runs while we wait
+				// for the other response. Include aliases in that budget.
+				until := reply.received.Add(time.Duration(a.Header.TTL) * time.Second)
+				if expires.IsZero() || until.Before(expires) {
+					expires = until
+				}
 				switch v := a.Body.(type) {
 				case *dns.AResource:
 					ips = append(ips, netip.AddrFrom4(v.A))
@@ -285,5 +295,9 @@ collect:
 	if len(ips) == 0 {
 		return nil, 0, errDNS
 	}
-	return ips, time.Duration(ttl) * time.Second, nil
+	ttl := max(0, time.Until(expires))
+	if partial {
+		ttl = min(ttl, partialTTL*time.Second)
+	}
+	return ips, ttl, nil
 }

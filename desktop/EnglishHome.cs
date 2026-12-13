@@ -27,6 +27,9 @@ namespace Volna
             map["Выбрать сервисы"] = "Select services";
             map["Сервисы"] = "Services";
             map["Восстанавливать автопрофиль"] = "Repair the auto profile";
+            map["Повторная проверка при сбоях и устойчивом росте задержки."] = "Recheck the connection after failures or a sustained increase in latency.";
+            map["При активном микрофоне, полноэкранном режиме или большой нагрузке смена профиля откладывается."] = "Profile changes wait while the microphone is in use, an app is full-screen, or network traffic is high.";
+            map["Задержка выросла. Волна повторит замер."] = "Latency has increased. Volna will check again.";
             map["Очистить"] = "Clear";
             map["Память сетей"] = "Saved networks";
             map["Настройки последних 20 сетей хранятся на устройстве до 30 дней."] = "Settings for up to 20 networks are kept on this device for 30 days.";

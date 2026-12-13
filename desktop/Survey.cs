@@ -97,6 +97,8 @@ namespace Volna
             var groups = new List<UniformGrid>();
             var inIssues = false;
             var validating = false;
+            DirectoryView directory = null;
+            directory = new DirectoryView(dialog, draft, Add, IsPublicSite, Filter);
 
             void Message(string text, bool invalid = false)
             {
@@ -107,6 +109,7 @@ namespace Volna
 
             void Refresh()
             {
+                directory.SyncSelection();
                 int n = draft.Selected.Count;
                 Control<TextBlock>("SurveyCount").Text = English.T("Выбрано") + "  " + n;
                 bool pendingInput = !String.IsNullOrWhiteSpace(search.Text) &&
@@ -123,7 +126,7 @@ namespace Volna
                 int columns = width >= 609 ? 3 : width >= 398 ? 2 : 1;
                 foreach (var group in groups) group.Columns = columns;
                 var actions = Control<StackPanel>("SurveyActions");
-                bool narrow = dialog.ActualWidth < 655;
+                bool narrow = dialog.ActualWidth < 718;
                 DockPanel.SetDock(actions, narrow ? Dock.Top : Dock.Right);
                 actions.HorizontalAlignment = HorizontalAlignment.Right;
             }
@@ -243,6 +246,9 @@ namespace Volna
                     || s.Aliases.Any(Contains) || s.Domains.Any(Contains)).Select(s => s.Id));
                 matches.UnionWith(draft.Custom.Where(id => Contains(ServiceLabel(id))));
                 if (exact != null && tiles.ContainsKey(exact)) matches.Add(exact);
+                var suggestions = directory.Filter(query);
+                if (!empty && exact == null && matches.Count == 0 && suggestions.Length == 1)
+                    exact = suggestions[0].Id;
                 foreach (var pair in tiles) ((DockPanel)pair.Value.Parent).Visibility =
                     empty || matches.Contains(pair.Key) ? Visibility.Visible : Visibility.Collapsed;
                 foreach (var group in groups)
@@ -253,17 +259,17 @@ namespace Volna
                 add.IsEnabled = exact != null || matches.Count == 1;
                 add.Tag = exact ?? (matches.Count == 1 ? matches.First() : null);
                 add.Content = English.T(custom ? "Добавить сайт" : "Выбрать сервис");
-                if (!empty && matches.Count == 0)
-                    Message(custom ? ServiceLabel(exact) : query.Contains(".")
+                if (!empty && custom) Message(ServiceLabel(exact));
+                else if (!empty && matches.Count == 0 && suggestions.Length == 0)
+                    Message(query.Contains(".")
                         ? "Введите публичное доменное имя без логина и пароля." : "Сервис не найден. Введите адрес его сайта.");
                 else Message("");
                 scroll.ScrollToTop();
                 Refresh();
             }
 
-            async Task Add()
+            async Task Add(string id)
             {
-                var id = add.Tag as string;
                 if (validating || id == null) return;
                 if (!tiles.ContainsKey(id))
                 {
@@ -300,7 +306,9 @@ namespace Volna
                 }
                 draft.Select(id);
                 tiles[id].IsChecked = true;
-                search.Clear();
+                directory.Browsing = false;
+                if (search.Text.Length == 0) Filter();
+                else search.Clear();
                 tiles[id].Focus();
                 tiles[id].BringIntoView();
                 Refresh();
@@ -319,7 +327,7 @@ namespace Volna
             {
                 inIssues = !inIssues;
                 if (inIssues) Choices();
-                Control<StackPanel>("SearchBar").Visibility = list.Visibility =
+                Control<StackPanel>("SearchBar").Visibility = Control<StackPanel>("SurveyPanels").Visibility =
                     inIssues ? Visibility.Collapsed : Visibility.Visible;
                 issues.Visibility = inIssues ? Visibility.Visible : Visibility.Collapsed;
                 Control<TextBlock>("SurveyTitle").Text = English.T(inIssues ? "Уточните проблему" : "Что не работает?");
@@ -328,17 +336,24 @@ namespace Volna
                 Enter(inIssues ? issues : list);
                 Refresh();
             };
+            Control<Button>("DirectoryToggle").Click += (_, args) =>
+            {
+                directory.Browsing = !directory.Browsing;
+                if (search.Text.Length == 0) Filter();
+                else search.Clear();
+                search.Focus();
+            };
             search.TextChanged += (_, args) => Filter();
             search.PreviewKeyDown += async (_, args) =>
             {
                 if (args.Key != Key.Enter || String.IsNullOrWhiteSpace(search.Text)) return;
                 args.Handled = true;
-                await Add();
+                await Add(add.Tag as string);
             };
             clear.Click += (_, args) => { search.Clear(); search.Focus(); };
             all.Click += (_, args) => SelectAll(true);
             none.Click += (_, args) => SelectAll(false);
-            add.Click += async (_, args) => await Add();
+            add.Click += async (_, args) => await Add(add.Tag as string);
             submit.Click += (_, args) =>
             {
                 if (submit.IsEnabled) dialog.DialogResult = true;

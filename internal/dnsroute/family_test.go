@@ -82,7 +82,7 @@ func TestLateIPv6AndInvalidIPv4(t *testing.T) {
 		defer cancel()
 		c, _ := delayedFamily(t, dns.TypeAAAA, 1800*time.Millisecond, false)
 		ips, ttl, err := lookup(ctx, c, "quad9", "discord.com")
-		if err != nil || len(ips) != 2 || ttl != 13*time.Second {
+		if err != nil || len(ips) != 2 || ttl != 13*time.Second-1800*time.Millisecond {
 			t.Fatal("late IPv6 answer lost", ips, ttl, err)
 		}
 	})

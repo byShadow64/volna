@@ -483,8 +483,11 @@ namespace Volna
                     RemoveOwned(setupStaging, stagedSetupId);
                 }
 
-                RemoveOwned(core.Backup, core.Original);
-                if (!RemoveOwned(desktop.Backup, desktop.Original) || setupId != null)
+                // A background reader can temporarily pin either old image.
+                // Attempt both removals and retain exact IDs for retry.
+                bool coreDeleted = RemoveOwned(core.Backup, core.Original);
+                bool desktopDeleted = RemoveOwned(desktop.Backup, desktop.Original);
+                if (!coreDeleted || !desktopDeleted || setupId != null)
                     Remember(folders, nonce, desktop, core, setupId);
             }
         }
@@ -545,7 +548,7 @@ namespace Volna
         {
             try
             {
-                var text = String.Join("|", nonce, desktop.Original, desktop.Staged, core.Staged, setup ?? "");
+                var text = String.Join("|", nonce, desktop.Original, desktop.Staged, core.Staged, setup ?? "", core.Original);
                 var token = ProtectedData.Protect(Encoding.ASCII.GetBytes(text),
                     Encoding.UTF8.GetBytes(folders.Marker), DataProtectionScope.CurrentUser);
                 using (var file = new FileStream(folders.Marker, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -576,14 +579,20 @@ namespace Volna
                     var text = ProtectedData.Unprotect(token, Encoding.UTF8.GetBytes(folders.Marker), DataProtectionScope.CurrentUser);
                     var fields = Encoding.ASCII.GetString(text).Split('|');
                     Guid nonce;
-                    if ((fields.Length != 4 && fields.Length != 5) || !Guid.TryParseExact(fields[0], "N", out nonce) ||
+                    // Legacy receipts predate the setup (5) or old core (6).
+                    if (fields.Length < 4 || fields.Length > 6 || !Guid.TryParseExact(fields[0], "N", out nonce) ||
                         Id(folders.Desktop) != fields[2] || Id(folders.Core) != fields[3]) return;
                     string backup = folders.Desktop + "." + nonce.ToString("N") + ".bak";
                     if (Id(backup) != null && !RemoveOwned(backup, fields[1])) return;
-                    if (fields.Length == 5 && fields[4].Length != 0)
+                    if (fields.Length >= 5 && fields[4].Length != 0)
                     {
                         string setup = SetupPath(root) + "." + nonce.ToString("N") + ".bak";
                         if (Id(setup) != null && !RemoveOwned(setup, fields[4])) return;
+                    }
+                    if (fields.Length == 6)
+                    {
+                        string core = folders.Core + "." + nonce.ToString("N") + ".bak";
+                        if (Id(core) != null && !RemoveOwned(core, fields[5])) return;
                     }
                     RemoveOwned(folders.Marker, marker);
                 }

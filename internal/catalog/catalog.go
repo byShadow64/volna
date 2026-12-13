@@ -20,6 +20,7 @@ type Category struct {
 	Examples string   `json:"examples"`
 	Domains  []string `json:"domains"`
 	samples  []string
+	focus    int // number of selected names at the front of samples
 }
 
 // Categories assign each listed hostname and its subdomains to one group. Keep shared parent

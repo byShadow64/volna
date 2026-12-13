@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
@@ -102,6 +103,7 @@ namespace Volna
                     Notice(English.T("Настройка действует до закрытия окна."), false, false);
                 firstFailures.Clear();
                 ScheduleHealth(12);
+                if (state != null) RenderObservation();
             };
             health.Tick += (_, e) => RunHealth();
             try { SystemEvents.PowerModeChanged += PowerChanged; resumeWatcher = true; }
@@ -122,7 +124,7 @@ namespace Volna
             health.Start();
         }
 
-        private bool CanRepair() => !closing && !disconnected && state?.autoManaged == true && !Busy &&
+        private bool CanRepair() => !closing && !disconnected && state?.autoManaged == true && !Busy && !MediaBusy &&
             !surveyOpen && !decidingClose && updatePrompt?.IsVisible != true && Get<CheckBox>("AutoRepair").IsChecked == true &&
             Current?.id == managedChoice && state.autoScope == (browser ? "browser" : "windows") &&
             state.autoServices != null && new HashSet<string>(state.autoServices).SetEquals(Selected());
@@ -171,10 +173,10 @@ namespace Volna
                 return;
             }
             var failures = RepairableFailures(lastCheck);
-            if (!failures.Overlaps(firstFailures))
+            if (!failures.Overlaps(firstFailures) && state.slowChecks < 3)
             {
                 firstFailures = failures;
-                ScheduleHealth(failures.Count == 0 ? 300 : 15);
+                ScheduleHealth(failures.Count == 0 && state.slowChecks == 0 ? 300 : 15);
                 return;
             }
             firstFailures.Clear();
@@ -182,17 +184,44 @@ namespace Volna
             while (attempts.Count > 0 && now - attempts.Peek() >= TimeSpan.FromMinutes(15)) attempts.Dequeue();
             if (attempts.Count >= 2) { ScheduleHealth(300); return; }
             int ticket = generation;
-            Window.Dispatcher.InvokeAsync(() =>
+            Window.Dispatcher.InvokeAsync(() => { _ = ConsiderRepair(ticket); }, DispatcherPriority.Background);
+        }
+
+        private async Task ConsiderRepair(int ticket)
+        {
+            // Polling increments generation. Pause just the idle poll for this
+            // bounded check; user actions and network callbacks remain active.
+            if (ticket != generation || !CanRepair() || networkVersion != VolatileNetwork)
             {
-                if (ticket != generation || !CanRepair() || networkVersion != VolatileNetwork)
-                {
-                    ScheduleHealth(30);
-                    return;
-                }
-                attempts.Enqueue(DateTime.UtcNow);
-                repairing = true;
-                _ = Exchange("tune");
-            }, DispatcherPriority.Background);
+                ScheduleHealth(30);
+                return;
+            }
+            // Never reuse a previous sample that outlived its own deadline.
+            if (activityScan != null && !activityScan.IsCompleted)
+            {
+                ScheduleHealth(120);
+                return;
+            }
+            timer.Stop();
+            var scan = activityScan = Task.Run(CheckActivity);
+            bool quiet = await Task.WhenAny(scan, Task.Delay(4000)) == scan && await scan;
+            if (closing || disconnected) return;
+            if (ticket != generation)
+            {
+                // A concurrent language change owns the regular poll but
+                // does not complete an operation that rearms this timer.
+                if (!health.IsEnabled) ScheduleHealth(30);
+                return;
+            }
+            if (!quiet || !CanRepair() || networkVersion != VolatileNetwork || health.IsEnabled)
+            {
+                Schedule();
+                if (!health.IsEnabled) ScheduleHealth(quiet ? 30 : 120);
+                return;
+            }
+            attempts.Enqueue(DateTime.UtcNow);
+            repairing = true;
+            await Exchange("tune");
         }
     }
 }

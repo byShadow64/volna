@@ -12,6 +12,22 @@ namespace Volna
             map["Очистить поиск"] = "Clear search";
             map["Выбрать всё"] = "Select all";
             map["Снять выбор"] = "Clear all";
+            map["Каталог"] = "Catalog";
+            map["Встроенный каталог"] = "Built-in catalog";
+            map["Обновить каталог"] = "Update catalog";
+            map["Вернуть прошлый"] = "Previous version";
+            map["Вернуть встроенный"] = "Restore built-in";
+            map["До четырёх сайтов, включая добавленные вручную. Проверяется только указанный домен."] =
+                "Choose up to four sites including manually added ones. Only the exact domain is checked.";
+            map["Проверяем каталог на GitHub…"] = "Checking the catalog on GitHub…";
+            map["Каталог актуален."] = "The catalog is up to date.";
+            map["Каталог обновлён. Выбор сайтов сохранён."] = "Catalog updated. Your selection is unchanged.";
+            map["Каталог восстановлен. Выбор сайтов сохранён."] = "Catalog restored. Your selection is unchanged.";
+            map["Не удалось сохранить каталог."] = "Could not save the catalog.";
+            map["Часть сохранённых данных каталога не прошла проверку."] =
+                "Some saved catalog data could not be verified.";
+            map["Не удалось загрузить или проверить каталог. Сохранена текущая версия."] =
+                "Could not download or verify the catalog. Kept the current version.";
             map["Выбрано"] = "Selected";
             map["Указать симптомы"] = "Symptoms";
             map["К выбору"] = "Back to services";

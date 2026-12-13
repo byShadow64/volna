@@ -428,7 +428,42 @@ namespace Volna
                 }
             }
             Require(payload.Desktop != null && payload.Core != null);
+            CheckBuild(payload.Desktop, NumericVersion(payload.Version), expected[CoreFile]);
             return payload;
+        }
+
+        // Match the same Roslyn resource and embedded core digest as the CI
+        // package checker. Catch accidentally mixed releases before showing
+        // Install or stopping a working profile. No downloaded assembly loads.
+        // The installer still verifies the actual file version on disk.
+        private static void CheckBuild(byte[] desktop, Version version, string coreHash)
+        {
+            using (var buffer = new MemoryStream())
+            using (var writer = new BinaryWriter(buffer))
+            {
+                writer.Write(Encoding.Unicode.GetBytes("VS_VERSION_INFO\0\0"));
+                writer.Write(0xFEEF04BDu); // VS_FIXEDFILEINFO.dwSignature
+                writer.Write(0x10000u);
+                writer.Write((uint)version.Major << 16 | (uint)version.Minor);
+                writer.Write((uint)version.Build << 16);
+                Require(ContainsBytes(desktop, buffer.ToArray()));
+            }
+            Require(ContainsBytes(desktop, Encoding.Unicode.GetBytes(coreHash)));
+        }
+
+        private static bool ContainsBytes(byte[] image, byte[] marker)
+        {
+            int offset = 0, last = image.Length - marker.Length;
+            while (offset <= last)
+            {
+                offset = Array.IndexOf(image, marker[0], offset, last - offset + 1);
+                if (offset < 0) break;
+                int i = 1;
+                while (i < marker.Length && image[offset + i] == marker[i]) ++i;
+                if (i == marker.Length) return true;
+                ++offset;
+            }
+            return false;
         }
 
         private static byte[] ReadImage(ZipArchiveEntry entry, int limit, string hash, CancellationToken token)

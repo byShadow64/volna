@@ -127,6 +127,14 @@ func (h *tlsHistory) candidates(host string) []netip.Addr {
 			ips = slices.Clone(ips)
 			copy(ips[1:i+1], ips[:i])
 			ips[0] = winner.ip
+			// Moving a secondary IPv4 endpoint to the front otherwise
+			// places two IPv4 attempts ahead of every IPv6 endpoint.
+			// Restore alternation in the shifted bootstrap list.
+			for j := 1; j+1 < len(ips); j++ {
+				if ips[j].Is4() == ips[j-1].Is4() {
+					ips[j], ips[j+1] = ips[j+1], ips[j]
+				}
+			}
 		}
 	}
 	return ips
@@ -148,6 +156,7 @@ func (h *tlsHistory) connect(ctx context.Context, addr string, dial tlsConnect) 
 	// Keep all candidates under one deadline, including callers without a deadline.
 	ctx, cancel := context.WithTimeout(ctx, exchangeTimeout)
 	defer cancel()
+	deadline, _ := ctx.Deadline()
 	type result struct {
 		conn net.Conn
 		ip   netip.Addr
@@ -178,7 +187,10 @@ func (h *tlsHistory) connect(ctx context.Context, addr string, dial tlsConnect) 
 		}
 		var next <-chan time.Time
 		if len(ips) > 0 {
-			next = time.After(175 * time.Millisecond)
+			// A queued exchange can have less than one normal stagger
+			// per endpoint left. Leave the final handshake a fair share.
+			share := time.Until(deadline) / time.Duration(len(ips)+1)
+			next = time.After(max(10*time.Millisecond, min(175*time.Millisecond, share)))
 		}
 		select {
 		case <-ctx.Done():

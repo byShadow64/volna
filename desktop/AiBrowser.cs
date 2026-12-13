@@ -103,6 +103,38 @@ namespace Volna
         public static bool OpenLocal(string host, int port) => Launch(host, LocalRoute(port));
         public static bool OpenDirect(string host, string pac) => Launch(host, DirectRoute(pac));
 
+        // A sample always uses the same flags and user data directory as
+        // internal/browser. Elevated UI delegates opening to the desktop shell.
+        internal static ProcessStartInfo PlaybackCommand(string url, string pac)
+        {
+            if (!System.Text.RegularExpressions.Regex.IsMatch(url ?? "",
+                    @"\Ahttp://127\.0\.0\.1:[1-9][0-9]{3,4}/[0-9a-f]{32}/\z") ||
+                !System.Text.RegularExpressions.Regex.IsMatch(pac ?? "",
+                    @"\Ahttp://127\.0\.0\.1:[1-9][0-9]{3,4}/volna\.pac\z") ||
+                !Uri.TryCreate(pac, UriKind.Absolute, out var address) || address.Port < 1024) return null;
+            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (!LocalFolder(local)) return null;
+            foreach (bool edge in new[] { true, false })
+            foreach (var id in new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 })
+            {
+                var root = Environment.GetFolderPath(id);
+                if (!LocalFolder(root)) continue;
+                var exe = Path.Combine(root, edge ? @"Microsoft\Edge\Application\msedge.exe" : @"Google\Chrome\Application\chrome.exe");
+                string folder = Path.GetDirectoryName(exe);
+                if (!File.Exists(exe) || !PlainDirectory(new DirectoryInfo(folder), false) ||
+                    (File.GetAttributes(exe) & FileAttributes.ReparsePoint) != 0) continue;
+                var profile = Path.Combine(local, "Volna", "Browser", edge ? "Edge" : "Chrome");
+                // Do not create user data directories as an elevated process.
+                if (!PlainDirectory(new DirectoryInfo(profile), StandardUser())) return null;
+                return new ProcessStartInfo(exe) {
+                    UseShellExecute = false, WorkingDirectory = folder,
+                    Arguments = "--user-data-dir=\"" + profile + "\" --proxy-pac-url=" + pac +
+                        " --disable-quic --no-first-run --no-default-browser-check --disable-background-mode --new-window " + url
+                };
+            }
+            return null;
+        }
+
         private static bool Launch(string host, Route route)
         {
             if (route == null) return false;

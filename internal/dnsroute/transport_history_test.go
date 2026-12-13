@@ -86,14 +86,14 @@ func TestTLSPreferenceFailuresAndCancellation(t *testing.T) {
 	if err := dial(ips[2], false); err != nil || !slices.Equal(calls, ips[:3]) {
 		t.Fatal(err, calls)
 	}
-	order := []netip.Addr{ips[2], ips[0], ips[1], ips[3]}
+	order := []netip.Addr{ips[2], ips[1], ips[0], ips[3]}
 	if err := dial(netip.Addr{}, false); !errors.Is(err, errDNS) || !slices.Equal(calls, order) {
 		t.Fatal(err, calls)
 	}
 	if err := dial(ips[0], true); !errors.Is(err, context.Canceled) || !slices.Equal(h.candidates(host), order) {
 		t.Fatal(err, h.candidates(host))
 	}
-	if err := dial(ips[0], false); err != nil || !slices.Equal(calls, order[:2]) || !slices.Equal(h.candidates(host), ips) {
+	if err := dial(ips[0], false); err != nil || !slices.Equal(calls, order[:3]) || !slices.Equal(h.candidates(host), ips) {
 		t.Fatal(err, calls, h.candidates(host))
 	}
 }

@@ -186,6 +186,17 @@ function Test-Health([object]$Desktop) {
 
     Test-NetworkKey $type
     Test-RestartChoice $Desktop
+    $gate = $type.GetMethod('SafeToInterrupt', $static)
+    if (!$gate.Invoke($null, @(5,$false,523000.0,130000.0))) {
+        throw 'A quiet connection was treated as busy.'
+    }
+    foreach ($data in @(
+        @(2,$false,0.0,0.0), @(3,$false,0.0,0.0), @(4,$false,0.0,0.0),
+        @(5,$true,0.0,0.0), @(5,$false,524288.0,0.0), @(5,$false,0.0,131072.0),
+        @(5,$false,[double]::NaN,0.0), @(5,$false,0.0,[double]::NaN)
+    )) {
+        if ($gate.Invoke($null,$data)) { throw 'Activity guard allowed a disruptive comparison.' }
+    }
     $started = $false
     try {
         $watch.IsChecked = $true
@@ -260,10 +271,15 @@ function Test-Health([object]$Desktop) {
                 throw "Unexpected health schedule. Expected $Seconds seconds."
             }
         }
-        function Invoke-Observation([string]$Problem, [string]$Name = 'discord.com', [switch]$Manual) {
+        function Invoke-Observation([string]$Problem, [string]$Name = 'discord.com', [switch]$Manual, [int]$SlowChecks = 0) {
             $begin.Invoke($Desktop, @('check'))
             $checking.SetValue($Desktop, !$Manual)
             $data = @{profile='direct'; total=1; results=@(@{service='discord'; host=$Name; problem=$Problem})}
+            $sample.slowChecks = $SlowChecks
+            if ($SlowChecks) {
+                $data.passed = 1
+                $data.results[0] = @{service='discord'; host=$Name; ok=$true; attempts=1; successes=1; ms=500; tailMs=500}
+            }
             $sample.measurements = @($serializer.Deserialize(($data | ConvertTo-Json -Compress -Depth 5), $reportType))
             $null = $finish.Invoke($Desktop, $null)
             $after.Invoke($Desktop, @('check'))
@@ -282,6 +298,28 @@ function Test-Health([object]$Desktop) {
         $sample.autoServices = @('discord')
         if ($canRepair.Invoke($Desktop, $null)) { throw 'Repair can overwrite service edits.' }
         $sample.autoServices = $all
+        Invoke-Observation '' -SlowChecks 1 -Manual
+        Assert-HealthDelay 300
+        foreach ($count in 1,2) {
+            Invoke-Observation '' -SlowChecks $count
+            Assert-HealthDelay 15
+            if ($first.GetValue($Desktop).Count) { throw 'A slow success counted as a failed connection.' }
+        }
+        # A previous guard that is still busy must defer background changes,
+        # without touching the timer budget or starting a second scan.
+        $scanField = $type.GetField('activityScan',$flags)
+        $blocked = [Threading.Tasks.TaskCompletionSource[bool]]::new()
+        $scanField.SetValue($Desktop,$blocked.Task)
+        try {
+            Invoke-Observation '' -SlowChecks 3
+            Invoke-UiEvents
+            Assert-HealthDelay 120
+            if ($attempts.Count -or $type.GetField('repairing',$flags).GetValue($Desktop) -or
+                $scanField.GetValue($Desktop) -ne $blocked.Task) { throw 'Overlapping activity guard.' }
+        } finally {
+            $blocked.SetResult($false)
+            $scanField.SetValue($Desktop,$null)
+        }
         foreach ($problem in 'region','challenge','login','certificate','content') {
             Invoke-Observation $problem
             Assert-HealthDelay 300
@@ -338,4 +376,5 @@ function Test-Health([object]$Desktop) {
         $type.GetMethod('Schedule',$flags).Invoke($Desktop,$null)
     }
     Write-Host '17-service IPC, manual profile protection, network events, health triage and repair cooldown passed.'
+    Write-Host 'Sustained slowdown schedule, capture, presentation, traffic and busy guard checks passed.'
 }

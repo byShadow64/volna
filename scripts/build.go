@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	version  = "0.3.1"
+	version  = "1.0.0"
 	exeName  = "Volna.exe"
 	coreName = "app/Volna.Core.exe"
 	zipName  = "Volna-" + version + "-windows-amd64.zip"
@@ -265,6 +265,18 @@ namespace Volna {
 		return err
 	}
 	args = append(args, "-resource:byShadow64.jpg,byShadow64.jpg")
+	for _, src := range []struct{ file, resource string }{
+		{"catalog/services.tsv", "directory.tsv"}, {"desktop/Playback.html", "Playback.html"},
+	} {
+		raw, err := os.ReadFile(src.file)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, src.resource), normalize(raw), 0600); err != nil {
+			return err
+		}
+		args = append(args, "-resource:"+src.resource+","+src.resource)
+	}
 	cmd := exec.Command("dotnet", args...)
 	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr

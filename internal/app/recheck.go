@@ -77,6 +77,7 @@ func (c *Controller) autoTune(ctx context.Context, r Request, original *profiles
 	c.mu.Unlock()
 
 	trial := new(tuneTrial)
+	slowdownOnly := false
 	recheck := last.matches(r, dns, started)
 	if !recheck && !c.sys.Proxy && !c.savePending && c.sys.RetryDNSCleanup == nil {
 		trial.memory = c.sys.Memory.lookup(r, started)
@@ -109,6 +110,10 @@ func (c *Controller) autoTune(ctx context.Context, r Request, original *profiles
 		if r.Repair {
 			trial.repair = failedServices(sample, r.Services)
 			if len(trial.repair) == 0 {
+				trial.repair = c.latency.confirmed(r.Network, sample, time.Now())
+				slowdownOnly = len(trial.repair) > 0
+			}
+			if len(trial.repair) == 0 {
 				// The problem cleared or only an application/region policy
 				// remains. Never interrupt a session in either case.
 				return c.keepConnection(ctx, nil, profile, sample, false)
@@ -118,7 +123,9 @@ func (c *Controller) autoTune(ctx context.Context, r Request, original *profiles
 
 	var msg string
 	var err error
-	if r.DNS != nil {
+	// Do not change category-wide DNS on latency alone. Only compare routes
+	// for the affected services and require the existing joint confirmation.
+	if r.DNS != nil && !slowdownOnly {
 		msg, err = c.optimizeNetwork(ctx, r, original, trial)
 	} else {
 		msg, err = c.optimize(ctx, r.Selection, original, trial)

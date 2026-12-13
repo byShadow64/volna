@@ -16,7 +16,7 @@ body:
     attributes:
       label: Volna and Windows versions
       description: Include the display scale for UI issues or the browser name and version for browser issues.
-      placeholder: Volna 0.3.1, Windows 11 24H2, 125% scale, Edge
+      placeholder: Volna 1.0.0, Windows 11 24H2, 125% scale, Edge
   - type: dropdown
     id: mode
     attributes:

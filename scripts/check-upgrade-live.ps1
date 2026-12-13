@@ -1,6 +1,6 @@
 # Exercise the old WPF entry point and its real in-place update on a disposable
 # GitHub Windows runner. Run with Windows PowerShell 5.1, without a GitHub token.
-param([ValidateSet('0.2.4', '0.2.5', '0.2.6', '0.2.7', '0.2.8', '0.2.9', '0.3.0')][string]$FromVersion = '0.2.4', [switch]$Worker)
+param([ValidateSet('0.2.4', '0.2.5', '0.2.6', '0.2.7', '0.2.8', '0.2.9', '0.3.0', '0.3.1')][string]$FromVersion = '0.3.1', [switch]$Worker)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -19,10 +19,11 @@ $pins = @{
     '0.2.8' = 'd312cd9367c7359bad0067d4b250b2d7fa06c80977ad769604ff3a7d04bfcb06'
     '0.2.9' = '6614a0c70627fe361080f0700cb60864793cc6c56753638b730f9bede11937e6'
     '0.3.0' = 'b710fcdc9ec3cc15a4e80de7bd83a4fedabf093ee7f24266a5bdc2c248d47b75'
+    '0.3.1' = '2446c1cfa6b9ab67593c1e8464f260fb633dd25722cdadcfd5aeb42a3ec82201'
 }
 # 0.2.6 shipped --prepare. Only earlier releases need a local test build
 # when explicitly exercising the worker instead of their --update entry point.
-$publishedWorker = $FromVersion -in '0.2.6', '0.2.7', '0.2.8', '0.2.9', '0.3.0'
+$publishedWorker = [version]$FromVersion -ge [version]'0.2.6'
 $useWorker = $publishedWorker -or $Worker
 $testElevatedShell = $Worker -and $FromVersion -eq '0.2.4'
 $installOnExit = $Worker -and $FromVersion -eq '0.2.5'

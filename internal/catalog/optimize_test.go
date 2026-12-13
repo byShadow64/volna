@@ -18,17 +18,17 @@ import (
 
 func TestOptimizeLatency(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		os, doh [2]int
-		wantMS  int
+		name                 string
+		os, doh              [2]int
+		wantMS, googleRounds int
 	}{
-		{"both thresholds", [2]int{80, 80}, [2]int{60, 60}, 60},
-		{"median across rounds", [2]int{120, 80}, [2]int{60, 30}, 45},
-		{"relative gain too small", [2]int{100, 100}, [2]int{80, 80}, 0},
-		{"absolute gain too small", [2]int{30, 30}, [2]int{11, 11}, 0},
-		{"healthy OS cache", [2]int{150, 2}, [2]int{35, 18}, 0},
-		{"one fast round", [2]int{100, 100}, [2]int{2, 95}, 0},
-		{"unstable response", [2]int{900, 900}, [2]int{8, 460}, 0},
+		{"both thresholds", [2]int{80, 80}, [2]int{60, 60}, 60, 2},
+		{"median across rounds", [2]int{120, 80}, [2]int{60, 30}, 45, 2},
+		{"relative gain too small", [2]int{100, 100}, [2]int{80, 80}, 0, 1},
+		{"absolute gain too small", [2]int{30, 30}, [2]int{11, 11}, 0, 1},
+		{"healthy OS cache", [2]int{150, 2}, [2]int{35, 18}, 0, 2},
+		{"one fast round", [2]int{100, 100}, [2]int{2, 95}, 0, 2},
+		{"unstable response", [2]int{900, 900}, [2]int{8, 460}, 0, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -55,7 +55,11 @@ func TestOptimizeLatency(t *testing.T) {
 				if tc.wantMS > 0 {
 					want["ai"] = Result{Provider: "google", Passed: 10, Total: 10, Ms: tc.wantMS}
 				}
-				if err != nil || !maps.Equal(got, want) || sys.Load() != 10 || google.Load() != 10 || int(calls.Load()) != len(dnsroute.Providers())*10 {
+				// Only Google passes the first round. When its measured
+				// gain is too small even that provider needs no second try.
+				count := tc.googleRounds * len(aiSamples)
+				wantCalls := (len(dnsroute.Providers())-1)*len(aiSamples) + count
+				if err != nil || !maps.Equal(got, want) || sys.Load() != 10 || int(google.Load()) != count || int(calls.Load()) != wantCalls {
 					t.Fatal(got, err, sys.Load(), google.Load(), calls.Load())
 				}
 			})
@@ -214,6 +218,12 @@ func TestOptimizeThresholdsUseMeasuredDurations(t *testing.T) {
 }
 
 func TestOptimizeAvailabilityAndManualIsolation(t *testing.T) {
+	// The test assumes a fast system cache. Scheduling delays on loaded
+	// runners must not turn it into a slower baseline.
+	synctest.Test(t, verifyAvailabilityAndManualIsolation)
+}
+
+func verifyAvailabilityAndManualIsolation(t *testing.T) {
 	choices := map[string]string{"ai": "auto", "video": "auto", "dev": "auto", "chat": "mullvad", "games": "quad9"}
 	var mu sync.Mutex
 	seen := map[string]int{}
@@ -280,8 +290,15 @@ func TestOptimizeAvailabilityAndManualIsolation(t *testing.T) {
 		t.Fatal(got, err, seen)
 	}
 	for key, n := range seen {
-		if n != 2 {
-			t.Errorf("%s measured %d times", key, n)
+		provider, host, _ := strings.Cut(key, " ")
+		wantRounds := 2
+		if host == "github.com" || host == "gitlab.com" || host == "www.youtube.com" || host == "i.ytimg.com" ||
+			(slices.Contains(aiSamples, host) && !slices.Contains([]string{"google", "cloudflare", "quad9", "adguard"}, provider)) {
+			// Missed sample (dev, AI) or faster system baseline (video).
+			wantRounds = 1
+		}
+		if n != wantRounds {
+			t.Errorf("%s measured %d times, want %d", key, n, wantRounds)
 		}
 	}
 }
@@ -352,7 +369,11 @@ func TestOptimizeTimeoutsAndCancellation(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || len(got) != 0 || int(calls.Load()) != 2*perRound || time.Since(start) != 2*selectionBudget(perRound) {
+			// All candidates timed out. The system still needs its second
+			// measurement before the result can be treated as final.
+			confirm := perRound / (1 + len(dnsroute.Providers()))
+			t.Logf("all DNS servers offline: %d attempts in %v, previously %d in %v", calls.Load(), time.Since(start), 2*perRound, 2*selectionBudget(perRound))
+			if err != nil || len(got) != 0 || int(calls.Load()) != perRound+confirm || time.Since(start) != selectionBudget(perRound)+selectionBudget(confirm) {
 				t.Fatal(got, err, calls.Load(), time.Since(start))
 			}
 		})

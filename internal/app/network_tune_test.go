@@ -26,10 +26,10 @@ func networkRequest(scope string, categories ...string) Request {
 	return r
 }
 
-func networkPlan(_ context.Context, choices map[string]string) (catalog.Plan, error) {
+func networkPlan(ctx context.Context, choices map[string]string) (catalog.Plan, error) {
 	p := make(catalog.Plan)
 	for id := range choices {
-		p[id] = catalog.Result{Provider: "cloudflare", Backup: "quad9", Passed: catalog.OptimizeTotal(id), Total: catalog.OptimizeTotal(id), Ms: 14}
+		p[id] = catalog.Result{Provider: "cloudflare", Backup: "quad9", Passed: catalog.OptimizeTotal(ctx, id), Total: catalog.OptimizeTotal(ctx, id), Ms: 14}
 	}
 	return p, nil
 }
@@ -38,7 +38,7 @@ func TestNetworkTuneJointSuccess(t *testing.T) {
 	for _, scope := range []string{"browser", "windows"} {
 		t.Run(scope, func(t *testing.T) {
 			r := networkRequest(scope, "ai", "chat", "video", "dev", "games")
-			want, _ := networkPlan(t.Context(), r.DNS)
+			want, _ := networkPlan(catalog.WithServices(t.Context(), r.Services), r.DNS)
 			generated := profiles.SmartBrowser
 			if scope == "windows" {
 				generated = profiles.SmartSystem
@@ -345,5 +345,51 @@ func TestNetworkTuneRejectsInvalidScope(t *testing.T) {
 	limited, _ := setup(t, sys)
 	if limited.Start(networkRequest("windows", "ai")) == nil {
 		t.Fatal("enabled system tuning without administrator rights")
+	}
+}
+
+func TestFreshDNSChecksWithoutReplacingTheLease(t *testing.T) {
+	for _, scope := range []string{"browser", "windows"} {
+		t.Run(scope, func(t *testing.T) {
+			r := networkRequest(scope, "chat")
+			r.Full = true
+			installs, calls := 0, 0
+			c, _ := setup(t, System{
+				Supported: scope == "windows",
+				OptimizeDNS: func(ctx context.Context, choices map[string]string) (catalog.Plan, error) {
+					calls++
+					if calls == 1 {
+						// A previous 4/4 check without the selected CDN
+						// does not validate the current 6/6 requirement.
+						return networkPlan(context.Background(), choices)
+					}
+					return networkPlan(ctx, choices)
+				},
+				EnableDNS: func(p catalog.Plan, target string) (func() error, error) {
+					installs++
+					if target != scope || p["chat"].Total != 6 {
+						t.Errorf("wrong scope or incomplete proof: %s %v", target, p)
+					}
+					return func() error { return nil }, nil
+				},
+				Probe: func(_ context.Context, _ []string, n int) probe.Report { return paired(n, 110, 120) },
+			})
+			begin(t, c, r)
+			if s := finish(t, c); s.Error != "" || len(s.DNS) != 0 || installs != 0 {
+				t.Fatalf("incomplete DNS accepted: %+v", s)
+			}
+			begin(t, c, r)
+			prior := finish(t, c)
+			if prior.Error != "" || prior.DNS["chat"].Total != 6 || installs != 1 {
+				t.Fatal(prior, installs)
+			}
+			r.Symptoms = map[string]string{"discord": "voice"}
+			begin(t, c, r)
+			current := finish(t, c)
+			if current.Error != "" || current.DNS["chat"].Total != 8 || current.DNS["chat"].Passed != 8 ||
+				prior.DNS["chat"].Total != 6 || installs != 1 || calls != 3 {
+				t.Fatal(current, prior, installs, calls)
+			}
+		})
 	}
 }

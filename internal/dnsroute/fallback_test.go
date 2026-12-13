@@ -64,12 +64,13 @@ func TestBrowserFallback(t *testing.T) {
 				m.Answers[0].Header.TTL = 7
 			})
 			c := fallbackClient(t, first.Transport, second.Transport, 2, tc.retries)
+			start := time.Now()
 			ips, ttl, err := r.lookup(t.Context(), c, "Discord.COM.")
 			wantTTL := 13 * time.Second
 			if tc.retries != 0 {
 				wantTTL = 7 * time.Second
 			}
-			if err != nil || ttl != wantTTL || len(ips) != 2 || !slices.Contains(ips, netip.MustParseAddr("8.8.8.8")) ||
+			if err != nil || !validLife(start, ttl, wantTTL) || len(ips) != 2 || !slices.Contains(ips, netip.MustParseAddr("8.8.8.8")) ||
 				!slices.Contains(ips, netip.MustParseAddr("2606:4700:4700::1111")) {
 				t.Fatal(ips, ttl, err)
 			}

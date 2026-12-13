@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="__LANG__">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b1323;color:#f0f5ff;font:16px/1.5 "Segoe UI",sans-serif}
+main{width:min(92%,820px);margin:clamp(20px,7vh,84px) auto}
+header,footer{display:flex;align-items:center;gap:12px}header{font-weight:600;letter-spacing:.01em}
+header svg{background:#235ffb;padding:6px;border-radius:11px;width:38px;height:38px}h1{font-size:clamp(24px,4vw,36px);margin:28px 0 4px;line-height:1.15}
+p{margin:9px 0 22px;color:#b1bfdb}iframe{display:block;width:100%;aspect-ratio:16/9;border:0;min-height:200px;background:#050914}
+footer{padding:18px 0 12px;color:#cdf8f0}progress{appearance:none;display:block;width:100%;height:5px;border:0;border-radius:4px;overflow:hidden}
+progress::-webkit-progress-bar{background:#22314c}progress::-webkit-progress-value{background:linear-gradient(90deg,#4970ff,#51eccb)}
+#time{margin-left:auto;white-space:nowrap}small{display:block;color:#9daecd;margin-top:18px}
+</style>
+<main>
+<header><svg viewBox="0 0 28 28" fill="none" stroke="white" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M3 11 C10 1,18 18,25 8 M3 20 C10 10,18 27,25 17"/></svg>__BRAND__</header>
+<h1>__TITLE__</h1>
+<p id="guide"></p>
+<div id="frame"></div>
+<footer><span id="result" role="status"></span><span id="time">0 / 10</span></footer>
+<progress id="progress" max="10" value="0"></progress>
+<small id="detail"></small>
+</main>
+<script>
+'use strict';
+const english = document.documentElement.lang === 'en';
+const msg = (ru, en) => english ? en : ru;
+const field = id => document.getElementById(id);
+field('guide').textContent = msg('Нажмите кнопку воспроизведения в плеере. Оставьте вкладку открытой на 10 секунд.', 'Press play in the player and leave this tab open for 10 seconds.');
+field('detail').textContent = msg('Волна получит только результат теста. Проверка не требует входа в аккаунт.', 'Only the test result goes back to Volna. No sign-in required.');
+const label = {
+    loading: msg('Загрузка плеера…','Loading player…'),
+    ready: msg('Плеер готов','Player ready'),
+    running: msg('Проверяем воспроизведение…','Checking playback…'),
+    buffering: msg('Буферизация…','Buffering…'),
+    paused: msg('Пауза','Paused'),
+    ok: msg('10 секунд воспроизведены. Можно закрыть вкладку.','10 seconds played. You can close this tab.'),
+    interrupted: msg('Ролик воспроизводится с остановками.','Playback was interrupted by buffering.'),
+    stalled: msg('Не удалось подтвердить 10 секунд воспроизведения.','Could not confirm 10 seconds of playback.'),
+    error: msg('Плеер не запустился. Проверьте сообщение YouTube.','Player unavailable. Check the YouTube message.'),
+    waiting: msg('Время ожидания истекло. Запустите проверку снова из Волны.','Timed out. Start a new test from Volna.')
+};
+let player, done = false, started = false, stalled = false, last = null, lastTime = 0, progress = 0;
+const show = key => { field('result').textContent = label[key]; };
+show('loading');
+function finish(code) {
+    if (done) return;
+    done = true;
+    clearInterval(timer);
+    try { if (player && typeof player.pauseVideo === 'function') player.pauseVideo(); } catch {}
+    show(code);
+    fetch(location.pathname + code, {method:'POST',credentials:'omit',cache:'no-store',redirect:'error'}).then(r => {
+        if (!r.ok) throw Error();
+    }).catch(() => {
+        field('detail').textContent = msg('Волна уже завершила проверку. Результат остался в этой вкладке.', 'Volna ended the check. The result is only available in this tab.');
+    });
+}
+function sample() {
+    if (done || !player || typeof player.getPlayerState !== 'function') return;
+    if (player.getPlayerState() !== 1) { last = null; return; }
+    const now = performance.now(), current = player.getCurrentTime();
+    if (!Number.isFinite(current) || current < 0) { last = null; return; }
+    if (last !== null) {
+        const elapsed = (now-lastTime)/1000, delta = current-last;
+        // A seek or a suspended tab cannot complete the check.
+        if (elapsed > 0 && elapsed <= 1.5 && delta > 0 && delta <= elapsed*2.2+0.15)
+            progress += Math.min(delta,elapsed);
+    }
+    last = current;
+    lastTime = now;
+    field('progress').value = Math.min(progress,10);
+    field('time').textContent = Math.min(Math.floor(progress),10) + ' / 10';
+    if (progress >= 10) finish(stalled ? 'interrupted' : 'ok');
+}
+const timer = setInterval(sample,250);
+setTimeout(() => { if (!started) finish('waiting'); }, 85000);
+window.onYouTubeIframeAPIReady = function() {
+    if (done) return;
+    player = new YT.Player('player', {events:{
+        onReady: () => { if (!done) show('ready'); },
+        onError: () => finish('error'),
+        onStateChange: ({data}) => {
+            if (done) return;
+            if (data !== 1) last = null;
+            if (data === 1) {
+                if (!started) {
+                    started = true;
+                    setTimeout(() => finish('stalled'),30000);
+                }
+                show('running');
+            }
+            if (data === 2) show('paused');
+            if (data === 3) { if (started && progress > 0) stalled = true; show('buffering'); }
+            if (data === 0) finish('stalled');
+        }
+    }});
+};
+const embed = document.createElement('iframe');
+embed.title = document.title;
+embed.id = 'player';
+embed.allow = 'encrypted-media; fullscreen';
+embed.referrerPolicy = 'strict-origin-when-cross-origin';
+embed.src = 'https://www.youtube-nocookie.com/embed/M7lc1UVf-VE?enablejsapi=1&playsinline=1&origin='+encodeURIComponent(location.origin);
+field('frame').appendChild(embed);
+const api = document.createElement('script');
+api.src = 'https://www.youtube.com/iframe_api';
+api.onerror = () => finish('error');
+document.head.appendChild(api);
+</script>
+</html>

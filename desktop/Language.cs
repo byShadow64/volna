@@ -28,6 +28,7 @@ namespace Volna
             AddDns(map);
             AddSurvey(map);
             AddHome(map);
+            AddQuality(map);
             map["ИИ"] = "AI";
             map["Язык интерфейса"] = "Language";
             map["Требуется вход"] = "Sign-in required";
@@ -107,6 +108,7 @@ namespace Volna
                 var reply = await Send(english ? "state-en" : "state-ru");
                 if (closing || reply == null) return;
                 state = reply.state;
+                ClearMedia();
                 English.Enabled = english;
                 English.Apply(Window);
                 MarkLanguage();

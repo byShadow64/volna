@@ -57,9 +57,9 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 		return runProfiles("DNS определяет внешний прокси.", false)
 	}
 	c.progress("DNS · сравниваем ответы системы и провайдеров по категориям…")
-	dnsContext := ctx
+	dnsContext := catalog.WithServices(ctx, r.Services)
 	if trial.memory != nil {
-		dnsContext = catalog.WithPreviousDNS(ctx, trial.memory.DNS)
+		dnsContext = catalog.WithPreviousDNS(dnsContext, trial.memory.DNS)
 	}
 	candidates, err := c.sys.OptimizeDNS(dnsContext, choices)
 	if ctx.Err() != nil {
@@ -75,11 +75,12 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 	for id, candidate := range candidates {
 		provider, requested := choices[id]
 		if requested && (provider == "auto" || provider == candidate.Provider) &&
-			candidate.Total > 0 && candidate.Total == catalog.OptimizeTotal(id) && candidate.Passed == candidate.Total {
-			if old := next[id]; old.Provider == candidate.Provider && old.Backup == candidate.Backup {
+			candidate.Total > 0 && candidate.Total == catalog.OptimizeTotal(dnsContext, id) && candidate.Passed == candidate.Total {
+			old := next[id]
+			next[id] = candidate
+			if old.Provider == candidate.Provider && old.Backup == candidate.Backup {
 				continue
 			}
-			next[id] = candidate
 			changed[id] = true
 			if provider == "auto" && !slices.Contains(managed, id) {
 				managed = append(managed, id)
@@ -88,7 +89,13 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 	}
 	added := len(changed)
 	if added == 0 {
-		return runProfiles("DNS без изменений. Устойчивого преимущества нет.", false)
+		msg, err := runProfiles("DNS без изменений. Устойчивого преимущества нет.", false)
+		// The resolver pair can stay put even when a new service adds
+		// samples. Refresh only the evidence, without replacing the lease.
+		if err == nil && !maps.Equal(next, before.DNS) {
+			c.update(func(s *State) { s.DNS = next })
+		}
+		return msg, err
 	}
 
 	// A public DNS answer need not be usable for HTTPS. Compare the same

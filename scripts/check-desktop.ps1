@@ -118,6 +118,13 @@ try {
     $assembly = [Reflection.Assembly]::LoadFrom($exePath)
     . "$PSScriptRoot/check-intro.ps1"
     Test-Intro $assembly
+    if ($assembly.GetName().Version.Major -ge 1) {
+        . "$PSScriptRoot/check-media.ps1"
+        Test-CatalogSignature $assembly
+        Test-Playback $assembly
+        . "$PSScriptRoot/check-call.ps1"
+        Test-CallCheck $assembly
+    }
     $type = $assembly.GetType('Volna.Desktop', $true)
     $desktop = [Activator]::CreateInstance($type, $true)
     $window = $type.GetProperty('Window').GetValue($desktop, $null)
@@ -170,6 +177,8 @@ try {
     Test-TrafficChart $assembly
     . "$PSScriptRoot/check-survey.ps1"
     Test-Survey $desktop
+    . "$PSScriptRoot/check-directory.ps1"
+    Test-DirectorySurvey $desktop
     if ($env:VOLNA_TEST_LOCAL_PROFILE -eq '1') {
         . "$PSScriptRoot/check-health.ps1"
         Test-Health $desktop
@@ -189,6 +198,8 @@ try {
     Test-UpdateUI
     . "$PSScriptRoot/check-cards.ps1"
     Test-Cards
+    . "$PSScriptRoot/check-quality.ps1"
+    Test-Quality
     . "$PSScriptRoot/check-recheck.ps1"
     Test-QuickCheck
     Invoke-UiButton 'DnsTab'

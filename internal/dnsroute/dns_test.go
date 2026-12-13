@@ -82,8 +82,9 @@ func TestProviders(t *testing.T) {
 		"uncensored": "https://anycast.uncensoreddns.org/dns-query",
 	} {
 		c := mock(t, endpoint, nil)
+		start := time.Now()
 		ips, ttl, err := lookup(t.Context(), c, provider, "Discord.com.")
-		if err != nil || ttl != 13*time.Second || len(ips) != 2 || !slices.Contains(ips, netip.MustParseAddr("8.8.8.8")) || !slices.Contains(ips, netip.MustParseAddr("2606:4700:4700::1111")) {
+		if err != nil || !validLife(start, ttl, 13*time.Second) || len(ips) != 2 || !slices.Contains(ips, netip.MustParseAddr("8.8.8.8")) || !slices.Contains(ips, netip.MustParseAddr("2606:4700:4700::1111")) {
 			t.Fatal(ips, ttl, err)
 		}
 	}

@@ -33,6 +33,7 @@ namespace Volna
         public Report reference { get; set; }
         public Report[] measurements { get; set; }
         public bool autoManaged { get; set; }
+        public int slowChecks { get; set; }
         public string[] autoServices { get; set; }
         public string autoScope { get; set; }
         public string[] autoDns { get; set; }

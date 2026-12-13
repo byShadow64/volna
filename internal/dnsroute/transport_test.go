@@ -257,8 +257,9 @@ func TestProviderHTTP2(t *testing.T) {
 	defer direct.CloseIdleConnections()
 	tr.direct = direct
 	for range 2 {
+		start := time.Now()
 		ips, ttl, err := lookup(t.Context(), &http.Client{Transport: tr}, "controld", "discord.com")
-		if err != nil || len(ips) != 1 || ips[0].String() != "8.8.8.8" || ttl != 90*time.Second {
+		if err != nil || len(ips) != 1 || ips[0].String() != "8.8.8.8" || !validLife(start, ttl, 90*time.Second) {
 			t.Fatal(ips, ttl, err)
 		}
 	}

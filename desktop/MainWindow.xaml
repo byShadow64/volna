@@ -655,9 +655,59 @@
             <StackPanel>
               <DockPanel>
                 <Button Name="DiagCompare" DockPanel.Dock="Right" Content="Сравнить профили" Padding="11,5"/>
+                <Border DockPanel.Dock="Right" Background="{DynamicResource Soft}" CornerRadius="10" Padding="3" Margin="0,0,9,0">
+                  <UniformGrid Rows="1">
+                    <Button Name="ServiceList" Content="Список" Style="{StaticResource Mode}" Tag="selected" Padding="12,3" MinHeight="30"/>
+                    <Button Name="ServiceQuality" Content="Качество" Style="{StaticResource Mode}" Padding="12,3" MinHeight="30"/>
+                  </UniformGrid>
+                </Border>
                 <TextBlock Text="Сервисы" Style="{StaticResource Title}"/>
               </DockPanel>
               <StackPanel Name="DetailServices" Margin="0,8,0,0"/>
+              <StackPanel Name="QualityPanel" Margin="0,14,0,4" Visibility="Collapsed">
+                <DockPanel Name="QualityHeader">
+                  <Button Name="CancelMedia" DockPanel.Dock="Right" Content="Отменить" Visibility="Collapsed" Margin="8,0,0,0"/>
+                  <Button Name="DetailedCheck" DockPanel.Dock="Right" Style="{StaticResource Primary}" MinHeight="38" Padding="12,6"
+                          Content="Проверить сервисы" Margin="8,0,0,0" ToolTip="По три попытки на каждый адрес всех выбранных сервисов"/>
+                  <TextBlock Name="QualityWhen" DockPanel.Dock="Right" Style="{StaticResource Small}" Margin="12,0,3,0" VerticalAlignment="Center"/>
+                  <Border Name="QualityIcon" VerticalAlignment="Center" Margin="3,0,10,0"/>
+                  <ComboBox Name="QualityService" AutomationProperties.Name="Сервис для просмотра результатов" ClipToBounds="True"/>
+                </DockPanel>
+                <Border Name="QualityStats" Background="{DynamicResource Soft}" Margin="0,12,0,0" Padding="14,11" CornerRadius="11">
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="1.08*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="1.25*"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                      <TextBlock Text="Успешные запросы" Style="{StaticResource Small}"/>
+                      <TextBlock Name="QualityCount" Style="{StaticResource Title}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" ToolTip="Медиана времени ответа доступных адресов">
+                      <TextBlock Text="Медиана" Style="{StaticResource Small}"/>
+                      <TextBlock Name="QualityMedian" Style="{StaticResource Title}" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" ToolTip="Самый долгий успешный ответ">
+                      <TextBlock Text="Максимум" Style="{StaticResource Small}"/>
+                      <TextBlock Name="QualityMax" Style="{StaticResource Title}" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="3">
+                      <TextBlock Text="История проверок" Style="{StaticResource Small}"/>
+                      <UniformGrid Name="QualityStrip" Rows="1" Columns="8" Margin="0,8,0,3" Height="15"
+                                   ToolTip="До восьми замеров за сеанс. Последний справа."/>
+                    </StackPanel>
+                  </Grid>
+                </Border>
+                <StackPanel Name="QualityStages" Margin="0,6,0,0"/>
+                <TextBlock Name="QualityNotice" Style="{StaticResource Small}" Margin="0,10,0,2" AutomationProperties.LiveSetting="Polite"/>
+                <DockPanel Name="QualityPlayback" Margin="0,11,0,0">
+                  <Button Name="PlaybackCheck" DockPanel.Dock="Right" Content="Запустить видео" Margin="14,0,0,0" VerticalAlignment="Center"/>
+                  <TextBlock Name="QualityVideoResult" Style="{StaticResource Small}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                </DockPanel>
+                <DockPanel Name="QualityCall" Margin="0,10,0,0">
+                  <Button Name="CallCheck" DockPanel.Dock="Right" Content="Проверить UDP" Margin="14,0,0,0" VerticalAlignment="Center"/>
+                  <TextBlock Name="QualityCallResult" Style="{StaticResource Small}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                </DockPanel>
+              </StackPanel>
             </StackPanel>
           </Border>
         </StackPanel>
@@ -898,7 +948,9 @@
           </Border>
           <Border Style="{StaticResource Card}" Padding="22,12" Margin="0,0,0,14">
             <StackPanel>
-              <CheckBox Name="AutoRepair" IsChecked="True" MinHeight="42" Content="Восстанавливать автопрофиль"/>
+              <CheckBox Name="AutoRepair" IsChecked="True" MinHeight="42" Content="Восстанавливать автопрофиль"
+                        ToolTip="При активном микрофоне, полноэкранном режиме или большой нагрузке смена профиля откладывается."/>
+              <TextBlock Text="Повторная проверка при сбоях и устойчивом росте задержки." Style="{StaticResource Small}" TextWrapping="Wrap"/>
               <DockPanel Margin="0,6,0,0">
                 <Button Name="ForgetNetworks" DockPanel.Dock="Right" Padding="12,4" Margin="14,0,0,0" Content="Очистить"/>
                 <StackPanel VerticalAlignment="Center">

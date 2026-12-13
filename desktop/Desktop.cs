@@ -95,6 +95,7 @@ namespace Volna
             On("DiagCompare", () => _ = Exchange("compare"));
             On("ForgetNetworks", () => _ = Exchange("forget-networks"));
             InitializeRepair();
+            InitializeQuality();
             Window.SizeChanged += (_, e) => FitHome(e.NewSize.Width, e.NewSize.Height);
             FitHome(Window.Width, Window.Height);
             On("DnsTab", () => Navigate("Dns"));
@@ -193,6 +194,7 @@ namespace Volna
         {
             int requestGeneration = generation;
             var data = new Dictionary<string, object> { ["action"] = action };
+            if (action == "check" && detailedCheck) data["full"] = true;
             if (new[] { "start", "tune", "compare", "check", "reference" }.Contains(action))
             {
                 data["services"] = Selected();
@@ -204,6 +206,7 @@ namespace Volna
                 var symptoms = repairing || checkingHealth ? null : SurveySymptoms(Selected());
                 if (symptoms?.Count > 0) data["symptoms"] = symptoms;
             }
+            if (checkingHealth && action == "check" && watchingNetwork) data["network"] = observationVersion;
             if (action == "tune")
             {
                 var fingerprint = Task.Run(NetworkFingerprint);
@@ -303,6 +306,7 @@ namespace Volna
             if (!preparingElevation && state != null && !disconnected && !ConfirmClose()) return;
             if (restartAfterUpdate || deferredOffer) SaveRestartChoice(manualOffer);
             closing = true;
+            ClearMedia();
             StopAiWindow();
             DisposeTray();
             UpdateWaves();

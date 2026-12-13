@@ -66,6 +66,7 @@ const dnsCleanupRequired = "Сначала завершите очистку DNS
 const stoppedMessage = "Профиль и DNS Волны отключены"
 
 type State struct {
+	SlowChecks   int                 `json:"slowChecks,omitempty"`
 	AutoManaged  bool                `json:"autoManaged,omitempty"`
 	AutoServices []string            `json:"autoServices,omitempty"`
 	AutoScope    string              `json:"autoScope,omitempty"`
@@ -92,6 +93,7 @@ type State struct {
 }
 
 type Controller struct {
+	latency     latencyWatch
 	disableDNS  func() error
 	mu          sync.Mutex
 	closeMu     sync.Mutex
@@ -161,6 +163,7 @@ func (c *Controller) reapLocked() {
 			c.state.Error = "Движок завершил работу"
 		}
 		c.recent = nil
+		c.resetLatencyLocked()
 		last, exited := c.state.Active, c.proc
 		c.state.Active, c.proc, c.state.Message = nil, nil, ""
 		c.stopPending = false
@@ -418,7 +421,11 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 		if original != nil {
 			profile = original.Profile
 		}
-		_, err = c.measure(ctx, profile, r.Services, 1)
+		if r.Full {
+			err = c.checkQuality(ctx, profile, r.Services)
+		} else {
+			_, err = c.measure(ctx, profile, r.Services, 1)
+		}
 		msg = "Проверка завершена"
 	}
 	ready := c.sys.Ready()
@@ -503,6 +510,7 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 	if c.state.Busy == "stop" {
 		c.stopErr = err
 	}
+	c.updateLatencyLocked(r, err == nil && ctx.Err() == nil, time.Now())
 	c.state.Ready = ready
 	c.state.Progress, c.state.Busy = "", ""
 	c.cancel()

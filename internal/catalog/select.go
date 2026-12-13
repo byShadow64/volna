@@ -107,20 +107,22 @@ func (job dnsTrial) round(index int) []sampleResult {
 	return job.answers[index*n : (index+1)*n]
 }
 
-// Select measures once. Optimize provides a system baseline and confirms all
-// candidates in a second pass. Explicit choices never query the system or
+// Select measures once. Optimize provides a system baseline and confirms
+// eligible candidates in a second pass. Explicit choices never query the system or
 // another provider, even in the confirmation round.
 func collectTrials(ctx context.Context, choices map[string]string, doh, system measurement) ([]dnsTrial, error) {
 	if err := Validate(choices); err != nil {
 		return nil, err
 	}
 	rounds := 1
+	categories := Categories
 	if system != nil {
 		rounds = 2
+		categories = trialCategories(ctx)
 	}
 	// Keep provider order stable, including when responses arrive out of order.
 	var jobs []dnsTrial
-	for _, c := range Categories {
+	for _, c := range categories {
 		add := func(provider string) {
 			jobs = append(jobs, dnsTrial{category: c, provider: provider, answers: make([]sampleResult, rounds*len(c.samples))})
 		}
@@ -145,36 +147,77 @@ func collectTrials(ctx context.Context, choices map[string]string, doh, system m
 
 	// Finish each round before repeating a name so Go cannot merge two
 	// concurrent lookups into one. All categories share the same limit.
-	slots := make(chan struct{}, maxConcurrent)
-	var wg sync.WaitGroup
-	for round := range rounds {
-		for _, job := range jobs {
-			lookup := doh
-			if job.provider == "" {
-				lookup = system
+	if err := measureRound(ctx, jobs, 0, doh, system); err != nil {
+		return nil, err
+	}
+	if system == nil {
+		return jobs, nil
+	}
+	var confirm, deferred []dnsTrial
+	baseline := make(map[string]dnsTrial)
+	for _, job := range jobs {
+		id := job.category.ID
+		if job.provider == "" {
+			baseline[id] = job // always inserted before candidates
+		} else if choices[id] == "auto" {
+			if !allPassed(job.round(0)) {
+				// Even one missed name rules out both primary and backup.
+				continue
 			}
-			answers := job.round(round)
-			for j, host := range job.category.samples {
-				select {
-				case slots <- struct{}{}:
-				case <-ctx.Done():
-					wg.Wait()
-					return nil, ctx.Err()
-				}
-				wg.Go(func() {
-					defer func() { <-slots }()
-					if ctx.Err() == nil {
-						answers[j] = sample(ctx, lookup, job.provider, host)
-					}
-				})
+			if before := baseline[id]; allPassed(before.round(0)) && !job.faster(before, 0) {
+				// The first pass has already ruled out a latency win. Only
+				// a system failure in the next pass could change that.
+				deferred = append(deferred, job)
+				continue
 			}
 		}
-		wg.Wait()
-		if err := ctx.Err(); err != nil {
+		// Never skip the baseline or a manual provider.
+		confirm = append(confirm, job)
+	}
+	if err := measureRound(ctx, confirm, 1, doh, system); err != nil {
+		return nil, err
+	}
+	deferred = slices.DeleteFunc(deferred, func(job dnsTrial) bool {
+		return allPassed(baseline[job.category.ID].round(1))
+	})
+	if len(deferred) > 0 {
+		if err := measureRound(ctx, deferred, 1, doh, system); err != nil {
 			return nil, err
 		}
 	}
 	return jobs, nil
+}
+
+func allPassed(answers []sampleResult) bool {
+	return !slices.ContainsFunc(answers, func(a sampleResult) bool { return !a.ok })
+}
+
+func measureRound(ctx context.Context, jobs []dnsTrial, round int, doh, system measurement) error {
+	slots := make(chan struct{}, maxConcurrent)
+	var wg sync.WaitGroup
+	for _, job := range jobs {
+		lookup := doh
+		if job.provider == "" {
+			lookup = system
+		}
+		answers := job.round(round)
+		for j, host := range job.category.samples {
+			select {
+			case slots <- struct{}{}:
+			case <-ctx.Done():
+				wg.Wait()
+				return ctx.Err()
+			}
+			wg.Go(func() {
+				defer func() { <-slots }()
+				if ctx.Err() == nil {
+					answers[j] = sample(ctx, lookup, job.provider, host)
+				}
+			})
+		}
+	}
+	wg.Wait()
+	return ctx.Err()
 }
 
 func selectWith(ctx context.Context, choices map[string]string, lookup measurement) (Plan, error) {

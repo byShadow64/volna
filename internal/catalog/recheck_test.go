@@ -44,20 +44,21 @@ func TestPreviousDNSRequiresLivePrimaryAndBackup(t *testing.T) {
 				return 0, false
 			}
 			got, err := optimizeWith(ctx, map[string]string{"video": choice}, lookup, resolve)
-			wantSys, wantDoH := 1, len(providers)
+			// One round per candidate, then confirm only those which passed.
+			wantSys, wantRounds := 1, len(providers)+3
 			want := "quad9"
 			switch mode {
 			case "healthy":
 				want = "google"
-				wantDoH = 2
+				wantRounds = 4
 			case "manual":
 				wantSys = 0
-				wantDoH = 1
+				wantRounds = 2
 			case "primary lost", "backup lost":
 				wantSys = 2
-				wantDoH += 2
+				wantRounds = 3 + len(providers) + 2
 			}
-			if err != nil || got["video"].Provider != want || int(sys.Load()) != wantSys*OptimizeTotal("video") || int(doh.Load()) != wantDoH*OptimizeTotal("video") {
+			if err != nil || got["video"].Provider != want || int(sys.Load()) != wantSys*OptimizeTotal(t.Context(), "video") || int(doh.Load()) != wantRounds*sampleCount("video") {
 				t.Fatalf("plan %v, error %v, calls system=%d, candidates=%d", got, err, sys.Load(), doh.Load())
 			}
 		})
