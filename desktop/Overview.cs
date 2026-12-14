@@ -294,6 +294,7 @@ namespace Volna
                 }
                 target.Resources[keys[i]] = next;
             }
+            TitleBar.SetTheme(target, dark);
         }
 
         private void MakeGuide()

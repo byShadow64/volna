@@ -62,6 +62,8 @@ Turn on **AI** to include ChatGPT, Claude, Gemini, Google AI Studio and Perplexi
 
 Click or press **Esc** to skip the [startup animation](https://raw.githubusercontent.com/byShadow64/volna/v1.1.0/docs/intro.mp4). You can turn it off independently of other animations under **⚙ → On startup**. If Windows animations are off or high contrast is on, Volna opens the main window immediately.
 
+On Windows 11, the title bar matches Volna’s theme colors. In dark mode, supported Windows 10 builds use the system’s dark title bar. With high contrast enabled, Windows controls the title bar colors.
+
 ### Starting and closing Volna
 
 - In **⚙ → Settings & help**, you can turn off **Request administrator rights on startup**. Browser mode and update installation work with standard user privileges.
@@ -87,6 +89,8 @@ Choose this mode for the Discord desktop app and your regular browser windows. V
 1. Stop the profile, turn off Volna’s DNS rules and wait for any checks to finish. On **Profiles**, select **System → Restart** and accept the User Account Control (UAC) prompt. You can also start `Volna.exe` as administrator.
 2. The system engine is bundled. Auto-tune verifies and installs its files on first use without contacting GitHub. For a manual start, click **Install** first.
 3. Stop any other instances of winws or winws2. Select your services and click **Auto-tune**, or start a profile manually.
+
+After an update, Volna starts with standard privileges. **Restart** requests administrator privileges through `runas`. The original window stays open until the new window and core confirm those privileges. If you use a different administrator account and your service selection is unavailable, Volna opens **System** mode without running Auto-tune and asks you to select the services again.
 
 If the engine fails, Volna tries to restart it once. Keep your security software enabled when installing the driver. See [component sources](THIRD_PARTY.md) for details.
 

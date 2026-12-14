@@ -6,6 +6,8 @@ namespace Volna
     {
         private static void AddHome(Dictionary<string,string> map)
         {
+            map["Не удалось запустить «Систему» с правами администратора. Закройте Волну и выберите для Volna.exe «Запуск от имени администратора»."] = "Could not start System mode with administrator rights. Close Volna, right-click Volna.exe and choose Run as administrator.";
+            map["Режим «Система» открыт. Не удалось перенести настройки. Выберите сервисы и профиль заново."] = "System mode is open. Your settings could not be transferred. Select your services and profile again.";
             map["Откройте Волну от имени администратора и повторите выбор."] = "Open Volna as administrator and repeat your selection.";
             map["Напрямую"] = "Direct";
             map["По сайтам"] = "Per site";

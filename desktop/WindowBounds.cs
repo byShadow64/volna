@@ -10,6 +10,7 @@ namespace Volna
     {
         private void FitWorkspace()
         {
+            TitleBar.SetTheme(Window, false);
             var minimum = new Size(Window.MinWidth, Window.MinHeight);
             var preferred = new Size(Window.Width, Window.Height);
             FitToArea(Window, minimum, preferred, SystemParameters.WorkArea.Size);

@@ -41,7 +41,7 @@ function Test-RestartChoice([object]$Desktop) {
     $token = $version + '|' + [Guid]::NewGuid().ToString('N')
     $handoff = $keyFor.Invoke($null, @($token))
     $old = @{}
-    foreach ($field in 'resumeDraft','elevationKey','dnsEdited','syncingDns','lastSurvey') {
+    foreach ($field in 'error','resumeDraft','elevationKey','dnsEdited','syncingDns','lastSurvey') {
         $old[$field] = $type.GetField($field,$flags).GetValue($Desktop)
     }
     $resume = $type.GetField('resumeDraft',$flags)
@@ -130,6 +130,39 @@ function Test-RestartChoice([object]$Desktop) {
         if (!$result -or !$draft -or $draft.tune -cne $record -or !$draft.full -or $draft.tuneDns -or
             $draft.dns.Count -ne 1 -or $draft.dns['ai'] -ne 'google' -or $settings.GetValue($handoff)) {
             throw 'Privilege handoff lost symptoms, DNS exclusions, or the interactive choice.'
+        }
+        if ($type.Assembly.GetName().Version -ge [Version]'1.1.1.0') {
+            $pick = $type.GetMethod('SystemSelection', $flags)
+            if ($pick.Invoke($Desktop, @($result)).profile -ne 'smart-system') { throw 'Lost System routes.' }
+            $snapshot = $type.GetField('state',$flags).GetValue($Desktop)
+            $wrongMode = $json.Deserialize('{"profile":"smart-browser","services":["youtube"]}', $plan.FieldType)
+            foreach ($candidate in $wrongMode,$null) {
+                $fallback = $pick.Invoke($Desktop, (,$candidate))
+                if ($fallback.profile -ne $snapshot.System[0].id -or $resume.GetValue($Desktop) -or
+                    !$type.GetField('error',$flags).GetValue($Desktop)) { throw 'Unsafe System fallback.' }
+            }
+            $select.Invoke($Desktop, (,[string[]]@()))
+            $choose.Invoke($Desktop, @($false, $snapshot.System[0].id))
+            if (!$type.GetMethod('StoreDraft',$flags).Invoke($Desktop,@($token,$false,$false))) {
+                throw 'No manual draft when all services were unchecked.'
+            }
+            $manual = $read.Invoke($Desktop,$null)
+            Wait-UiCondition { $manual.IsCompleted } 'manual restart validation'
+            if ($manual.GetAwaiter().GetResult().profile -ne $snapshot.System[0].id -or
+                $resume.GetValue($Desktop).tune) { throw 'Manual restart lost System mode or requested a tune.' }
+
+            $nonce = [Guid]::NewGuid().ToString('N')
+            $signal = $type.GetMethod('ElevationEvent',$static)
+            $event = $type.GetMethod('CreateElevationEvent',$static).Invoke($null, @($nonce))
+            $hostProcess = [Diagnostics.Process]::GetCurrentProcess()
+            try {
+                if (!$signal.Invoke($null,@($nonce,$false)) -or $event.WaitOne(0) -or
+                    !$signal.Invoke($null,@($nonce,$true)) -or
+                    !$type.GetMethod('WaitForElevation',$static).Invoke($null,@($hostProcess,$event))) {
+                    throw 'System restart confirmation failed.'
+                }
+            } finally { $event.Dispose(); $hostProcess.Dispose() }
+            if ($signal.Invoke($null,@($nonce,$true))) { throw 'A late restart was accepted.' }
         }
         $query = $type.GetMethod('Send',$flags).Invoke($Desktop, @('state', $false))
         Wait-UiCondition { $query.IsCompleted } 'idle state after restart validation'

@@ -36,12 +36,17 @@ namespace Volna
             catch (System.Security.SecurityException) { return false; }
         }
 
-        private static bool RequestAdmin(string flags = "--elevated")
+        private static bool RequestAdmin()
+        {
+            using (var next = StartAdministrator("--elevated")) return next != null;
+        }
+
+        private static Process StartAdministrator(string flags)
         {
             var path = Assembly.GetExecutingAssembly().Location;
-            using (var next = Process.Start(new ProcessStartInfo(path, flags) {
+            return Process.Start(new ProcessStartInfo(path, flags) {
                 UseShellExecute = true, Verb = "runas", WorkingDirectory = Path.GetDirectoryName(path)
-            })) return next != null;
+            });
         }
 
         private static bool IsRegistered(RegistryKey key)

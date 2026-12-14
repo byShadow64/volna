@@ -1,6 +1,11 @@
 using Microsoft.Win32;
 using System;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Threading;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows.Controls;
@@ -45,7 +50,7 @@ namespace Volna
             {
                 var choice = new Selection { profile = Current.id, services = Selected(),
                     routes = Smart(Current.id) ? plan?.routes : null };
-                if (choice.services.Length == 0) choice = state.active ?? state.Initial;
+                if (choice.services.Length == 0) choice.services = (state.active ?? state.Initial).services;
                 string name = RestartKey(version);
                 var draft = new RestartDraft { choice = choice, time = DateTime.UtcNow.Ticks,
                     dns = dnsEdited ? Zones() : null, tuneDns = Get<CheckBox>("TuneDns").IsChecked == true,
@@ -59,30 +64,106 @@ namespace Volna
             catch (Exception) { return false; }
         }
 
-        private bool RestartAsAdmin(bool tune, bool full)
+        private bool awaitingElevation;
+        private const string ElevationPrefix = @"Local\Volna.Elevation.";
+
+        // A successful ShellExecute only means that a process was created.
+        // Confirm both the Windows token and the running core before closing
+        // the original window. The event carries no settings or privileges.
+        private static EventWaitHandle CreateElevationEvent(string token)
         {
+            var acl = new EventWaitHandleSecurity();
+            using (var identity = WindowsIdentity.GetCurrent())
+                acl.AddAccessRule(new EventWaitHandleAccessRule(identity.User,
+                    EventWaitHandleRights.FullControl, AccessControlType.Allow));
+            acl.AddAccessRule(new EventWaitHandleAccessRule(
+                new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+                EventWaitHandleRights.Modify, AccessControlType.Allow));
+            var ready = new EventWaitHandle(false, EventResetMode.ManualReset, ElevationPrefix + token, out bool created, acl);
+            if (created) return ready;
+            ready.Dispose();
+            throw new InvalidOperationException();
+        }
+
+        private static bool ElevationEvent(string token, bool confirm)
+        {
+            try
+            {
+                // Do not keep the parent's event alive during initialization.
+                // A late child must not start tuning after a timeout.
+                using (var ready = EventWaitHandle.OpenExisting(ElevationPrefix + token, EventWaitHandleRights.Modify))
+                    return !confirm || ready.Set();
+            }
+            catch (WaitHandleCannotBeOpenedException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+
+        private static bool WaitForElevation(Process next, EventWaitHandle ready)
+        {
+            if (next == null) return false;
+            var clock = Stopwatch.StartNew();
+            while (clock.Elapsed < TimeSpan.FromSeconds(30))
+            {
+                if (ready.WaitOne(120)) return true;
+                try { if (next.HasExited) return false; }
+                catch (Win32Exception) { } // Higher integrity can deny process queries.
+            }
+            return false;
+        }
+
+        private async Task RestartAsAdmin(bool tune, bool full)
+        {
+            if (closing || disconnected || preparingElevation || Busy || browser || state.supported ||
+                state.active != null || state.dns != null || state.autoManaged) return;
             string token = Guid.NewGuid().ToString("N");
             string key = BuildInfo.Version + "|" + token;
             if (!StoreDraft(key, tune, full))
             {
                 error = English.T("Откройте Волну от имени администратора и повторите выбор.");
                 Render();
-                return false;
+                return;
             }
-            bool started = false;
-            try { return started = RequestAdmin("--resume " + token); }
+
+            preparingElevation = awaitingElevation = true;
+            timer.Stop();
+            ++generation;
+            Enable("Root", false);
+            bool confirmed = false, declined = false;
+            try
+            {
+                using (var ready = CreateElevationEvent(token))
+                using (var next = StartAdministrator("--resume " + token))
+                    confirmed = await Task.Run(() => WaitForElevation(next, ready));
+            }
+            catch (Win32Exception ex) { declined = ex.NativeErrorCode == 1223; }
+            catch (Exception) { } // Keep the original session usable on a failed launch.
             finally
             {
-                if (!started)
+                awaitingElevation = false;
+                try
                 {
-                    try
-                    {
-                        using (var settings = Registry.CurrentUser.OpenSubKey(UpdateSettings + @"\Updates", true))
-                            settings?.DeleteValue(RestartKey(key), false);
-                    }
-                    catch (Exception) { }
+                    using (var settings = Registry.CurrentUser.OpenSubKey(UpdateSettings + @"\Updates", true))
+                        settings?.DeleteValue(RestartKey(key), false);
                 }
+                catch (Exception) { }
             }
+            if (confirmed) { Window.Close(); return; }
+            preparingElevation = false;
+            Enable("Root", true);
+            error = declined ? English.T("Перезапуск отменён.") :
+                English.T("Не удалось запустить «Систему» с правами администратора. Закройте Волну и выберите для Volna.exe «Запуск от имени администратора».");
+            Render();
+            Schedule();
+        }
+
+        private Selection SystemSelection(Selection restored)
+        {
+            if (restored != null && !IsBrowser(restored.profile)) return restored;
+            // Another administrator account cannot read this user's DPAPI
+            // draft. Never replay a survey or inherit that account's mode.
+            resumeDraft = null;
+            error = English.T("Режим «Система» открыт. Не удалось перенести настройки. Выберите сервисы и профиль заново.");
+            return new Selection { profile = state.System[0].id, services = state.Initial.services };
         }
 
         private async Task<Selection> ReadRestartChoice()

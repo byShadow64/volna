@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
@@ -64,20 +63,7 @@ namespace Volna
             if (!run) { Navigate("Profiles"); return; }
             if (!browser && !state.supported)
             {
-                if (state.active != null || state.dns != null || state.autoManaged) return;
-                try
-                {
-                    if (RestartAsAdmin(true, full))
-                    {
-                        preparingElevation = true;
-                        Window.Close();
-                    }
-                }
-                catch (Win32Exception ex)
-                {
-                    error = ex.NativeErrorCode == 1223 ? English.T("Перезапуск отменён.") : ex.Message;
-                    Render();
-                }
+                await RestartAsAdmin(true, full);
                 return;
             }
             forceTune = full;

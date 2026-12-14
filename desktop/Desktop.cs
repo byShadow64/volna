@@ -44,9 +44,16 @@ namespace Volna
                 if (args.Length != 0 && args[0] == "--prepare") return RunUpdateWorker(args);
                 if (args.Length > 0 && args[0] == "--updated" && !ValidRestart(args))
                     throw new InvalidDataException(English.T("После обновления запущена другая версия. Проверьте папку Волны и ярлык."));
+                bool resume = args.Length > 0 && args[0] == "--resume";
+                if (resume)
+                {
+                    if (args.Length != 2 || !Guid.TryParseExact(args[1], "N", out _)) return 1;
+                    if (!IsElevated()) return 740; // ERROR_ELEVATION_REQUIRED
+                    if (!ElevationEvent(args[1], false)) return 1223;
+                }
                 var app = new Application();
                 var ui = new Desktop { startInTray = args.Length == 1 && args[0] == "--startup" };
-                if (args.Length == 2 && args[0] == "--resume" && Guid.TryParseExact(args[1], "N", out _) && IsElevated())
+                if (resume)
                     ui.elevationKey = BuildInfo.Version + "|" + args[1];
                 ui.updated = args.Length > 0 && args[0] == "--updated";
                 if (ui.updated && args.Length >= 3)
@@ -64,6 +71,7 @@ namespace Volna
             }
             catch (Exception ex)
             {
+                if (args.Length > 0 && args[0] == "--resume") return 1;
                 MessageBox.Show(ex.GetBaseException().Message, English.T("Волна"), MessageBoxButton.OK, MessageBoxImage.Error);
                 return 1;
             }
@@ -168,11 +176,13 @@ namespace Volna
             state = reply.state;
             if (state.version != BuildInfo.Version || !String.IsNullOrEmpty(reply.error))
                 throw new InvalidDataException(English.T("Проверьте версию файлов приложения и распакуйте архив целиком."));
+            if (elevationKey != null && (!state.supported || state.active != null || state.dns != null || state.autoManaged))
+                throw new InvalidOperationException();
             Show("Rights", state.supported);
             MakeDns();
             var restored = updated || elevationKey != null ? await ReadRestartChoice() : null;
             if (closing) return;
-            var initial = state.active ?? restored ?? state.Initial;
+            var initial = elevationKey != null ? SystemSelection(restored) : state.active ?? restored ?? state.Initial;
             plan = initial.routes != null ? initial : state.plan;
             lastSurvey = ReadSurvey();
             SelectServices(initial.services);
@@ -182,12 +192,12 @@ namespace Volna
             InitializeUpdates();
             Enable("Pages", true);
             Schedule();
-            ResumeRequestedTune();
+            if (elevationKey == null) ResumeRequestedTune();
         }
 
         private void Schedule()
         {
-            if (closing || disconnected) return;
+            if (closing || disconnected || preparingElevation) return;
             timer.Interval = TimeSpan.FromMilliseconds(Busy ? 370 : 1600);
             timer.Start();
         }
@@ -246,7 +256,7 @@ namespace Volna
         // stale snapshots and schedule exactly one next poll after the reply.
         private async Task Exchange(string action)
         {
-            if (pending || closing || disconnected || state == null) return;
+            if (pending || closing || disconnected || preparingElevation || state == null) return;
             timer.Stop();
             int ticket = ++generation;
             if (action == "stop") StopAiWindow();
@@ -305,7 +315,7 @@ namespace Volna
         {
             if (finished) return;
             args.Cancel = true;
-            if (closing) return;
+            if (closing || awaitingElevation) return;
             if (!preparingElevation && state != null && !disconnected && !ConfirmClose()) return;
             if (restartAfterUpdate || deferredOffer) SaveRestartChoice(manualOffer);
             closing = true;
@@ -352,21 +362,7 @@ namespace Volna
         private void Power()
         {
             if (powerAction != "elevate") { _ = Exchange(powerAction); return; }
-            if (Busy || state.active != null || state.dns != null || state.supported) return;
-            try
-            {
-                if (RestartAsAdmin(false, false))
-                {
-                    // A second instance is about to open these same files.
-                    preparingElevation = true;
-                    Window.Close();
-                }
-            }
-            catch (Win32Exception ex)
-            {
-                error = ex.NativeErrorCode == 1223 ? English.T("Перезапуск отменён.") : ex.Message;
-                Render();
-            }
+            _ = RestartAsAdmin(false, false);
         }
 
         private int pacCopy;

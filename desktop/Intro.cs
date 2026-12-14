@@ -189,14 +189,14 @@ namespace Volna
         private async Task LaunchAsync()
         {
             Intro splash = null;
-            if (!updated && !startInTray && motion && Get<CheckBox>("ShowIntro").IsChecked == true)
+            if (elevationKey == null && !updated && !startInTray && motion && Get<CheckBox>("ShowIntro").IsChecked == true)
             {
                 try { splash = new Intro(); splash.Show(); }
                 catch (Exception) { splash?.Skip(); splash = null; }
             }
             try
             {
-                if (splash == null && !startInTray) Window.Show();
+                if (elevationKey == null && splash == null && !startInTray) Window.Show();
                 var ready = InitializeAsync();
                 if (splash != null)
                 {
@@ -208,6 +208,14 @@ namespace Volna
                     if (!closing) Window.Show();
                 }
                 await ready;
+                if (elevationKey != null && !closing)
+                {
+                    if (browser || Current == null || IsBrowser(Current.id)) throw new InvalidOperationException();
+                    Navigate("Profiles");
+                    Window.Show();
+                    if (!ElevationEvent(elevationKey.Split('|')[1], true)) throw new OperationCanceledException();
+                    ResumeRequestedTune();
+                }
                 if (updated && !closing)
                 {
                     Text("Version", English.T("Обновлено до ") + BuildInfo.Version);
@@ -221,9 +229,13 @@ namespace Volna
             {
                 splash?.Skip();
                 if (closing) return;
-                if (!Window.IsVisible) Window.Show();
-                MessageBox.Show(Window, ex.Message, English.T("Не удалось запустить Волну"),
-                    MessageBoxButton.OK, MessageBoxImage.Error);
+                // During a handoff the original window owns error reporting.
+                if (elevationKey == null)
+                {
+                    if (!Window.IsVisible) Window.Show();
+                    MessageBox.Show(Window, ex.Message, English.T("Не удалось запустить Волну"),
+                        MessageBoxButton.OK, MessageBoxImage.Error);
+                }
                 Environment.ExitCode = 1;
                 disconnected = true;
                 Window.Close();

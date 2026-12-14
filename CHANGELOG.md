@@ -2,9 +2,15 @@
 
 ## [1.1.1](https://github.com/byShadow64/volna/releases/tag/v1.1.1) · 14 декабря 2026
 
-В тёмной теме названия проверок и домены в раскрытых строках сервисов теперь отображаются светлым текстом. Цвет меняется вместе с темой на вкладках **Обзор** и **Диагностика**, даже если список уже открыт.
+- **Список сервисов.** В тёмной теме названия проверок и домены в раскрытых строках сервисов теперь отображаются светлым текстом. Цвет меняется вместе с темой на вкладках **Обзор** и **Диагностика**, даже если список уже открыт.
+- **Заголовок окна.** В Windows 11 заголовок окна повторяет цвета темы Волны. В поддерживаемых сборках Windows 10 для тёмной темы используется системный тёмный заголовок. При высокой контрастности цвета заголовка задаёт Windows.
+- **Переход в «Систему».** После установки Волна запускается с обычными правами. При ручном переходе через `runas` и UAC прежнее окно остаётся открытым, пока новое окно и ядро не подтвердят права администратора. Если вы указали другую учётную запись администратора и выбор сервисов недоступен, Волна откроет режим **Система** без автонастройки и предложит выбрать сервисы заново.
 
-In dark mode, expanded service rows now show check names and domains in light text. On **Overview** and **Diagnostics**, the text color follows theme changes even when the list is already open.
+**English**
+
+- **Service list.** In dark mode, expanded service rows now show check names and domains in light text. On **Overview** and **Diagnostics**, the text color follows theme changes even when the list is already open.
+- **Title bar.** On Windows 11, the title bar matches Volna’s theme colors. In dark mode, supported Windows 10 builds use the system’s dark title bar. With high contrast enabled, Windows controls the title bar colors.
+- **Switching to System mode.** Volna starts with standard privileges after installation. When you switch manually through `runas` and UAC, the original window stays open until the new window and core confirm administrator privileges. If you use a different administrator account and your service selection is unavailable, Volna opens **System** mode without running Auto-tune and asks you to select the services again.
 
 ## [1.1.0](https://github.com/byShadow64/volna/releases/tag/v1.1.0) · 14 декабря 2026
 

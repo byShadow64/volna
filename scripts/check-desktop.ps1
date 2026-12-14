@@ -153,6 +153,10 @@ try {
     $type.GetField('updateTimer', $flags).GetValue($desktop).Stop()
     if (-not $window.IsVisible -or $app.Windows.Count -ne 1) { throw 'Intro did not hand off to the main window.' }
     Write-Host 'Startup handed off from the animated intro to the main window.'
+    if ($assembly.GetName().Version -ge [Version]'1.1.1.0') {
+        . "$PSScriptRoot/check-titlebar.ps1"
+        Test-TitleBar $window
+    }
     $core = Find-VolnaCore $PID
     if ($null -eq $core) { throw 'Cannot find the WPF test backend.' }
 

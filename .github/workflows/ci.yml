@@ -130,7 +130,7 @@ jobs:
   desktop:
     needs: package
     runs-on: windows-latest
-    timeout-minutes: 8
+    timeout-minutes: 11
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -149,6 +149,11 @@ jobs:
           VOLNA_TEST_LOCAL_PROFILE: '1'
           VOLNA_RECORD_WAVES: '1'
         run: ./scripts/check-desktop.ps1
+      - name: Verify the System restart with restricted and administrator tokens
+        if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.repository == 'byShadow64/volna'
+        shell: powershell
+        timeout-minutes: 2
+        run: ./scripts/check-elevation.ps1
       - name: Upgrade a real 1.1.0 install with the candidate before release
         if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.repository == 'byShadow64/volna'
         shell: powershell
