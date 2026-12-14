@@ -23,7 +23,7 @@ go mod verify
 go vet ./...
 go test ./...
 go run ./scripts/build.go
-python3 -I scripts/check_package.py --compare-build --tag v1.1.1
+python3 -I scripts/check_package.py --compare-build --tag v1.1.2
 python3 -B scripts/test_package.py
 python3 -B scripts/test_directory.py
 python3 -B scripts/test_manifest.py
@@ -48,7 +48,7 @@ go tool cover -html=coverage.out -o coverage.html
 - При проверке другой версии возьмите тег из `scripts/build.go`. Для сборки без упаковки ZIP есть флаг `-stage`. После изменения ядра пересоберите оба файла. Окно сверяет SHA-256 ядра при каждом запуске.
 - В Linux запустите `(cd licenses/source && sha256sum --strict --check SHA256SUMS)`. При замене движка проверьте контрольные суммы, [лицензии и исходный код](THIRD_PARTY.md) его компонентов.
 - При изменении автонастройки добавьте контрольные замеры в [тесты подбора](internal/tune/tune_test.go). Проверьте [смену набора сервисов в одной сети](internal/app/memory_choices_test.go), [резервные профили](internal/app/reserve_test.go), сохранение ручных настроек, отмену и откат при отказе DNS. В [итогах настройки](internal/app/impact_test.go) сравнивайте только одинаковые адреса. После смены сети и очистки памяти сетей проверьте, что предыдущие итоги исчезли.
-- При изменении обновлений проверьте совместимость с установленной версией 1.1.0. Ключ `-Fixture` [проверяет подпись](scripts/check-manifest-signature.ps1) на сохранённом примере без доступа к GitHub. В Windows [тест установки](scripts/check-upgrade-candidate.ps1) использует установщик 1.1.0 и имитацию метаданных будущего выпуска. Перед публикацией GitHub Actions отдельно проверяет подлинную подпись коммита с хешем нового `SHA256SUMS.txt`.
+- При изменении обновлений проверьте совместимость с установленной версией 1.1.1. Ключ `-Fixture` [проверяет подпись](scripts/check-manifest-signature.ps1) на сохранённом примере без доступа к GitHub. В Windows [тест установки](scripts/check-upgrade-candidate.ps1) использует установщик 1.1.1 и имитацию метаданных будущего выпуска. Перед публикацией GitHub Actions отдельно проверяет подлинную подпись коммита с хешем нового `SHA256SUMS.txt`.
 - При добавлении сервиса согласуйте [карточки и поиск](desktop/SurveyCatalog.cs), [владение доменами](internal/profiles/services.go), [контрольные запросы](internal/probe/services.go) и [категории DNS](internal/catalog/catalog.go). Добавьте подписи и проверку интерфейса на обоих языках. Для пользовательских сайтов сохраняйте ограничение на точное публичное имя.
 
 ### Дополнительные сайты

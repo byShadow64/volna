@@ -1,5 +1,15 @@
 # История версий
 
+## [1.1.2](https://github.com/byShadow64/volna/releases/tag/v1.1.2) · 14 декабря 2026
+
+- **Переход в «Систему».** Если новая копия запустилась без прав администратора (код 740), Волна один раз повторяет запрос `runas` через Проводник Windows. Отмена UAC или отказ Windows останавливает переход. Исходное окно остаётся открытым, пока новое окно и ядро не подтвердят права.
+- При сбое Волна различает отсутствие прав, ошибку запуска и истечение времени ожидания.
+
+**English**
+
+- **Switching to System mode.** If the new process starts without administrator privileges (code 740), Volna retries `runas` once through Windows Explorer. Cancelling UAC or a Windows denial stops the switch. The original window stays open until the new window and core confirm administrator privileges.
+- Volna distinguishes missing privileges, startup failures and timeouts in its error messages.
+
 ## [1.1.1](https://github.com/byShadow64/volna/releases/tag/v1.1.1) · 14 декабря 2026
 
 - **DNS по категориям.** Автовыбор сравнивает 14 провайдеров. Серверы с пометкой «вручную» исключены из автовыбора и резерва. Фильтры могут блокировать сайты, а Smart DNS может направлять соединения через серверы оператора.
