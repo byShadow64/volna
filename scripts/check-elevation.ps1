@@ -34,9 +34,15 @@ function Test-ResumeRefusal {
                 # The child can finish between WaitForExit and the window lookup.
                 try { $handle = $child.MainWindowHandle }
                 catch [InvalidOperationException] { if ($child.HasExited) { break }; throw }
-                if ($handle -ne [IntPtr]::Zero -or $clock.ElapsedMilliseconds -gt 10000) {
-                    throw 'Rejected restart opened a window or failed to exit.'
+                # Windows PowerShell can turn a throwing property getter into
+                # $null. Accept that race only if the process really exited.
+                # A nonzero handle always fails, even for a short-lived window.
+                if ($null -eq $handle) {
+                    if ($child.HasExited) { break }
+                    throw 'Could not read the window handle of a running restart.'
                 }
+                if ($handle -ne [IntPtr]::Zero) { throw "Rejected restart opened a window ($handle)." }
+                if ($clock.ElapsedMilliseconds -gt 10000) { throw 'Rejected restart did not exit within 10 seconds.' }
             }
             if ($Restricted) {
                 if ($child.ExitCode -ne 740 -or $ready.WaitOne(0)) { throw 'Expected ERROR_ELEVATION_REQUIRED.' }
