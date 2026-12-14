@@ -79,6 +79,8 @@ namespace Volna
             Get<CheckBox>("TuneDns").IsChecked = draft.tuneDns;
             if (draft.dns != null)
             {
+                windowsDns = draft.dnsScope == "windows";
+                dnsScopeEdited = true;
                 foreach (var row in dnsRows)
                     row.Value.Server.SelectedValue = draft.dns.TryGetValue(row.Key, out var value) ? value : "off";
                 dnsEdited = true;

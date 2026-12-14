@@ -375,6 +375,22 @@ try {
         if ($manual.Count -ne 1 -or $manual.Values -notcontains 'quad9') {
             throw 'The one-click tuner ignored the explicit DNS choice.'
         }
+        if ($assembly.GetName().Version -ge [Version]'1.1.1.0') {
+            # No real DNS queries. A browser-only Smart DNS draft cannot
+            # follow a profile switch to Windows, or vice versa.
+            $boxes[0].SelectedValue = 'geohide-eu'
+            Invoke-UiEvents
+            $chooseMode = $type.GetMethod('ChangeMode', $flags)
+            $null = $chooseMode.Invoke($desktop, @($false))
+            if ($tuneZones.Invoke($desktop, $null).Count) { throw 'Browser DNS reached System.' }
+            Invoke-UiButton 'DnsWindows'
+            if ($tuneZones.Invoke($desktop, $null).Values -notcontains 'geohide-eu') { throw 'Lost explicit Windows choice.' }
+            $null = $chooseMode.Invoke($desktop, @($true))
+            if ($tuneZones.Invoke($desktop, $null).Count) { throw 'Windows DNS reached Browser.' }
+            Invoke-UiButton 'DnsBrowser'
+            $boxes[0].SelectedValue = 'quad9'
+            Invoke-UiEvents
+        }
         Invoke-UiButton 'HelpTab'
         $guide = Get-UiElement 'Guide'
         if (-not $guide.IsVisible -or $guide.Children.Count -eq 0 -or (Get-UiElement 'DnsPage').IsVisible) {

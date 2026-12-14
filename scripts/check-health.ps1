@@ -132,6 +132,8 @@ function Test-RestartChoice([object]$Desktop) {
             throw 'Privilege handoff lost symptoms, DNS exclusions, or the interactive choice.'
         }
         if ($type.Assembly.GetName().Version -ge [Version]'1.1.1.0') {
+            $expectedScope = if ($type.GetField('windowsDns',$flags).GetValue($Desktop)) { 'windows' } else { 'browser' }
+            if ($draft.dnsScope -ne $expectedScope) { throw 'DNS scope was lost during UAC.' }
             $pick = $type.GetMethod('SystemSelection', $flags)
             if ($pick.Invoke($Desktop, @($result)).profile -ne 'smart-system') { throw 'Lost System routes.' }
             $snapshot = $type.GetField('state',$flags).GetValue($Desktop)

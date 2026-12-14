@@ -2,12 +2,18 @@
 
 ## [1.1.1](https://github.com/byShadow64/volna/releases/tag/v1.1.1) · 14 декабря 2026
 
+- **DNS по категориям.** Автовыбор сравнивает 14 провайдеров. Серверы с пометкой «вручную» исключены из автовыбора и резерва. Фильтры могут блокировать сайты, а Smart DNS может направлять соединения через серверы оператора.
+- **Пинг DNS** проверяет каждый сервер трижды на `example.com` без изменения настроек. Сначала показаны серверы с наибольшим числом успешных ответов. При равенстве выше тот, у которого меньше медиана задержки.
+- **Браузер.** Теперь при отмене досрочного обновления DNS или достижении лимита запросов Волна сохраняет действующую запись кеша. При промежуточном ответе HTTP от настроенного прокси Волна ждёт итогового статуса `CONNECT`.
 - **Список сервисов.** В тёмной теме названия проверок и домены в раскрытых строках сервисов теперь отображаются светлым текстом. Цвет меняется вместе с темой на вкладках **Обзор** и **Диагностика**, даже если список уже открыт.
 - **Заголовок окна.** В Windows 11 заголовок окна повторяет цвета темы Волны. В поддерживаемых сборках Windows 10 для тёмной темы используется системный тёмный заголовок. При высокой контрастности цвета заголовка задаёт Windows.
 - **Переход в «Систему».** После установки Волна запускается с обычными правами. При ручном переходе через `runas` и UAC прежнее окно остаётся открытым, пока новое окно и ядро не подтвердят права администратора. Если вы указали другую учётную запись администратора и выбор сервисов недоступен, Волна откроет режим **Система** без автонастройки и предложит выбрать сервисы заново.
 
 **English**
 
+- **DNS by category.** Auto compares 14 providers. Servers marked as manual are excluded from automatic selection and backups. Filters may block sites, and Smart DNS may route connections through the operator’s servers.
+- **Test DNS** looks up `example.com` three times on every server without changing settings. Servers with more successful replies appear first. Median response time breaks ties.
+- **Browser.** Cancelling an early DNS refresh or hitting the lookup limit now preserves valid cache entries. If a configured proxy sends an interim HTTP response, Volna waits for the final `CONNECT` status.
 - **Service list.** In dark mode, expanded service rows now show check names and domains in light text. On **Overview** and **Diagnostics**, the text color follows theme changes even when the list is already open.
 - **Title bar.** On Windows 11, the title bar matches Volna’s theme colors. In dark mode, supported Windows 10 builds use the system’s dark title bar. With high contrast enabled, Windows controls the title bar colors.
 - **Switching to System mode.** Volna starts with standard privileges after installation. When you switch manually through `runas` and UAC, the original window stays open until the new window and core confirm administrator privileges. If you use a different administrator account and your service selection is unavailable, Volna opens **System** mode without running Auto-tune and asks you to select the services again.

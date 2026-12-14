@@ -118,6 +118,7 @@ namespace Volna
             map["Не менять"] = "No change";
             map["Авто"] = "Auto";
             map["DNS определяет внешний прокси"] = "External proxy handles DNS";
+            map["В разделе DNS выбран другой режим"] = "DNS is set to a different mode";
             map["Правила останутся без изменений"] = "Rules will stay unchanged";
             map["Только профили подключения"] = "Connection profiles only";
             map["Все категории"] = "All categories";

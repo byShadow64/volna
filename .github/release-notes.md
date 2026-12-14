@@ -1,5 +1,13 @@
 [**Скачать Волну 1.1.1 для Windows x64**](https://github.com/byShadow64/volna/releases/download/v1.1.1/Volna-1.1.1-windows-amd64.zip) · [SHA-256](https://github.com/byShadow64/volna/releases/download/v1.1.1/SHA256SUMS.txt) · [Руководство](https://github.com/byShadow64/volna/blob/v1.1.1/README.md)
 
+### DNS и подключение
+
+В [каталоге DNS](https://github.com/byShadow64/volna/blob/v1.1.1/docs/DNS.md) теперь 35 профилей. В автовыборе участвуют 14 из них. Ручной выбор DNS для браузера не переносится на всю Windows при смене режима. Варианты с пометкой «вручную» Волна не назначает автоматически даже в резерв. Фильтры могут блокировать сайты. Smart DNS может направлять трафик отдельных сайтов через серверы оператора. Выбирайте только доверенные сервисы.
+
+**Пинг DNS** трижды запрашивает адреса `example.com` у каждого сервера, включая варианты для ручного выбора. Список отсортирован по числу успешных ответов, затем по задержке. Для проверки выбранных категорий без применения правил нажмите **Только проверить**.
+
+В режиме **Браузер** при отмене досрочного обновления DNS или достижении лимита запросов Волна сохраняет действующую запись кеша до истечения её срока. Если настроенный прокси прислал промежуточный ответ HTTP, Волна ждёт итогового статуса.
+
 ### Читаемость в тёмной теме
 
 На вкладках **Обзор** и **Диагностика** в раскрытых строках сервисов названия проверок и домены теперь отображаются светлым текстом. Например, в разделе **ИИ** видны и метка HTTPS, и адрес сайта. При смене темы список можно оставить открытым.
@@ -19,6 +27,14 @@
 ---
 
 [**Download Volna 1.1.1 for Windows x64**](https://github.com/byShadow64/volna/releases/download/v1.1.1/Volna-1.1.1-windows-amd64.zip) · [SHA-256](https://github.com/byShadow64/volna/releases/download/v1.1.1/SHA256SUMS.txt) · [English guide](https://github.com/byShadow64/volna/blob/v1.1.1/README.en.md)
+
+### DNS and connections
+
+The [DNS directory](https://github.com/byShadow64/volna/blob/v1.1.1/docs/DNS.md) now offers 35 profiles. Auto can choose from 14. Switching modes keeps browser-only DNS choices out of Windows. Servers marked as manual are excluded from automatic selection and backups. Filters may block sites. Smart DNS may route traffic for some sites through the operator’s servers. Choose only services you trust.
+
+**Test DNS** looks up `example.com` three times on every server, including manual options. Results are sorted by the number of successful replies, then by latency. To test selected categories without applying the rules, click **Check only**.
+
+In **Browser** mode, cancelling an early DNS refresh or hitting the lookup limit now preserves the existing cache entry with its original expiry time. If a configured proxy sends an interim HTTP response, Volna waits for the final status.
 
 ### Dark mode readability
 

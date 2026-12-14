@@ -65,7 +65,13 @@ public static class VolnaFrameCheck {
             }
             # WPF RenderTargetBitmap omits the native caption. Ask only the
             # test HWND to draw its upper edge, never copy the desktop.
-            Start-Sleep -Milliseconds 280
+            # Process animation frames throughout the transition. A single
+            # sleep blocks WPF and would capture a stale client area.
+            $settle = [Diagnostics.Stopwatch]::StartNew()
+            while ($settle.ElapsedMilliseconds -lt 460) {
+                Invoke-UiEvents
+                Start-Sleep -Milliseconds 20
+            }
             Invoke-UiEvents
             $scale = [Windows.Media.VisualTreeHelper]::GetDpi($Window).DpiScaleX
             $bitmap = [Drawing.Bitmap]::new([int]($Window.ActualWidth * $scale), [int](100 * $scale))

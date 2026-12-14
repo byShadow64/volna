@@ -47,8 +47,7 @@ var directory = []struct{ id, name, kind, endpoint string }{
 	{"comss", "Comss.one", "smart", "https://dns.comss.one/dns-query"},
 	{"dnsai", "DNS-AI", "smart", "https://dns.dns-ai.ru/dns-query"},
 	{"bezmezhau", "Bezmezhau", "smart", "https://dns.bezmezhau.com/dns-query"},
-	{"dnsdoh", "dnsdoh.art", "smart", "https://dnsdoh.art/dns-query"},
-	{"astracat", "AstraCat", "smart", "https://dns.astracat.network/dns-query"},
+	{"dnsdoh", "dnsdoh.art", "filter", "https://dnsdoh.art/dns-query"},
 }
 
 var providers = func() map[string]string {

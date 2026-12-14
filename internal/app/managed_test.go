@@ -198,6 +198,65 @@ func TestRepairOnlyAutoDNS(t *testing.T) {
 	}
 }
 
+func TestRepairSkipsUnappliedManualDNS(t *testing.T) {
+	for _, tc := range []struct {
+		provider string
+		mixed    bool
+	}{
+		{"geohide", false},
+		{"google", true}, // Automatic eligibility does not override an explicit choice.
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			r := networkRequest("browser", "chat")
+			r.DNS["chat"] = tc.provider
+			if tc.mixed {
+				r.DNS["video"] = "auto"
+			}
+			var active catalog.Plan
+			var calls int
+			c, _ := setup(t, System{
+				OptimizeDNS: func(ctx context.Context, choices map[string]string) (catalog.Plan, error) {
+					calls++
+					p, err := networkPlan(ctx, choices)
+					if !r.Repair {
+						// The named provider failed its initial DNS trials.
+						delete(p, "chat")
+					} else if !maps.Equal(choices, map[string]string{"video": "auto"}) {
+						t.Errorf("background DNS trial included a manual choice: %v", choices)
+					}
+					return p, err
+				},
+				EnableDNS: func(p catalog.Plan, _ string) (func() error, error) {
+					active = p
+					return func() error { active = nil; return nil }, nil
+				},
+				Probe: func(_ context.Context, services []string, n int) probe.Report {
+					if r.Repair && active["chat"].Provider == "" {
+						return selectedSamples(n, 0, 0, services)
+					}
+					return selectedSamples(n, 100, 110, services)
+				},
+			})
+			begin(t, c, r)
+			first := finish(t, c)
+			if first.Error != "" || !first.AutoManaged || first.DNS["chat"].Provider != "" ||
+				r.DNS["chat"] != tc.provider {
+				t.Fatalf("unexpected foreground selection: %+v, request %v", first, r.DNS)
+			}
+			r.Repair = true
+			begin(t, c, r)
+			s := finish(t, c)
+			wantCalls := 1
+			if tc.mixed {
+				wantCalls++
+			}
+			if s.Error != "" || calls != wantCalls || !maps.Equal(s.DNS, first.DNS) || !maps.Equal(active, first.DNS) {
+				t.Fatalf("background DNS changed: calls=%d, active=%v, error=%q", calls, active, s.Error)
+			}
+		})
+	}
+}
+
 func TestTunePreparesEngineOnlyForExplicitSystemTune(t *testing.T) {
 	for _, mode := range []string{"ok", "unsupported", "cancel", "not-ready", "failure"} {
 		t.Run(mode, func(t *testing.T) {

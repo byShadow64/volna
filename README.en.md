@@ -175,7 +175,7 @@ Before automatically changing profiles, Volna checks network traffic and Windows
 
 ### How Volna selects DNS providers
 
-By default, Volna compares your system DNS resolver with nine providers across all five categories, including AI. The DNS categories are independent of the service switches on **Profiles**. To narrow the search, select categories and providers on the **DNS by category** tab. If you choose a provider manually, Volna tests only that provider for the category. Turn off **Tune DNS** to test profiles alone.
+By default, Volna compares your system DNS resolver with [14 DNS over HTTPS providers](docs/DNS.md) across all five categories, including AI. The DNS categories are independent of the service switches on **Profiles**. To narrow the search, select categories and providers on the **DNS by category** tab. If you choose a provider manually, Volna tests only that provider for the category. Turn off **Tune DNS** to test profiles alone.
 
 - Volna adds hosts for the selected services and symptoms to the category’s reference names. For example, the default Cursor check covers `cursor.com` and `api2.cursor.sh` alongside `github.com` and `gitlab.com`. Custom domains and entries from the additional site catalog are excluded from DNS selection.
 - Auto-tune eliminates providers that miss any name in the first round. The second round rechecks system DNS and the remaining contenders. Both primary and backup providers must pass all checks in both rounds. Volna ranks eligible providers by latency for the selected services, using the slower of the two medians.
@@ -235,7 +235,7 @@ If a check fails, Volna compares the selected service with the other results fro
 
 ## DNS by category
 
-**Test DNS** compares nine providers without changing any settings. Volna sends each provider three DNS queries for `example.com` over HTTPS. For each provider, it shows the median response time for successful queries and the number of successes out of three. Test the categories you use separately, since results can vary by site.
+**Test DNS** looks up `example.com` three times on every server in the [DNS directory](docs/DNS.md), including manual options. Volna runs up to 18 checks at a time. Servers with more successful replies appear first. Median response time breaks ties. Your profile and DNS rules stay unchanged. To test the categories you use, select them and click **Check only**.
 
 <details>
 <summary>Show the DNS settings in Volna</summary>
@@ -256,10 +256,11 @@ If a check fails, Volna compares the selected service with the other results fro
 | Development | GitHub, GitLab, npm, PyPI, Cursor, GitHub Copilot |
 | Gaming | Steam, Epic Games, GOG |
 
-Rules apply only to [domains in the selected categories](internal/catalog/catalog.go) and their subdomains. The nine supported DNS over HTTPS (DoH) providers are [Google](https://developers.google.com/speed/public-dns/docs/doh), [Cloudflare](https://developers.cloudflare.com/1.1.1.1/encryption/dns-over-https/), [Quad9](https://quad9.net/service/service-addresses-and-features/), [AdGuard Unfiltered](https://adguard-dns.io/en/public-dns.html), [Mullvad](https://mullvad.net/en/help/dns-over-https-and-dns-over-tls), [Control D Unfiltered](https://docs.controld.com/docs/free-dns), [DigiGes (Digitale Gesellschaft)](https://www.digitale-gesellschaft.ch/dns/), [LibreDNS](https://libredns.gr/) and [UncensoredDNS](https://blog.uncensoreddns.org/dns-servers/).
+Rules apply only to [domains in the selected categories](internal/catalog/catalog.go) and their subdomains. [Third-party DNS providers see the queried names](SECURITY.md#кто-видит-запросы-dns) even when you run a check without applying the results.
 
-- On this tab, **Auto** checks each hostname once with all nine providers. Across all categories that means 13 names and 117 checks per click. Each check can include separate DNS queries for IPv4 and IPv6. Volna ranks providers by successful responses and latency. If a query fails temporarily, Volna can retry it once with a backup provider that resolved every hostname in the category.
-- With **manual selection**, only the provider you choose receives the test hostnames and subsequent queries. There is no backup provider.
+- On this tab, **Auto** checks each hostname once with all 14 providers. Across all categories that means 13 names and 182 checks per click. Each check can include separate DNS queries for IPv4 and IPv6. Volna ranks providers by successful responses and latency. If a query fails temporarily, Volna can retry it once with a backup provider that resolved every hostname in the category.
+- With **manual selection**, only the provider you choose receives that category’s test hostnames and subsequent queries. There is no backup provider.
+- Volna excludes servers marked **manual** from automatic selection, including backups. **Filtered** DNS servers may block sites. **Smart DNS** may route connections to certain sites through the operator’s servers. Choose only operators you trust.
 
 If any selected category returns no usable addresses, Volna keeps the previous settings. Encrypted DNS may help if a network substitutes a website’s address or reports that its domain does not exist. Your network also determines which DNS servers are reachable. Changing DNS alone may be insufficient for restrictions based on IP address or service policies.
 
@@ -280,9 +281,9 @@ Volna tries `127.0.0.1` through `127.0.0.4`, then `::1`. If every address fails,
 ## Limitations
 
 - HTTPS and TLS checks measure endpoint availability. Use the [YouTube test](#connection-quality) for playback and Discord itself for calls. The UDP result applies only to the test server. Access to an AI model also depends on the account and region.
-- DNS leaves your public IP address, account region and service access policies unchanged. Applications with their own DNS resolver may ignore NRPT. The **Secure DNS** profile uses Google. Browser DNS rules take precedence.
+- Standard DNS leaves your public IP address unchanged. With Smart DNS, some sites may see the operator’s IP address. Each service controls its own account regions and access policies. Applications with their own DNS resolver may ignore NRPT. The **Secure DNS** profile uses Google. Browser DNS rules take precedence.
 - In Browser mode, the server name in the TLS ClientHello must be visible and match the requested domain. Sites that use Encrypted Client Hello (ECH) may be incompatible. UDP voice traffic requires System mode.
-- The **Standard** profile respects `HTTPS_PROXY` and `NO_PROXY`. Proxies that require authentication are unsupported. Browser DNS is unavailable for domains reached through an external proxy.
+- The **Standard** profile respects `HTTPS_PROXY` and `NO_PROXY`. If the configured proxy sends an interim HTTP response, Volna waits for the final status. Proxies that require authentication are unsupported. Browser DNS is unavailable for domains reached through an external proxy.
 - Volna collects no telemetry. Reports are saved locally only when you request one. Review a report before sharing it.
 
 ## Troubleshooting
@@ -353,7 +354,7 @@ These tests simulate specific conditions using Go’s virtual clock. Results on 
 
 | Scenario | Expected result |
 | --- | --- |
-| [Fast system DNS](internal/catalog/services_test.go) with YouTube, Discord and AI selected and all categories set to Auto | 154 measurements across 14 hosts. Version 0.3.1 took 260 measurements in two full rounds across 13 hosts. |
+| [Fast system DNS](internal/catalog/services_test.go) with YouTube, Discord and AI selected and all categories set to Auto | 224 measurements across 14 hosts. Version 0.3.1 took 260 measurements in two full rounds across 13 hosts. |
 | [First address unresponsive](internal/resolver/load_test.go) with a 150 ms deadline | The fallback TCP connection is ready after 95 ms. |
 | [Only the fourth DoH address responds](internal/dnsroute/availability_test.go) with a 400 ms deadline | The TLS connection is ready after 330 ms. |
 

@@ -50,7 +50,6 @@ var bootstrap = map[string][]netip.Addr{
 	"dns.dns-ai.ru":                  addresses("46.29.165.153", "2a00:b700:3::1:96", "45.15.184.29", "2a12:5940:d4ef::2"),
 	"dns.bezmezhau.com":              addresses("143.20.64.55"),
 	"dnsdoh.art":                     addresses("194.180.189.33"),
-	"dns.astracat.network":           addresses("135.106.217.200", "135.106.197.22"),
 }
 
 func addresses(ips ...string) []netip.Addr {

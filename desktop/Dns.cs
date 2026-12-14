@@ -144,6 +144,7 @@ namespace Volna
             dnsScopeEdited = true;
             windowsDns = windows;
             RenderDns();
+            RenderTuneDns();
         }
 
         // Depending on the WPF host, SelectionChanged can fire before
@@ -164,7 +165,9 @@ namespace Volna
         // Explicit choices (including exclusions) and live routes take priority.
         private Dictionary<string,string> TuneZones()
         {
-            if ((browser && state.proxy) || (state.dns != null && state.scope != (browser ? "browser" : "windows")))
+            // The DNS tab has its own scope. Picking a system profile alone
+            // must never turn a browser-only choice into a Windows rule.
+            if ((dnsEdited && browser == windowsDns) || (browser && state.proxy) || (state.dns != null && state.scope != (browser ? "browser" : "windows")))
                 return new Dictionary<string,string>();
             var zones = dnsEdited ? Zones() : dnsRows.Keys.ToDictionary(key => key, key => "auto");
             if (state.dns != null)
@@ -181,6 +184,7 @@ namespace Volna
             control.IsEnabled = !Busy && zones.Count > 0;
             string scope = browser ? English.T("Браузер") : "Windows";
             Text("TuneDnsHint", browser && state.proxy ? English.T("DNS определяет внешний прокси") :
+                dnsEdited && browser == windowsDns ? English.T("В разделе DNS выбран другой режим") :
                 zones.Count == 0 ? English.T("Правила останутся без изменений") :
                 control.IsChecked != true ? English.T("Только профили подключения") :
                 (zones.Count == dnsRows.Count ? English.T("Все категории") : English.T("Категории · ") + zones.Count + English.T(" из ") + dnsRows.Count) +

@@ -120,6 +120,12 @@ func (c *Controller) runTune(ctx context.Context, r Request, original *profiles.
 	}
 	r.Symptoms = maps.Clone(r.Symptoms)
 	r.DNS = maps.Clone(r.DNS)
+	// Active manual rules stay pinned in state.DNS. A named provider that
+	// failed or was rolled back must not be retried by a background repair.
+	maps.DeleteFunc(r.DNS, func(_, choice string) bool { return choice != "auto" })
+	if len(r.DNS) == 0 {
+		r.Scope, r.DNS = "", nil
+	}
 	r.Services = slices.Clone(r.Services)
 	c.managed = r
 	c.state.AutoManaged = true

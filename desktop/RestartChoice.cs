@@ -33,6 +33,7 @@ namespace Volna
         {
             public Selection choice { get; set; }
             public Dictionary<string, string> dns { get; set; }
+            public string dnsScope { get; set; }
             public bool tuneDns { get; set; }
             public bool full { get; set; }
             public string tune { get; set; }
@@ -53,7 +54,8 @@ namespace Volna
                 if (choice.services.Length == 0) choice.services = (state.active ?? state.Initial).services;
                 string name = RestartKey(version);
                 var draft = new RestartDraft { choice = choice, time = DateTime.UtcNow.Ticks,
-                    dns = dnsEdited ? Zones() : null, tuneDns = Get<CheckBox>("TuneDns").IsChecked == true,
+                    dns = dnsEdited ? Zones() : null, dnsScope = windowsDns ? "windows" : "browser",
+                    tuneDns = Get<CheckBox>("TuneDns").IsChecked == true,
                     tune = tune ? lastSurvey?.Encode() : null, full = full };
                 var value = ProtectedData.Protect(Encoding.UTF8.GetBytes(json.Serialize(draft)),
                     Encoding.ASCII.GetBytes(name), DataProtectionScope.CurrentUser);
@@ -201,6 +203,14 @@ namespace Volna
             if (result?.state == null || !String.IsNullOrEmpty(result.error)) return null;
             if (draft.dns != null && !draft.dns.All(pair => dnsRows.ContainsKey(pair.Key) &&
                 pair.Value != null && providers.ContainsKey(pair.Value))) return null;
+            if (draft.dns != null && draft.dnsScope != "windows" && draft.dnsScope != "browser")
+            {
+                // Older installers did not record scope. Keep the selection
+                // visible in Browser, without authorizing future DNS changes.
+                draft.dnsScope = "browser";
+                draft.tuneDns = false;
+                draft.tune = null;
+            }
             resumeDraft = draft;
             return choice;
         }
