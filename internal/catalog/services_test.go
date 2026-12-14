@@ -62,7 +62,7 @@ func TestCursorSelectionAndIsolation(t *testing.T) {
 	if err != nil || !maps.Equal(got, want) || OptimizeTotal(ctx, "dev") != 8 || OptimizeTotal(t.Context(), "dev") != 4 {
 		t.Fatalf("unexpected Cursor result %v, %v", got, err)
 	}
-	for _, id := range append(slices.Clone(providers), "system") {
+	for _, id := range append(slices.Clone(autoProviders), "system") {
 		for _, host := range names {
 			n := 1
 			if id == "system" || id == "cloudflare" || id == "adguard" {
@@ -152,11 +152,11 @@ func TestDNSColdCostWithHealthySystem(t *testing.T) {
 		got, err := optimizeWith(ctx, choices, doh, system)
 		// 13 reference names plus the Discord CDN. Each reference is
 		// measured by all providers once and by the system twice.
-		want := 14 * (len(providers) + 2)
+		want := 14 * (len(autoProviders) + 2)
 		if err != nil || len(got) != 0 || int(n.Load()) != want {
 			t.Fatal(got, err, n.Load())
 		}
-		t.Logf("healthy system cache: %d DNS samples with %d hosts, down from %d with 13", n.Load(), 14, 2*13*(len(providers)+1))
+		t.Logf("healthy system cache: %d DNS samples with %d hosts, down from %d with 13", n.Load(), 14, 2*13*(len(autoProviders)+1))
 	})
 }
 
@@ -299,5 +299,5 @@ func TestFullServiceSelectionTargets(t *testing.T) {
 			t.Errorf("missing %s", host)
 		}
 	}
-	t.Logf("all services + app symptoms: %d DNS samples at most in a full two-round comparison", len(seen)*(1+len(providers))*2)
+	t.Logf("all services + app symptoms: %d DNS samples at most in a full two-round comparison", len(seen)*(1+len(autoProviders))*2)
 }

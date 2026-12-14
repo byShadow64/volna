@@ -41,6 +41,8 @@ func TestTLSFamilyChange(t *testing.T) {
 			t.Fatal("late fallback or modified bootstrap addresses")
 		}
 		for hst, list := range bootstrap {
+			// IPv4-only manual services have no second family to alternate.
+			dual := slices.ContainsFunc(list, netip.Addr.Is6)
 			for _, winner := range list {
 				h.last[hst] = tlsWinner{winner, time.Now().Add(time.Minute)}
 				order := h.candidates(hst)
@@ -48,7 +50,7 @@ func TestTLSFamilyChange(t *testing.T) {
 					t.Fatal(hst, order)
 				}
 				for i, ip := range order {
-					if !slices.Contains(list, ip) || slices.Contains(order[:i], ip) || i > 0 && ip.Is4() == order[i-1].Is4() {
+					if !slices.Contains(list, ip) || slices.Contains(order[:i], ip) || dual && i > 0 && ip.Is4() == order[i-1].Is4() {
 						t.Fatal("not a family-alternating permutation", hst, order)
 					}
 				}

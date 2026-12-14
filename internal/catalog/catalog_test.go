@@ -107,7 +107,7 @@ func TestManualSelectionForEveryProvider(t *testing.T) {
 func TestCoverageThenLatency(t *testing.T) {
 	choices := map[string]string{"ai": "auto", "dev": "quad9"}
 	wantCalls := make(map[string]int)
-	for _, id := range dnsroute.Providers() {
+	for _, id := range dnsroute.AutomaticProviders() {
 		wantCalls[id] = len(aiSamples)
 	}
 	wantCalls["quad9"] += 2 // Manual development category.
@@ -215,7 +215,7 @@ func TestPingMediansAndOrder(t *testing.T) {
 func TestPingCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	count := int32(len(dnsroute.Providers()))
+	count := int32(min(maxConcurrent, len(dnsroute.Providers())))
 	var calls atomic.Int32
 	got, err := pingWith(ctx, func(ctx context.Context, provider, host string) (time.Duration, bool) {
 		if calls.Add(1) == count {

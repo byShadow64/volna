@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/byShadow64/volna/internal/dnsroute"
@@ -35,11 +36,12 @@ type sampleResult struct {
 	ok      bool
 }
 
-func sample(ctx context.Context, lookup measurement, provider, host string) sampleResult {
+func sample(ctx context.Context, lookup measurement, provider, host string) (result sampleResult, timedOut bool) {
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
 	elapsed, ok := lookup(ctx, provider, host)
-	return sampleResult{elapsed, ok && ctx.Err() == nil}
+	err := ctx.Err()
+	return sampleResult{elapsed, ok && err == nil}, err == context.DeadlineExceeded
 }
 
 func sampleMedian(samples []sampleResult) (time.Duration, int) {
@@ -74,20 +76,26 @@ func Ping(ctx context.Context) ([]Result, error) {
 
 func pingWith(ctx context.Context, lookup measurement) ([]Result, error) {
 	results := make([]Result, len(providers))
+	slots := make(chan struct{}, maxConcurrent)
 	var wg sync.WaitGroup
 	for i, provider := range providers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			var attempts [3]sampleResult
 			for j := range attempts {
-				if ctx.Err() != nil {
+				// Rejoin the queue between attempts. Start the timeout only
+				// once we can send, so slow providers cannot bias later ones.
+				select {
+				case slots <- struct{}{}:
+				case <-ctx.Done():
 					return
 				}
-				attempts[j] = sample(ctx, lookup, provider, "example.com")
+				if ctx.Err() == nil {
+					attempts[j], _ = sample(ctx, lookup, provider, "example.com")
+				}
+				<-slots
 			}
 			results[i] = evaluate(provider, attempts[:])
-		}()
+		})
 	}
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
@@ -100,6 +108,7 @@ type dnsTrial struct {
 	category Category
 	provider string // Empty only for the system baseline.
 	answers  []sampleResult
+	expired  *atomic.Bool // Only for automatic trials that require every answer.
 }
 
 func (job dnsTrial) round(index int) []sampleResult {
@@ -124,7 +133,11 @@ func collectTrials(ctx context.Context, choices map[string]string, doh, system m
 	var jobs []dnsTrial
 	for _, c := range categories {
 		add := func(provider string) {
-			jobs = append(jobs, dnsTrial{category: c, provider: provider, answers: make([]sampleResult, rounds*len(c.samples))})
+			job := dnsTrial{category: c, provider: provider, answers: make([]sampleResult, rounds*len(c.samples))}
+			if system != nil && provider != "" && choices[c.ID] == "auto" {
+				job.expired = new(atomic.Bool)
+			}
+			jobs = append(jobs, job)
 		}
 		switch choice := choices[c.ID]; choice {
 		case "":
@@ -134,7 +147,7 @@ func collectTrials(ctx context.Context, choices map[string]string, doh, system m
 				add("")
 			}
 			previous := priorDNS(ctx)[c.ID]
-			for _, id := range providers {
+			for _, id := range autoProviders {
 				if system != nil && previous.Backup != "" && previous.Provider != id && previous.Backup != id {
 					continue
 				}
@@ -195,13 +208,17 @@ func allPassed(answers []sampleResult) bool {
 func measureRound(ctx context.Context, jobs []dnsTrial, round int, doh, system measurement) error {
 	slots := make(chan struct{}, maxConcurrent)
 	var wg sync.WaitGroup
+	// Give every provider/category its first sample before queueing second
+	// samples. Do not wait between samples when there are free slots.
+	n := 0
 	for _, job := range jobs {
-		lookup := doh
-		if job.provider == "" {
-			lookup = system
-		}
-		answers := job.round(round)
-		for j, host := range job.category.samples {
+		n = max(n, len(job.category.samples))
+	}
+	for j := range n {
+		for _, job := range jobs {
+			if j >= len(job.category.samples) {
+				continue
+			}
 			select {
 			case slots <- struct{}{}:
 			case <-ctx.Done():
@@ -210,8 +227,20 @@ func measureRound(ctx context.Context, jobs []dnsTrial, round int, doh, system m
 			}
 			wg.Go(func() {
 				defer func() { <-slots }()
-				if ctx.Err() == nil {
-					answers[j] = sample(ctx, lookup, job.provider, host)
+				// A timeout makes this automatic candidate ineligible.
+				// Finish any in-flight requests but skip unsent work for
+				// this pair only. A preview still needs partial results.
+				if ctx.Err() != nil || job.expired != nil && job.expired.Load() {
+					return
+				}
+				lookup := doh
+				if job.provider == "" {
+					lookup = system
+				}
+				answer, timedOut := sample(ctx, lookup, job.provider, job.category.samples[j])
+				job.round(round)[j] = answer
+				if timedOut && job.expired != nil {
+					job.expired.Store(true)
 				}
 			})
 		}

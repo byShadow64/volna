@@ -287,6 +287,13 @@
         </Setter.Value>
       </Setter>
     </Style>
+    <DataTemplate x:Key="DnsChoiceTemplate">
+      <StackPanel MaxWidth="244" Margin="0,3" ToolTip="{Binding Hint}">
+        <TextBlock Text="{Binding Value}" Foreground="{DynamicResource Ink}" TextWrapping="Wrap"/>
+        <TextBlock Text="{Binding Badge}" Foreground="{DynamicResource Accent}" FontSize="12"
+                   TextWrapping="Wrap" Visibility="{Binding BadgeVisibility}"/>
+      </StackPanel>
+    </DataTemplate>
     <Style TargetType="ComboBoxItem">
       <Setter Property="Padding" Value="12,7"/>
       <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
@@ -615,6 +622,7 @@
                         ToolTip="Проверить TCP и UDP без изменения DNS"/>
                 <TextBlock Style="{StaticResource Title}" Text="Категории" TextWrapping="Wrap"/>
               </DockPanel>
+              <TextBlock Name="DnsProviders" Margin="0,0,0,8" Style="{StaticResource Small}"/>
               <TextBlock Name="ScopeHint" Margin="0,3,0,7" Style="{StaticResource Small}" Visibility="Collapsed"/>
               <DockPanel Name="DnsDraft" Margin="0,0,0,6" Visibility="Collapsed">
                 <Button Name="DnsJump" DockPanel.Dock="Right" Margin="12,0,0,0" Style="{StaticResource Quiet}"
@@ -626,9 +634,23 @@
                 </Button>
                 <TextBlock Name="DnsPrompt" Style="{StaticResource Small}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
               </DockPanel>
+              <Border Name="SmartDnsHint" Visibility="Collapsed" Background="{DynamicResource Tint}"
+                      CornerRadius="10" Padding="12,9" Margin="0,0,0,8">
+                <TextBlock Text="Smart DNS может направлять трафик отдельных сайтов через серверы оператора. Выбирайте только доверенные сервисы."
+                           TextWrapping="Wrap" Foreground="{DynamicResource Ink}" AutomationProperties.LiveSetting="Polite"/>
+              </Border>
               <StackPanel Name="PingPanel" Visibility="Collapsed" Margin="0,2,0,8">
-                <TextBlock Name="PingTime" Style="{StaticResource Small}" Margin="0,0,0,5" AutomationProperties.LiveSetting="Polite"/>
-                <UniformGrid Name="PingGrid" Columns="3" Margin="-4,0"/>
+                <TextBlock Name="PingStale" Text="Сеть изменилась. Повторите пинг." Visibility="Collapsed" Style="{StaticResource Small}"/>
+                <Expander Name="PingDetails" IsExpanded="True" Foreground="{DynamicResource Ink}" BorderThickness="0">
+                  <Expander.Header>
+                    <DockPanel Margin="0,5">
+                      <TextBlock Name="PingTime" Style="{StaticResource Small}" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="10,0"/>
+                      <TextBlock Name="PingSummary" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"
+                                 TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                    </DockPanel>
+                  </Expander.Header>
+                  <UniformGrid Name="PingGrid" Columns="3" Margin="-4,0"/>
+                </Expander>
               </StackPanel>
               <StackPanel Name="Zones"/>
               <DockPanel Name="DnsActions" Margin="0,18,0,0">
@@ -639,7 +661,6 @@
               </DockPanel>
             </StackPanel>
           </Border>
-          <TextBlock Name="DnsProviders" Margin="2,14,2,0" Style="{StaticResource Small}" Visibility="Collapsed" TextWrapping="Wrap"/>
         </StackPanel>
         <Border Name="Running" Style="{StaticResource Card}" Padding="20,14" Visibility="Collapsed" Margin="0,0,0,12">
           <DockPanel>

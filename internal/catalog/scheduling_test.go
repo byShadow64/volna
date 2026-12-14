@@ -18,7 +18,7 @@ func selectionBudget(calls int) time.Duration {
 
 func TestParallelSampleTimeouts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		wantCalls := len(dnsroute.Providers()) * len(aiSamples)
+		wantCalls := len(dnsroute.AutomaticProviders()) * len(aiSamples)
 		var calls atomic.Int32
 		start := time.Now()
 		plan, err := selectWith(t.Context(), map[string]string{"ai": "auto"}, func(ctx context.Context, provider, host string) (time.Duration, bool) {
@@ -45,7 +45,7 @@ func TestAllSelectionTimeouts(t *testing.T) {
 		wantCalls := 0
 		for _, c := range Categories {
 			choices[c.ID] = "auto"
-			wantCalls += sampleCount(c.ID) * len(dnsroute.Providers())
+			wantCalls += sampleCount(c.ID) * len(dnsroute.AutomaticProviders())
 			var active, calls atomic.Int32
 			start := time.Now()
 			plan, err := selectWith(t.Context(), choices, func(ctx context.Context, provider, host string) (time.Duration, bool) {
@@ -67,15 +67,22 @@ func TestAllSelectionTimeouts(t *testing.T) {
 func TestPingTimeouts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ids := dnsroute.Providers()
-		var calls atomic.Int32
+		var calls, active atomic.Int32
 		start := time.Now()
 		got, err := pingWith(t.Context(), func(ctx context.Context, provider, host string) (time.Duration, bool) {
 			calls.Add(1)
+			if n := active.Add(1); n > maxConcurrent {
+				t.Errorf("too many concurrent pings: %d", n)
+			}
+			defer active.Add(-1)
+			if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) != lookupTimeout {
+				t.Error("queue time consumed the probe deadline")
+			}
 			<-ctx.Done()
 			// A late positive answer must not count towards the median.
 			return time.Millisecond, true
 		})
-		if err != nil || len(got) != len(ids) || int(calls.Load()) != len(ids)*3 || time.Since(start) != 3*lookupTimeout {
+		if err != nil || len(got) != len(ids) || int(calls.Load()) != len(ids)*3 || active.Load() != 0 || time.Since(start) > 3*selectionBudget(len(ids)) {
 			t.Fatal(got, err, calls.Load(), time.Since(start))
 		}
 		for i, provider := range ids {
@@ -90,7 +97,7 @@ func TestPingTimeouts(t *testing.T) {
 // complete plan when all categories contend for the same worker pool.
 func TestRepeatedParallelSelection(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		ids := dnsroute.Providers()
+		ids := dnsroute.AutomaticProviders()
 		choices := make(map[string]string)
 		wantCalls := 0
 		for _, category := range Categories {

@@ -133,7 +133,13 @@ namespace Volna
             {
                 using (var ready = CreateElevationEvent(token))
                 using (var next = StartAdministrator("--resume " + token))
-                    confirmed = await Task.Run(() => WaitForElevation(next, ready));
+                    confirmed = await Task.Run(() =>
+                    {
+                        // Retire the signal before a busy dispatcher can delay
+                        // the timeout. The outer using also covers launch failure.
+                        try { return WaitForElevation(next, ready); }
+                        finally { ready.Dispose(); }
+                    });
             }
             catch (Win32Exception ex) { declined = ex.NativeErrorCode == 1223; }
             catch (Exception) { } // Keep the original session usable on a failed launch.
@@ -162,8 +168,9 @@ namespace Volna
             // Another administrator account cannot read this user's DPAPI
             // draft. Never replay a survey or inherit that account's mode.
             resumeDraft = null;
-            error = English.T("Режим «Система» открыт. Не удалось перенести настройки. Выберите сервисы и профиль заново.");
-            return new Selection { profile = state.System[0].id, services = state.Initial.services };
+            if (String.IsNullOrEmpty(state.error))
+                error = English.T("Режим «Система» открыт. Не удалось перенести настройки. Выберите сервисы и профиль заново.");
+            return new Selection { profile = state.System[0].id, services = Array.Empty<string>() };
         }
 
         private async Task<Selection> ReadRestartChoice()

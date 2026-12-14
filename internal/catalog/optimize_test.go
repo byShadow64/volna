@@ -58,7 +58,7 @@ func TestOptimizeLatency(t *testing.T) {
 				// Only Google passes the first round. When its measured
 				// gain is too small even that provider needs no second try.
 				count := tc.googleRounds * len(aiSamples)
-				wantCalls := (len(dnsroute.Providers())-1)*len(aiSamples) + count
+				wantCalls := (len(dnsroute.AutomaticProviders())-1)*len(aiSamples) + count
 				if err != nil || !maps.Equal(got, want) || sys.Load() != 10 || int(google.Load()) != count || int(calls.Load()) != wantCalls {
 					t.Fatal(got, err, sys.Load(), google.Load(), calls.Load())
 				}
@@ -285,7 +285,7 @@ func verifyAvailabilityAndManualIsolation(t *testing.T) {
 		"ai":   {Provider: "cloudflare", Backup: "quad9", Ms: 25, Passed: 10, Total: 10},
 		"chat": {Provider: "mullvad", Ms: 300, Passed: 4, Total: 4},
 	}
-	wantNames := (len(aiSamples)+2+2)*(len(dnsroute.Providers())+1) + 2 + 2
+	wantNames := (len(aiSamples)+2+2)*(len(dnsroute.AutomaticProviders())+1) + 2 + 2
 	if err != nil || got.Validate() != nil || !maps.Equal(got, want) || len(seen) != wantNames {
 		t.Fatal(got, err, seen)
 	}
@@ -332,7 +332,7 @@ func TestOptimizeTimeoutsAndCancellation(t *testing.T) {
 	perRound := 0
 	for _, c := range Categories {
 		choices[c.ID] = "auto"
-		perRound += sampleCount(c.ID) * (1 + len(dnsroute.Providers()))
+		perRound += sampleCount(c.ID) * (1 + len(dnsroute.AutomaticProviders()))
 	}
 	for _, stop := range []bool{false, true} {
 		synctest.Test(t, func(t *testing.T) {
@@ -369,11 +369,15 @@ func TestOptimizeTimeoutsAndCancellation(t *testing.T) {
 				}
 				return
 			}
-			// All candidates timed out. The system still needs its second
-			// measurement before the result can be treated as final.
-			confirm := perRound / (1 + len(dnsroute.Providers()))
-			t.Logf("all DNS servers offline: %d attempts in %v, previously %d in %v", calls.Load(), time.Since(start), 2*perRound, 2*selectionBudget(perRound))
-			if err != nil || len(got) != 0 || int(calls.Load()) != perRound+confirm || time.Since(start) != selectionBudget(perRound)+selectionBudget(confirm) {
+			// Every automatic candidate gets at least one attempt in each
+			// category. Already started calls may finish in any order.
+			// The system must still receive both rounds in full.
+			confirm := perRound / (1 + len(dnsroute.AutomaticProviders()))
+			minCalls := len(choices)*len(dnsroute.AutomaticProviders()) + 2*confirm
+			oldTime := selectionBudget(perRound) + selectionBudget(confirm)
+			t.Logf("all DNS servers offline: %d attempts in %v, previously %d in %v", calls.Load(), time.Since(start), perRound+confirm, oldTime)
+			if err != nil || len(got) != 0 || int(calls.Load()) < minCalls || int(calls.Load()) >= perRound+confirm ||
+				time.Since(start) >= oldTime {
 				t.Fatal(got, err, calls.Load(), time.Since(start))
 			}
 		})
@@ -387,4 +391,55 @@ func TestOptimizeRejectsInvalidOrCancelled(t *testing.T) {
 	if plan, err := Optimize(canceled(t.Context()), map[string]string{"ai": "auto"}); plan != nil || !errors.Is(err, context.Canceled) {
 		t.Fatal(plan, err)
 	}
+}
+
+func TestTimeoutIsScopedToProviderAndCategory(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		choices := map[string]string{"ai": "auto", "video": "auto", "chat": "auto", "dev": "auto", "games": "google"}
+		var mu sync.Mutex
+		seen := map[string]int{}
+		count := func(provider, name string) {
+			mu.Lock()
+			defer mu.Unlock()
+			seen[provider+" "+name]++
+		}
+		system := func(ctx context.Context, _, name string) ([]netip.Addr, error) {
+			count("system", strings.TrimSuffix(name, "."))
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		doh := func(ctx context.Context, provider, name string) (time.Duration, bool) {
+			count(provider, name)
+			if provider == "google" && (name == "www.youtube.com" || name == "i.ytimg.com") {
+				return time.Millisecond, true
+			}
+			<-ctx.Done()
+			return time.Millisecond, true // A late positive answer cannot win.
+		}
+		got, err := optimizeWith(t.Context(), choices, doh, system)
+		want := Plan{"video": {Provider: "google", Passed: 4, Total: 4, Ms: 1}}
+		if err != nil || !maps.Equal(got, want) {
+			t.Fatalf("a sibling timeout discarded a valid provider: %v / %v", got, err)
+		}
+		for _, c := range Categories {
+			for i, name := range c.samples {
+				if c.ID == "games" {
+					if seen["system "+name] != 0 || seen["google "+name] != 2 {
+						t.Errorf("incomplete or leaked manual lookup: %s", name)
+					}
+					continue
+				}
+				if seen["system "+name] != 2 {
+					t.Errorf("missing system baseline for %s", name)
+				}
+				if i == 0 {
+					for _, id := range dnsroute.AutomaticProviders() {
+						if seen[id+" "+name] == 0 {
+							t.Errorf("missing first trial for %s on %s", id, c.ID)
+						}
+					}
+				}
+			}
+		}
+	})
 }

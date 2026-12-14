@@ -94,7 +94,7 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 	changed := map[string]bool{}
 	for id, candidate := range candidates {
 		provider, requested := choices[id]
-		if requested && (provider == "auto" || provider == candidate.Provider) &&
+		if requested && candidate.Matches(provider) &&
 			candidate.Total > 0 && candidate.Total == catalog.OptimizeTotal(dnsContext, id) && candidate.Passed == candidate.Total {
 			old := next[id]
 			next[id] = candidate

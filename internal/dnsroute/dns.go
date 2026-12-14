@@ -27,17 +27,6 @@ const (
 )
 
 var (
-	providers = map[string]string{
-		"google":     "https://dns.google/dns-query",
-		"cloudflare": "https://cloudflare-dns.com/dns-query",
-		"quad9":      "https://dns.quad9.net/dns-query",
-		"adguard":    "https://unfiltered.adguard-dns.com/dns-query",
-		"mullvad":    "https://dns.mullvad.net/dns-query",
-		"controld":   "https://freedns.controld.com/p0",
-		"digiges":    "https://dns.digitale-gesellschaft.ch/dns-query",
-		"libredns":   "https://doh.libredns.gr/dns-query",
-		"uncensored": "https://anycast.uncensoreddns.org/dns-query",
-	}
 	errDNS      = errors.New("не удалось получить корректный ответ DNS")
 	errQuery    = errors.New("недопустимый запрос DNS")
 	errProvider = errors.New("неизвестный провайдер DNS")
@@ -46,11 +35,6 @@ var (
 	slots  = make(chan struct{}, 48)
 	client = &http.Client{Transport: newProviderTransport(), Timeout: exchangeTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 )
-
-// Providers returns a fresh slice in the stable order used for selection ties.
-func Providers() []string {
-	return []string{"google", "cloudflare", "quad9", "adguard", "mullvad", "controld", "digiges", "libredns", "uncensored"}
-}
 
 // Validate the original labels first. Unicode case folding can otherwise turn
 // a distinct non-ASCII label into an allowed ASCII service name.

@@ -87,7 +87,7 @@ function Invoke-UiButton([string]$Name) {
     $window.UpdateLayout()
 }
 
-function Save-UiView([string]$Name) {
+function Save-UiView([string]$Name, [System.Windows.FrameworkElement]$Element = $null) {
     # Give WPF time to settle transitions before taking the static preview.
     $settle = [Diagnostics.Stopwatch]::StartNew()
     while ($settle.ElapsedMilliseconds -lt 420) {
@@ -97,11 +97,12 @@ function Save-UiView([string]$Name) {
     Invoke-UiEvents
     $window.UpdateLayout()
     # Include in-window update prompts. Standalone AI dialogs use Root.
-    $root = $window.FindName('Shell')
+    $root = $Element
+    if ($null -eq $root) { $root = $window.FindName('Shell') }
     if ($null -eq $root) { $root = Get-UiElement 'Root' }
     $width = [int][Math]::Ceiling($root.ActualWidth)
     $height = [int][Math]::Ceiling($root.ActualHeight)
-    if (($width -lt 700 -and $Name -notlike "ai-access-*") -or $width -lt 440 -or $height -lt 400) { throw "Unexpected layout for $Name ($width x $height)." }
+    if (($null -eq $Element -and (($width -lt 700 -and $Name -notlike "ai-access-*") -or $height -lt 400)) -or $width -lt 440 -or $height -lt 1) { throw "Unexpected layout for $Name ($width x $height)." }
     $bitmap = [System.Windows.Media.Imaging.RenderTargetBitmap]::new(
         $width, $height, 96, 96, [System.Windows.Media.PixelFormats]::Pbgra32)
     $bitmap.Render($root)
@@ -237,11 +238,13 @@ try {
     if ($env:VOLNA_TEST_DNS_PING -eq '1') {
         Invoke-UiButton 'DnsPing'
         Wait-UiCondition { (Get-UiElement 'DnsPing').IsEnabled } 'DNS latency probes'
-        if ((Get-UiElement 'PingGrid').Children.Count -ne 9 -or (Get-UiElement 'DnsOff').IsEnabled) {
+        $dnsOptions = $type.GetField('dnsRows', $flags).GetValue($desktop)['ai'].Server.Items
+        $expectedPings = @($dnsOptions | Where-Object { $_.Key -notin 'off','auto' }).Count
+        if ($expectedPings -le 0 -or (Get-UiElement 'PingGrid').Children.Count -ne $expectedPings -or (Get-UiElement 'DnsOff').IsEnabled) {
             throw 'Invalid DNS latency results or unexpected DNS change.'
         }
         Save-UiView 'dns-ping'
-        Write-Host 'WPF DNS latency button returned nine results without applying DNS.'
+        Write-Host "WPF DNS latency button returned $expectedPings results without applying DNS."
         # Live, opt-in runner only. Exercise DNS-only stop, manual profile
         # activation without dropping DNS, then a single click to remove both.
         Invoke-UiButton 'DnsBrowser'
@@ -358,13 +361,16 @@ try {
             throw "An empty DNS selection must disable both actions. Current choices: $options"
         }
         if ($tuneZones.Invoke($desktop, $null).Count) { throw 'Explicit exclusions were lost.' }
-        foreach ($provider in 'google', 'cloudflare', 'adguard', 'mullvad', 'controld', 'digiges', 'libredns', 'uncensored', 'quad9') {
+        $offered = @($boxes[0].Items | Where-Object { $_.Key -notin 'off','auto' } | ForEach-Object { $_.Key })
+        foreach ($provider in $offered) {
             $boxes[0].SelectedValue = $provider
             Invoke-UiEvents
             if ($boxes[0].SelectedValue -ne $provider) { throw "Cannot select $provider." }
             Assert-UiButton 'DnsApply'
             Assert-UiButton 'DnsTest'
         }
+        $boxes[0].SelectedValue = 'quad9'
+        Invoke-UiEvents
         $manual = $tuneZones.Invoke($desktop, $null)
         if ($manual.Count -ne 1 -or $manual.Values -notcontains 'quad9') {
             throw 'The one-click tuner ignored the explicit DNS choice.'

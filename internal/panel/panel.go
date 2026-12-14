@@ -14,6 +14,7 @@ import (
 	"github.com/byShadow64/volna/internal/browser"
 	"github.com/byShadow64/volna/internal/bundle"
 	"github.com/byShadow64/volna/internal/catalog"
+	"github.com/byShadow64/volna/internal/dnsroute"
 	"github.com/byShadow64/volna/internal/profiles"
 	"github.com/byShadow64/volna/internal/strictjson"
 )
@@ -27,7 +28,8 @@ type Panel struct {
 }
 
 type view struct {
-	Categories []catalog.Category `json:"categories"`
+	DNSProviders []dnsroute.Provider `json:"dnsProviders"`
+	Categories   []catalog.Category  `json:"categories"`
 	app.State
 	Version        string `json:"version"`
 	Windows        bool   `json:"windows"`
@@ -39,7 +41,7 @@ type view struct {
 
 func (p *Panel) view() view {
 	state := p.Controller.Snapshot()
-	v := view{Categories: catalog.Categories, State: state, Version: p.Version, Windows: runtime.GOOS == "windows", Engine: bundle.Version,
+	v := view{DNSProviders: dnsroute.Directory(), Categories: catalog.Categories, State: state, Version: p.Version, Windows: runtime.GOOS == "windows", Engine: bundle.Version,
 		Native: profiles.BrowserOptions, System: profiles.Options, Initial: p.Initial}
 	if addr := p.Address(); addr != "" && state.Busy == "" && (state.Scope == "browser" || (state.Active != nil && profiles.Native(state.Active.Profile))) {
 		v.PAC = "http://" + addr + "/volna.pac"

@@ -14,7 +14,11 @@ func WithPreviousDNS(ctx context.Context, previous Plan) context.Context {
 	if len(previous) == 0 || previous.Validate() != nil {
 		return ctx
 	}
-	return context.WithValue(ctx, priorPlanKey{}, maps.Clone(previous))
+	// Only a complete, validated automatic pair may narrow a new search.
+	// Never carry an explicit choice into automatic measurements.
+	pairs := maps.Clone(previous)
+	maps.DeleteFunc(pairs, func(_ string, r Result) bool { return r.Backup == "" })
+	return context.WithValue(ctx, priorPlanKey{}, pairs)
 }
 
 func priorDNS(ctx context.Context) Plan {

@@ -28,8 +28,13 @@ func networkRequest(scope string, categories ...string) Request {
 
 func networkPlan(ctx context.Context, choices map[string]string) (catalog.Plan, error) {
 	p := make(catalog.Plan)
-	for id := range choices {
-		p[id] = catalog.Result{Provider: "cloudflare", Backup: "quad9", Passed: catalog.OptimizeTotal(ctx, id), Total: catalog.OptimizeTotal(ctx, id), Ms: 14}
+	for id, choice := range choices {
+		// Match production. Only an automatic choice may have a standby.
+		primary, backup := choice, ""
+		if choice == "auto" {
+			primary, backup = "cloudflare", "quad9"
+		}
+		p[id] = catalog.Result{Provider: primary, Backup: backup, Passed: catalog.OptimizeTotal(ctx, id), Total: catalog.OptimizeTotal(ctx, id), Ms: 14}
 	}
 	return p, nil
 }

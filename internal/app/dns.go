@@ -31,11 +31,30 @@ func pingSummary(pings []catalog.Result) string {
 	return fmt.Sprintf("Получены ответы от %d из %d DNS-серверов", responded, len(pings))
 }
 
+// Enforce consent at the boundary as well as in the measurement scheduler.
+// No extra category, substituted provider or implicit manual backup can
+// change either the preview or an existing working configuration.
+func (c *Controller) checkedDNS(ctx context.Context, choices map[string]string) (catalog.Plan, error) {
+	plan, err := c.sys.SelectDNS(ctx, choices)
+	if err != nil {
+		return nil, err
+	}
+	if len(plan) == len(choices) && plan.Validate() == nil {
+		for id, choice := range choices {
+			if !plan[id].Matches(choice) {
+				return nil, errors.New("Результат проверки DNS не соответствует вашему выбору.")
+			}
+		}
+		return plan, nil
+	}
+	return nil, errors.New("Результат проверки DNS не соответствует вашему выбору.")
+}
+
 // All DNS changes run on the same serialized worker as profile changes.
 // Never expose a half-tested plan or discard a working plan on lookup error.
 func (c *Controller) configureDNS(ctx context.Context, r Request) error {
 	c.progress("Проверяем DNS на адресах выбранных категорий…")
-	plan, err := c.sys.SelectDNS(ctx, r.DNS)
+	plan, err := c.checkedDNS(ctx, r.DNS)
 	if err != nil {
 		return err
 	}

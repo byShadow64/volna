@@ -78,7 +78,8 @@ class Session:
                 if row["total"] != dns_samples(state, category) or not 0 < row["passed"] <= row["total"]:
                     raise RuntimeError("Unexpected DNS sample count")
                 provider, backup = row["provider"], row.get("backup")
-                if (provider not in PROVIDERS or (backup and (backup not in PROVIDERS or backup == provider))
+                eligible = providers_for(state, auto=choices[category] == "auto")
+                if (provider not in eligible or (backup and (backup not in eligible or backup == provider))
                         or (choices[category] != "auto" and (provider != choices[category] or backup))):
                     raise RuntimeError("Unexpected DNS provider or backup")
         return state
@@ -744,8 +745,21 @@ PROVIDERS = ["google", "cloudflare", "quad9", "adguard", "mullvad", "controld",
              "digiges", "libredns", "uncensored"]
 
 
+def providers_for(state, auto=False):
+    if "dnsProviders" not in state:
+        return PROVIDERS  # Releases through 1.1.0.
+    entries = state["dnsProviders"]
+    ids = [row["id"] for row in entries]
+    if (ids[:len(PROVIDERS)] != PROVIDERS or len(set(ids)) != len(ids)
+            or any(row["manual"] != bool(row["kind"]) for row in entries)):
+        raise RuntimeError("Invalid DNS catalog")
+    return [row["id"] for row in entries if not auto or not row["manual"]]
+
+
 def provider_checks(session, results, categories):
-    for provider in PROVIDERS:
+    # Manual-only providers receive example.com in the explicit ping test.
+    # Do not send sample names for all categories to opt-in Smart DNS services.
+    for provider in providers_for(session.perform("state"), auto=True):
         preview = session.perform("dns-test", scope="browser", dns=dict.fromkeys(categories, provider))
         if preview["dns"]:
             raise RuntimeError("DNS preview installed a rule")
@@ -804,11 +818,11 @@ def verify_browser_tune(results, params, out, previous=None):
         if (category == "chat" and "discord" in params["services"] and
                 tuple(map(int, out["version"].split("."))) >= (1, 0, 0)):
             expected += 2
-        if item["passed"] != expected or item["total"] != expected or item["provider"] not in PROVIDERS:
+        if item["passed"] != expected or item["total"] != expected or item["provider"] not in providers_for(out, auto=True):
             raise RuntimeError("Unverified DNS selection after tuning")
         replies += expected
         backup = item.get("backup")
-        if backup and (backup not in PROVIDERS or backup == item["provider"]):
+        if backup and (backup not in providers_for(out, auto=True) or backup == item["provider"]):
             raise RuntimeError("Unexpected DNS backup after tuning")
     if categories:
         selected = (f"{len(dns)}/{len(categories)} categories selected, {replies}/{replies} DNS replies"
@@ -1250,7 +1264,7 @@ def run():
                 ping = session.perform("dns-ping")
                 if any(ping[key] != before[key] for key in ("dns", "preview", "active", "pac")):
                     raise RuntimeError("DNS latency check changed the active configuration")
-                if [row["provider"] for row in ping["pings"]] != PROVIDERS:
+                if [row["provider"] for row in ping["pings"]] != providers_for(initial):
                     raise RuntimeError("Missing or repeated DNS provider")
                 for row in ping["pings"]:
                     results.record("DNS latency / " + row["provider"], row["passed"] == row["total"] == 3,

@@ -106,6 +106,9 @@ func (r *Resolver) Dial(ctx context.Context, hostname string) (net.Conn, error) 
 	if !netguard.ValidName(hostname) {
 		return nil, errDNS
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	host := strings.ToLower(hostname)
@@ -115,7 +118,16 @@ func (r *Resolver) Dial(ctx context.Context, hostname string) (net.Conn, error) 
 		return nil, errProxy
 	}
 	if proxy != nil {
-		return r.tunnel(ctx, proxy, req)
+		conn, err := r.tunnel(ctx, proxy, req)
+		// A tab can close while the proxy replies or while the tunnel
+		// clears its handshake deadline, after its close hook is disarmed.
+		if canceled := ctx.Err(); canceled != nil {
+			if conn != nil {
+				conn.Close()
+			}
+			return nil, canceled
+		}
+		return conn, err
 	}
 	answer, canRefresh, err := r.resolve(ctx, host, nil)
 	if err != nil {
@@ -252,19 +264,19 @@ func (r *Resolver) resolve(ctx context.Context, host string, failed []netip.Addr
 	}
 	r.mu.Lock()
 	now := time.Now()
-	cached, ok := r.cache[host]
-	if ok && now.Before(cached.expires) {
-		if len(failed) == 0 || &failed[0] != &cached.ips[0] {
+	p := r.flights[host]
+	// Join an active refresh, but keep the original entry until it completes.
+	// Admission pressure or cancellation by the last waiter must not evict a
+	// still-live answer or detach its replacement notification.
+	if p == nil {
+		cached, ok := r.cache[host]
+		if ok && now.Before(cached.expires) && (len(failed) == 0 || &failed[0] != &cached.ips[0]) {
 			r.access++
 			cached.lastUsed = r.access
 			r.cache[host] = cached
 			r.mu.Unlock()
 			return cached, !now.Before(cached.refreshAfter), nil
 		}
-		delete(r.cache, host)
-	}
-	p := r.flights[host]
-	if p == nil {
 		if len(r.flights)+r.draining >= maxLookups {
 			r.mu.Unlock()
 			return entry{}, false, errDNS
@@ -311,6 +323,11 @@ func (r *Resolver) fill(ctx context.Context, host string, p *pending) {
 	}
 	delete(r.flights, host)
 	defer close(p.done)
+	if p.refresh {
+		// A completed refresh supersedes the old answer even when its
+		// replacement fails validation or has zero lifetime.
+		delete(r.cache, host)
+	}
 	if err != nil || ctx.Err() != nil || len(ips) == 0 {
 		p.err = errDNS
 		return

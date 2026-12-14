@@ -84,7 +84,8 @@ namespace Volna
                 dnsEdited = true;
             }
             Render();
-            if (updated || elevationKey == null || browser || !state.supported || draft.tune == null) return;
+            if (updated || elevationKey == null || browser || !state.supported || draft.tune == null ||
+                !String.IsNullOrEmpty(state.error)) return;
             var survey = SurveyDraft.Decode(draft.tune);
             if (survey == null || !new HashSet<string>(survey.Services()).SetEquals(Selected())) return;
             lastSurvey = survey;

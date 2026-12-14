@@ -19,6 +19,16 @@ function Test-ResponsiveUI {
     $checked = @{}
     foreach ($name in 'Youtube','Discord','Ai') { $checked[$name] = (Get-UiElement $name).IsChecked }
     $rows = $type.GetField('dnsRows', $flags).GetValue($desktop)
+    # Newer packages carry the catalog in the core snapshot. Older packages
+    # only expose their choices through the WPF selectors.
+    $dynamicCatalog = $null -ne $original.state.GetType().GetProperty('dnsProviders')
+    $providers = @($rows['ai'].Server.Items | Where-Object { $_.Key -notin 'off','auto' } | ForEach-Object { $_.Key })
+    $pingTarget = if ($dynamicCatalog) { 'PingSummary' } else { 'PingGrid' }
+    if ($dynamicCatalog) {
+        $catalog = $original.state.dnsProviders
+        if (-not $catalog -or $providers.Count -ne $catalog.Length -or
+            (Compare-Object $catalog.id $providers)) { throw 'The selector differs from the core DNS catalog.' }
+    }
     $draft = @{}
     foreach ($id in $rows.Keys) { $draft[$id] = $rows[$id].Server.SelectedValue }
 
@@ -110,7 +120,7 @@ function Test-ResponsiveUI {
                     Assert-Reachable 'TrafficChart','DiagCompare','Check'
                     Assert-CheckLabel $false
                     Invoke-UiButton 'DnsTab'
-                    Assert-Reachable 'DnsPing','AutoAll','PingGrid'
+                    Assert-Reachable 'DnsPing','AutoAll',$pingTarget
                     Invoke-UiButton 'HelpTab'
                     Assert-Reachable 'Motion','Startup','Russian','EnglishUI'
                 }
@@ -137,9 +147,12 @@ function Test-ResponsiveUI {
         @{service='ai'; host='aistudio.google.com'; problem='region'; attempts=5}
         @{service='ai'; host='www.perplexity.ai'; ok=$true; ms=1180; attempts=5; successes=5; tailMs=1480}
     )
-    $pings = foreach ($provider in 'google','cloudflare','quad9','adguard','mullvad','controld','digiges','libredns','uncensored') {
+    $pings = foreach ($provider in $providers) {
         $passed = switch ($provider) { 'quad9' { 0 } 'uncensored' { 2 } default { 3 } }
-        @{provider=$provider; passed=$passed; total=3; ms=1274}
+        # A partial response is faster than every full response. Verify
+        # reliability is ranked ahead of latency, then latency breaks ties.
+        $latency = switch ($provider) { 'uncensored' { 1 } 'google' { 8 } default { 1274 } }
+        @{provider=$provider; passed=$passed; total=3; ms=$latency}
     }
     $sample = @{
         active=@{profile='smart-browser'; services=@('youtube','discord','ai')
@@ -163,6 +176,7 @@ function Test-ResponsiveUI {
             $generation.SetValue($desktop, [int]($generation.GetValue($desktop) + 1))
             $current = $type.GetField('state', $flags).GetValue($desktop)
             $trial = $json.Deserialize($sample, $current.GetType())
+            if ($dynamicCatalog) { $trial.dnsProviders = $current.dnsProviders }
             foreach ($key in 'Native','System','Initial','categories','version','engine','supported','ready') {
                 $trial.$key = $current.$key
             }
@@ -265,16 +279,47 @@ function Test-ResponsiveUI {
             $detail = $first | Where-Object { $_ -is [System.Windows.Controls.StackPanel] }
             $detail.Children[0].IsExpanded = $true
             Save-UiView "narrow-$lang-dns"
-            Assert-NarrowView 'DnsPing','AutoAll','DnsPrompt','DnsJump','PingGrid','PingTime'
-            if ($grid.Children.Count -ne 9) { throw "Missing DNS latency tiles in $lang." }
+            Assert-NarrowView 'DnsPing','AutoAll','DnsPrompt','DnsJump',$pingTarget,'PingTime'
+            if ($grid.Children.Count -ne $providers.Count) { throw "Missing DNS latency tiles in $lang." }
+            if ($dynamicCatalog) {
+                if ($grid.Children[0].Tag -ne 'google' -or
+                    $grid.Children[$providers.Count - 2].Tag -ne 'uncensored' -or
+                    $grid.Children[$providers.Count - 1].Tag -ne 'quad9') {
+                    throw "DNS tiles are out of order in $lang."
+                }
+                # Capture all measured rows, including those below the fold.
+                Save-UiView "dns-catalog-$lang" -Element $grid
+                $details = Get-UiElement 'PingDetails'
+                $details.IsExpanded = $false
+                Invoke-UiEvents
+                if ($grid.IsVisible) { throw 'The result list did not collapse.' }
+                $smart = $catalog | Where-Object { $_.kind -eq 'smart' } | Select-Object -First 1
+                if ($smart) {
+                    $rows['ai'].Server.SelectedValue = $smart.id
+                    $type.GetMethod('RenderDns', $flags).Invoke($desktop, $null)
+                    Save-UiView "dns-smart-$lang"
+                    Assert-NarrowView 'SmartDnsHint'
+                    if ($rows['ai'].Server.SelectedItem.Badge -notmatch 'Smart DNS' -or
+                        $rows['ai'].Server.ToolTip -notmatch 'Smart DNS') { throw 'Smart DNS is missing its manual label or disclosure.' }
+                    $rows['ai'].Server.SelectedValue = 'auto'
+                    $type.GetMethod('RenderDns', $flags).Invoke($desktop, $null)
+                    if ((Get-UiElement 'SmartDnsHint').IsVisible) { throw 'Stale Smart DNS notice.' }
+                }
+                $details.IsExpanded = $true
+            }
             # A cancelled retry retains the last measurement. Changing
             # language redraws its tiles without resetting the timestamp.
             $type.GetField('pingCancelled', $flags).SetValue($desktop, $true)
             (Get-UiElement 'PingTime').Text = 'DNS 12:34:56'
             $grid.Children.Clear()
             $type.GetMethod('DrawPingTiles', $flags).Invoke($desktop, $null)
-            if ($grid.Children.Count -ne 9 -or (Get-UiElement 'PingTime').Text -cne 'DNS 12:34:56' -or
-                ($lang -eq 'en' -and $grid.Children[2].Child.Children[2].Children[1].Text -cne 'No response')) {
+            $offline = if ($dynamicCatalog) {
+                [System.Windows.Automation.AutomationProperties]::GetName($grid.Children[$providers.Count - 1])
+            } else {
+                $grid.Children[2].Child.Children[2].Children[1].Text
+            }
+            if ($grid.Children.Count -ne $providers.Count -or (Get-UiElement 'PingTime').Text -cne 'DNS 12:34:56' -or
+                ($lang -eq 'en' -and $offline -cnotmatch 'No response')) {
                 throw "A cancelled ping prevented redisplay of existing measurements in $lang."
             }
             $detail.Children[0].IsExpanded = $false

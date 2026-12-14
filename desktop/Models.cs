@@ -76,9 +76,18 @@ namespace Volna
         public string best { get; set; }
         public Category[] categories { get; set; }
         public string scope { get; set; }
+        public DnsProvider[] dnsProviders { get; set; }
         public Answer[] pings { get; set; }
         public Dictionary<string, Answer> dns { get; set; }
         public Dictionary<string, Answer> preview { get; set; }
+    }
+
+    internal sealed class DnsProvider
+    {
+        public string id { get; set; }
+        public string name { get; set; }
+        public string kind { get; set; }
+        public bool manual { get; set; }
     }
 
     internal sealed class Choice

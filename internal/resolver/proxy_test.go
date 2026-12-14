@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -46,6 +47,10 @@ func TestProxy(t *testing.T) {
 		{"Discord.COM", "200 OK\r\n\r\nhello", 0},
 		{"discord.com", "201 Created\r\n\r\nhello", 0},
 		{"discord.com", "204 No Content\r\n\r\nhello", 0},
+		{"discord.com", "103 Early Hints\r\n\r\nHTTP/1.1 200 OK\r\n\r\nhello", 0},
+		{"discord.com", "100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\n\r\nHTTP/1.1 407 Denied\r\n\r\n", 407},
+		{"discord.com", "101 Switching Protocols\r\n\r\nHTTP/1.1 200 OK\r\n\r\n", 101},
+		{"discord.com", strings.Repeat("103 Early Hints\r\n\r\nHTTP/1.1 ", 650) + "200 OK\r\n\r\n", 0},
 		{"discord.com", "300 Multiple Choices\r\n\r\n", 300},
 		{"CHATGPT.com", "200 OK\r\n\r\nhello", 0},
 		{"api.openai.com", "200 OK\r\n\r\nhello", 0},
@@ -139,19 +144,37 @@ func TestProxyCancel(t *testing.T) {
 	defer server.Close()
 	r.dial = func(context.Context, string, string) (net.Conn, error) { return client, nil }
 	go func() { http.ReadRequest(bufio.NewReader(server)); cancel() }()
-	if _, err := r.Dial(ctx, "discord.com"); err == nil {
-		t.Fatal("cancelled tunnel opened")
+	if c, err := r.Dial(ctx, "discord.com"); c != nil || !errors.Is(err, context.Canceled) {
+		t.Fatal("lost tunnel cancellation", c, err)
 	}
+}
+
+func TestQueuedProxyUsesCallerDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := testProxy(t, "http://proxy.example", false)
+		r.slots = make(chan struct{})
+		start := time.Now()
+		ctx, cancel := context.WithTimeout(t.Context(), 125*time.Millisecond)
+		defer cancel()
+		c, err := r.Dial(ctx, "discord.com")
+		if c != nil || err != context.DeadlineExceeded || time.Since(start) != 125*time.Millisecond {
+			t.Fatal("proxy queue ignored caller deadline", c, err, time.Since(start))
+		}
+	})
 }
 
 type proxyFailureConn struct {
 	net.Conn
-	fail string
+	fail   string
+	cancel context.CancelFunc
 }
 
 func (c proxyFailureConn) SetDeadline(d time.Time) error {
 	if c.fail == "start" && !d.IsZero() || c.fail == "clear" && d.IsZero() {
 		return io.ErrClosedPipe
+	}
+	if c.fail == "handoff" && d.IsZero() {
+		c.cancel()
 	}
 	return c.Conn.SetDeadline(d)
 }
@@ -163,7 +186,7 @@ func (c proxyFailureConn) Write(b []byte) (int, error) {
 }
 
 func TestProxyFailuresReleaseSlots(t *testing.T) {
-	for _, fail := range []string{"dial", "start", "write", "clear", "cancel", "success"} {
+	for _, fail := range []string{"dial", "start", "write", "clear", "cancel", "handoff", "success"} {
 		t.Run(fail, func(t *testing.T) {
 			r := testProxy(t, "http://proxy.example", false)
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
@@ -189,7 +212,7 @@ func TestProxyFailuresReleaseSlots(t *testing.T) {
 					}
 					io.Copy(io.Discard, server)
 				}()
-				return proxyFailureConn{client, fail}, nil
+				return proxyFailureConn{client, fail, cancel}, nil
 			}
 			c, err := r.Dial(ctx, "discord.com")
 			if len(r.slots) != 0 {
@@ -201,7 +224,11 @@ func TestProxyFailuresReleaseSlots(t *testing.T) {
 				}
 				return
 			}
-			if fail == "success" {
+			if fail == "handoff" {
+				if c != nil || !errors.Is(err, context.Canceled) {
+					t.Fatal("tunnel handed to a canceled caller", c, err)
+				}
+			} else if fail == "success" {
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -212,7 +239,7 @@ func TestProxyFailuresReleaseSlots(t *testing.T) {
 			if fail != "dial" {
 				select {
 				case <-done:
-				case <-ctx.Done():
+				case <-time.After(3 * time.Second):
 					t.Fatal("connection not closed")
 				}
 			}

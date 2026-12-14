@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -79,5 +80,114 @@ func TestInvalidRefreshRejected(t *testing.T) {
 	}
 	if _, err := r.Dial(t.Context(), "youtube.com"); !errors.Is(err, errDNS) || lookups.Load() != 2 || attempts.Load() != 2 {
 		t.Fatal("private answer", lookups.Load(), attempts.Load(), err)
+	}
+}
+
+// A transient TCP failure can trigger an early refresh. If the lookup cannot
+// start or its last waiter leaves, the original answer is still within TTL.
+func TestInterruptedRefreshKeepsOriginalLifetime(t *testing.T) {
+	for _, reason := range []string{"overload", "canceled"} {
+		t.Run(reason, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const host = "example.org"
+				r := withoutProxy()
+				var calls, attempts atomic.Int32
+				r.lookup = func(ctx context.Context, _ string) ([]netip.Addr, time.Duration, error) {
+					if calls.Add(1) == 1 {
+						return []netip.Addr{netip.MustParseAddr("1.1.1.1")}, time.Second, nil
+					}
+					<-ctx.Done()
+					return nil, 0, ctx.Err()
+				}
+				r.dial = func(context.Context, string, string) (net.Conn, error) {
+					if attempts.Add(1) == 1 {
+						return nil, errDial
+					}
+					return connectedPipe()
+				}
+				original, _, err := r.resolve(t.Context(), host, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(500 * time.Millisecond)
+				wantCalls := int32(1)
+				if reason == "overload" {
+					r.draining = maxLookups
+					if _, err := r.Dial(t.Context(), host); err != errDNS {
+						t.Fatalf("refresh under load: %v", err)
+					}
+				} else {
+					wantCalls++
+					ctx, cancel := context.WithCancel(t.Context())
+					done := make(chan error, 1)
+					go func() { _, err := r.Dial(ctx, host); done <- err }()
+					synctest.Wait()
+					cancel()
+					if err := <-done; err != context.Canceled {
+						t.Fatalf("abandoned refresh: %v", err)
+					}
+					synctest.Wait()
+				}
+				c, err := r.Dial(t.Context(), host)
+				if err != nil {
+					t.Fatalf("another tab lost the live answer: %v", err)
+				}
+				c.Close()
+				if calls.Load() != wantCalls || attempts.Load() != 2 || r.cache[host].replaced != original.replaced {
+					t.Fatal("lost the original answer or its notification channel")
+				}
+				time.Sleep(500 * time.Millisecond)
+				r.draining = maxLookups
+				if _, err := r.Dial(t.Context(), host); err != errDNS || attempts.Load() != 2 {
+					t.Fatal("the interrupted refresh extended the original TTL")
+				}
+			})
+		})
+	}
+}
+
+func TestNewWaiterJoinsRefreshWithoutReusingOldAddress(t *testing.T) {
+	for _, address := range []string{"1.1.1.1", "127.0.0.1"} {
+		t.Run(address, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const host = "example.org"
+				r := withoutProxy()
+				old := []netip.Addr{netip.MustParseAddr("8.8.8.8")}
+				r.cache[host] = entry{ips: old, expires: time.Now().Add(time.Minute)}
+				release := make(chan struct{})
+				r.lookup = func(context.Context, string) ([]netip.Addr, time.Duration, error) {
+					<-release
+					return []netip.Addr{netip.MustParseAddr(address)}, 0, nil
+				}
+				results := make(chan error, 2)
+				resolve := func(failed []netip.Addr) {
+					answer, _, err := r.resolve(t.Context(), host, failed)
+					if err == nil && (len(answer.ips) != 1 || answer.ips[0].String() != address) {
+						t.Error("served the previous address during a refresh")
+					}
+					results <- err
+				}
+				go resolve(old)
+				synctest.Wait()
+				go resolve(nil)
+				synctest.Wait()
+				if p := r.flights[host]; p == nil || p.waiters != 2 || len(results) != 0 {
+					t.Error("new request did not join the refresh")
+				}
+				close(release)
+				var want error
+				if address == "127.0.0.1" {
+					want = errDNS
+				}
+				for range 2 {
+					if err := <-results; err != want {
+						t.Fatalf("unexpected refresh result: %v", err)
+					}
+				}
+				if _, ok := r.cache[host]; ok {
+					t.Fatal("invalid or zero-TTL replacement left a cached answer")
+				}
+			})
+		})
 	}
 }

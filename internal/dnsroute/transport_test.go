@@ -21,35 +21,54 @@ import (
 )
 
 func TestBootstrapRecords(t *testing.T) {
-	want := []string{"google", "cloudflare", "quad9", "adguard", "mullvad", "controld", "digiges", "libredns", "uncensored"}
-	ids := Providers()
-	if !slices.Equal(ids, want) || len(providers) != len(want) || len(bootstrap) != len(want) {
-		t.Fatal(ids)
+	want := []string{"google", "cloudflare", "quad9", "adguard", "mullvad", "controld", "digiges", "libredns", "uncensored", "dns4eu", "cznic", "dnssb", "gcore", "ffmuc"}
+	ids, all := AutomaticProviders(), Providers()
+	if !slices.Equal(ids, want) || len(all) != len(providers) || len(all) != len(Directory()) || len(all) <= len(ids) {
+		t.Fatal(ids, all)
 	}
 	ids[0] = "changed"
-	if !slices.Equal(Providers(), want) {
+	all[0] = "changed"
+	view := Directory()
+	view[0].Name = "changed"
+	if !slices.Equal(AutomaticProviders(), want) || Providers()[0] != "google" || Directory()[0].Name != "Google" || Automatic("unknown") {
 		t.Fatal("provider order was mutable")
 	}
-	seen := map[netip.Addr]bool{}
-	for _, id := range want {
+	seen := map[netip.Addr]string{}
+	hosts := map[string]bool{}
+	for i, d := range Directory() {
+		id := d.ID
+		if id != Providers()[i] || id == "" || d.Name == "" || d.Manual != !slices.Contains(want, id) || d.Manual == Automatic(id) || d.Manual != (d.Kind != "") ||
+			!slices.Contains([]string{"", "manual", "filter", "smart"}, d.Kind) {
+			t.Fatal(d)
+		}
 		u, err := url.Parse(providers[id])
-		if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" {
+		if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || u.RawQuery != "" || u.Fragment != "" || u.Path == "" {
 			t.Fatal(id, u, err)
 		}
+		hosts[u.Host] = true
 		ips := bootstrap[u.Host]
-		if len(ips) < 2 || !ips[0].Is4() || !ips[1].Is6() {
+		if len(ips) == 0 || !ips[0].Is4() || (!d.Manual && (len(ips) < 2 || !ips[1].Is6())) {
 			t.Fatal(id, ips)
 		}
-		for _, ip := range ips {
-			if !netguard.Public(ip) || seen[ip] {
+		for j, ip := range ips {
+			if !netguard.Public(ip) || slices.Contains(ips[:j], ip) || seen[ip] != "" && seen[ip] != u.Host {
 				t.Fatal(id, ip)
 			}
-			seen[ip] = true
+			seen[ip] = u.Host
+		}
+		if d.Manual && ((Route{Primary: id, Backup: "google"}).valid() || (Route{Primary: "google", Backup: id}).valid()) {
+			t.Fatal("explicit choice entered an automatic pair", id)
+		}
+		if !(Route{Primary: id}).valid() {
+			t.Fatal("invalid manual provider", id)
 		}
 		cfg := tlsDialer(u.Host).Config
 		if cfg.ServerName != u.Host || cfg.InsecureSkipVerify || cfg.MinVersion < tls.VersionTLS12 {
 			t.Fatal(id, "missing TLS verification")
 		}
+	}
+	if len(hosts) != len(bootstrap) {
+		t.Fatal("unreferenced bootstrap host")
 	}
 }
 

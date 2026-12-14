@@ -380,7 +380,7 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 		msg = pingSummary(pings)
 	case "dns-test":
 		c.progress("Проверяем DNS без изменения настроек…")
-		preview, err = c.sys.SelectDNS(ctx, r.DNS)
+		preview, err = c.checkedDNS(ctx, r.DNS)
 		msg = "Проверка DNS завершена. Настройки не изменены."
 	case "dns":
 		// Retry pending cleanup before replacing any working DNS.

@@ -17,7 +17,7 @@ type Route struct {
 }
 
 func (r Route) valid() bool {
-	return providers[r.Primary] != "" && (r.Backup == "" || r.Primary != r.Backup && providers[r.Backup] != "")
+	return providers[r.Primary] != "" && (r.Backup == "" || r.Primary != r.Backup && Automatic(r.Primary) && Automatic(r.Backup))
 }
 
 func (r Route) Lookup(ctx context.Context, host string) ([]netip.Addr, time.Duration, error) {

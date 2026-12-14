@@ -346,3 +346,38 @@ func TestPortCheckRetainsActiveRulesAndClearsPreviousError(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDNSChoiceGuard(t *testing.T) {
+	for _, tc := range []struct {
+		requested, primary, backup string
+		extra                      bool
+	}{
+		{"auto", "geohide", "", false},
+		{"google", "geohide", "", false},
+		{"google", "google", "cloudflare", false},
+		{"geohide", "geohide", "google", false},
+		{"auto", "google", "", true},
+	} {
+		for _, action := range []string{"dns-test", "dns"} {
+			c, _ := setup(t, System{
+				SelectDNS: func(context.Context, map[string]string) (catalog.Plan, error) {
+					p := catalog.Plan{"ai": {Provider: tc.primary, Backup: tc.backup, Passed: 5, Total: 5}}
+					if tc.extra {
+						p["games"] = p["ai"]
+					}
+					return p, nil
+				},
+				EnableDNS: func(catalog.Plan, string) (func() error, error) {
+					t.Error("unexpected DNS activation")
+					return func() error { return nil }, nil
+				},
+			})
+			r := dnsRequest("browser", tc.requested)
+			r.Action = action
+			begin(t, c, r)
+			if s := finish(t, c); s.Error == "" || s.DNS != nil || s.Preview != nil {
+				t.Fatalf("%v %v %v", tc, action, s)
+			}
+		}
+	}
+}

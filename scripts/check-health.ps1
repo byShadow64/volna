@@ -138,7 +138,7 @@ function Test-RestartChoice([object]$Desktop) {
             $wrongMode = $json.Deserialize('{"profile":"smart-browser","services":["youtube"]}', $plan.FieldType)
             foreach ($candidate in $wrongMode,$null) {
                 $fallback = $pick.Invoke($Desktop, (,$candidate))
-                if ($fallback.profile -ne $snapshot.System[0].id -or $resume.GetValue($Desktop) -or
+                if ($fallback.profile -ne $snapshot.System[0].id -or $fallback.services.Length -ne 0 -or $resume.GetValue($Desktop) -or
                     !$type.GetField('error',$flags).GetValue($Desktop)) { throw 'Unsafe System fallback.' }
             }
             $select.Invoke($Desktop, (,[string[]]@()))

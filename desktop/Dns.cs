@@ -4,6 +4,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Shapes;
@@ -17,12 +18,56 @@ namespace Volna
         private Dictionary<string,string> previewChoices;
         private readonly Dictionary<string,string> appliedChoices = new Dictionary<string,string>();
         private readonly Dictionary<string, DnsRow> dnsRows = new Dictionary<string, DnsRow>();
-        private readonly Dictionary<string, string> providers = new Dictionary<string, string> {
-            ["off"] = English.T("Не менять"), ["auto"] = English.T("Авто"), ["google"] = "Google",
-            ["cloudflare"] = "Cloudflare", ["quad9"] = "Quad9",
-            ["adguard"] = "AdGuard", ["mullvad"] = "Mullvad", ["controld"] = "Control D",
-            ["digiges"] = "DigiGes", ["libredns"] = "LibreDNS", ["uncensored"] = "UncensoredDNS"
-        };
+        private readonly Dictionary<string, string> providers = new Dictionary<string, string>();
+        private readonly Dictionary<string, DnsChoice> dnsChoices = new Dictionary<string, DnsChoice>();
+
+        private sealed class DnsChoice
+        {
+            public string Key { get; set; }
+            public string Value { get; set; }
+            public string Badge { get; set; }
+            public string Hint { get; set; }
+            public bool Smart { get; set; }
+            public Visibility BadgeVisibility => Badge == null ? Visibility.Collapsed : Visibility.Visible;
+            public override string ToString() => Value;
+        }
+
+        private List<DnsChoice> DnsOptions()
+        {
+            // The core owns both the endpoint catalog and automatic eligibility.
+            // Recreate display labels after a language change, retaining stable IDs.
+            var options = new List<DnsChoice> {
+                new DnsChoice { Key = "off", Value = English.T("Не менять") },
+                new DnsChoice { Key = "auto", Value = English.T("Авто") }
+            };
+            var automatic = new List<string>();
+            foreach (var item in (state.dnsProviders ?? Array.Empty<DnsProvider>())
+                .OrderBy(item => item.manual).ThenBy(item => item.kind).ThenBy(item => item.name))
+            {
+                var choice = new DnsChoice { Key = item.id, Value = item.name, Smart = item.kind == "smart" };
+                if (item.manual)
+                {
+                    choice.Badge = choice.Smart ? English.T("Smart DNS · вручную") : item.kind == "filter" ?
+                        English.T("С фильтром · вручную") : English.T("Только вручную");
+                    choice.Hint = choice.Smart ? English.T("Smart DNS может направлять трафик отдельных сайтов через серверы оператора. Выбирайте только доверенные сервисы.") :
+                        item.kind == "filter" ? English.T("Провайдер может блокировать некоторые сайты. В автовыборе не участвует.") :
+                        English.T("Этот DNS можно выбрать вручную. В автовыборе он не участвует.");
+                }
+                else automatic.Add(item.name);
+                options.Add(choice);
+            }
+            providers.Clear();
+            dnsChoices.Clear();
+            foreach (var choice in options)
+            {
+                providers.Add(choice.Key, choice.Value);
+                dnsChoices.Add(choice.Key, choice);
+            }
+            Text("DnsProviders", String.Format(English.T("Серверов DNS · {0}     В автовыборе · {1}     Только вручную · {2}"),
+                options.Count - 2, automatic.Count, options.Count - 2 - automatic.Count));
+            Get<TextBlock>("DnsProviders").ToolTip = English.T("Автовыбор DNS   ·   ") + String.Join(", ", automatic);
+            return options;
+        }
 
         // Each glyph is drawn on the same 24-unit grid without stretching.
         // Resolve by category ID so reordering the catalog keeps the artwork.
@@ -110,7 +155,7 @@ namespace Volna
         {
             var zones = new Dictionary<string,string>();
             foreach (var row in dnsRows)
-                if (row.Value.Server.SelectedItem is KeyValuePair<string,string> option && option.Key != "off")
+                if (row.Value.Server.SelectedItem is DnsChoice option && option.Key != "off")
                     zones.Add(row.Key, option.Key);
             return zones;
         }
@@ -188,8 +233,7 @@ namespace Volna
         {
             windowsDns = state.scope == "windows" || (state.supported && String.IsNullOrEmpty(state.scope));
             var items = Get<StackPanel>("Zones");
-            Text("DnsProviders", English.T("Автовыбор DNS   ·   ") + String.Join(", ", providers
-                .Where(entry => entry.Key != "off" && entry.Key != "auto").Select(entry => entry.Value)));
+            var options = DnsOptions();
             if (!dnsListener)
             {
                 On("DnsTest", () =>
@@ -199,16 +243,23 @@ namespace Volna
                     previewChoices = Zones();
                 });
                 On("DnsJump", () => Get<DockPanel>("DnsActions").BringIntoView());
+                var grid = Get<UniformGrid>("PingGrid");
+                grid.SizeChanged += (_, e) =>
+                {
+                    if (e.WidthChanged) grid.Columns = Math.Max(2, Math.Min(5, (int)(e.NewSize.Width / 218)));
+                };
                 dnsListener = true;
             }
             foreach (var category in state.categories)
             {
                 var row = new DockPanel();
                 var box = new ComboBox {
-                    ItemsSource = providers.ToList(), DisplayMemberPath = "Value", SelectedValuePath = "Key",
+                    ItemsSource = options, IsSynchronizedWithCurrentItem = false,
+                    ItemTemplate = (DataTemplate)Window.Resources["DnsChoiceTemplate"], SelectedValuePath = "Key",
                     SelectedValue = state.dns != null && state.dns.ContainsKey(category.id) ? state.dns[category.id].provider : "off",
-                    Width = 172, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12,0,0,0)
+                    Width = 220, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12,0,0,0)
                 };
+                TextSearch.SetTextPath(box, "Value");
                 AutomationProperties.SetName(box, "DNS · " + category.name);
                 DockPanel.SetDock(box, Dock.Right);
                 row.Children.Add(box);
@@ -314,12 +365,14 @@ namespace Volna
             Text("ScopeHint", adminNeeded ? English.T("Для Windows нужны права администратора.") :
                 English.T("После смены категорий откройте браузер Волны заново."));
             RenderDnsDraft(zones, adminNeeded);
-            Show("DnsProviders", zones.ContainsValue("auto"));
+            bool UsesSmartDns(string id) => id != null && dnsChoices.TryGetValue(id, out var item) && item.Smart;
+            Show("SmartDnsHint", zones.Values.Any(UsesSmartDns) || state.dns?.Values.Any(a => UsesSmartDns(a.provider)) == true);
             foreach (var row in dnsRows)
             {
                 var card = row.Value;
                 card.Paint(dark);
                 card.Server.IsEnabled = !Busy;
+                card.Server.ToolTip = (card.Server.SelectedItem as DnsChoice)?.Hint;
                 Answer active = null, preview = null;
                 state.dns?.TryGetValue(row.Key, out active);
                 if (previewChoices != null && previewWindows == windowsDns && networkVersion == previewNetwork &&

@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	"github.com/byShadow64/volna/internal/dnsroute"
 )
 
 // English translates one display string at the desktop protocol boundary.
@@ -84,11 +86,13 @@ func englishLine(s string, depth int) string {
 
 // Only format a provider ID inside a human-readable diagnostic. The same
 // IDs also travel through the protocol as machine-readable route choices.
-var providerNames = map[string]string{
-	"google": "Google", "cloudflare": "Cloudflare", "quad9": "Quad9",
-	"adguard": "AdGuard", "mullvad": "Mullvad", "controld": "Control D",
-	"digiges": "DigiGes", "libredns": "LibreDNS", "uncensored": "UncensoredDNS",
-}
+var providerNames = func() map[string]string {
+	names := make(map[string]string)
+	for _, p := range dnsroute.Directory() {
+		names[p.ID] = p.Name
+	}
+	return names
+}()
 
 // Numeric values, category names and nested diagnostics are arguments, never
 // format strings. All patterns describe the complete rendered Go message.
@@ -162,6 +166,7 @@ var englishText = map[string]string{
 	"Встроенный профиль работает без winws2":                      "Built-in profiles run without winws2.",
 	"Выберите хотя бы одну категорию для DNS":                     "Select at least one DNS category.",
 	"Неизвестная категория DNS":                                   "Unknown DNS category",
+	"Результат проверки DNS не соответствует вашему выбору.":      "The DNS results did not match your selection.",
 	"Выберите автоматический подбор или DNS из списка":            "Choose automatic selection or a DNS server from the list.",
 	"Проверьте категорию и выбор серверов DNS":                    "Check the category and selected DNS servers.",
 	"Проверяем только ответы DNS. Смена DNS не меняет ваш IP-адрес и не снимает региональные ограничения по IP.": "Only DNS responses are checked. Changing DNS does not change your IP address or remove regional IP restrictions.",

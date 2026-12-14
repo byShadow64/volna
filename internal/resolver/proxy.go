@@ -89,13 +89,21 @@ func (r *Resolver) tunnel(ctx context.Context, p *url.URL, req *http.Request) (n
 	}
 	headers := &io.LimitedReader{R: c, N: 16 << 10}
 	reader := bufio.NewReader(headers)
-	resp, err := http.ReadResponse(reader, req)
-	if err != nil || resp.StatusCode < 100 || resp.StatusCode > 599 {
-		return nil, errProxy
-	}
-	// RFC 9110 §9.3.6 switches CONNECT to tunnel mode for any 2xx reply.
-	if resp.StatusCode/100 != 2 {
-		return nil, connectStatus(resp.StatusCode)
+	for {
+		resp, err := http.ReadResponse(reader, req)
+		if err != nil || resp.StatusCode < 100 || resp.StatusCode > 599 {
+			return nil, errProxy
+		}
+		// Interim responses share the same header budget and deadline.
+		// A protocol switch is not an interim response for this tunnel.
+		if resp.StatusCode < 200 && resp.StatusCode != http.StatusSwitchingProtocols {
+			continue
+		}
+		// RFC 9110 §9.3.6 switches CONNECT to tunnel mode for any 2xx reply.
+		if resp.StatusCode/100 != 2 {
+			return nil, connectStatus(resp.StatusCode)
+		}
+		break
 	}
 	if !stop() || c.SetDeadline(time.Time{}) != nil {
 		return nil, errProxy
