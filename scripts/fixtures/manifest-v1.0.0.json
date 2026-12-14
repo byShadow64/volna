@@ -1,0 +1,61 @@
+{
+  "release": {
+    "id": 480312445,
+    "url": "https://api.github.com/repos/byShadow64/volna/releases/480312445",
+    "html_url": "https://github.com/byShadow64/volna/releases/tag/v1.0.0",
+    "draft": false,
+    "prerelease": false,
+    "tag_name": "v1.0.0",
+    "author": {
+      "login": "github-actions[bot]",
+      "id": 41898282,
+      "type": "Bot"
+    },
+    "assets": [
+      {
+        "id": 874193194,
+        "url": "https://api.github.com/repos/byShadow64/volna/releases/assets/874193194",
+        "name": "SHA256SUMS.txt",
+        "size": 257,
+        "browser_download_url": "https://github.com/byShadow64/volna/releases/download/v1.0.0/SHA256SUMS.txt",
+        "state": "uploaded",
+        "digest": "sha256:a4295ff91f3f7f0bcaa454aee5585a4e2b7e47c76193049b5780329cb9ee6b43",
+        "uploader": {
+          "login": "github-actions[bot]",
+          "id": 41898282,
+          "type": "Bot"
+        }
+      },
+      {
+        "id": 874193196,
+        "url": "https://api.github.com/repos/byShadow64/volna/releases/assets/874193196",
+        "name": "Volna-1.0.0-windows-amd64.zip",
+        "size": 6368523,
+        "browser_download_url": "https://github.com/byShadow64/volna/releases/download/v1.0.0/Volna-1.0.0-windows-amd64.zip",
+        "state": "uploaded",
+        "digest": "sha256:55fcac2bdf3e72504cbdcc8feac6ef9c293b0c5a7506436f52eef03983c0fb99",
+        "uploader": {
+          "login": "github-actions[bot]",
+          "id": 41898282,
+          "type": "Bot"
+        }
+      }
+    ]
+  },
+  "history": [
+    {
+      "sha": "63c05ec4f43dddc4596c91bd3e87c8f26d95ebb7",
+      "author": {
+        "id": 41898282
+      },
+      "commit": {
+        "verification": {
+          "verified": true,
+          "reason": "valid",
+          "signature": "-----BEGIN PGP SIGNATURE-----\n\nwsFcBAABCAAQBQJrHnfmCRC1aQ7uu5UhlAAAKckQAHh0ie8nzQuuwPQQXZTcHbGK\nNWGQab7nC2ApJR+efVX+ba9jPVTSuczQ29LqoESEAcAybLr+a3281/LIoR9YAC1F\n8Owp7AyZPau+KAsysq5QxNr9TEjJ9HZPd2TRBw6+xSwcfW1lhu/45HjQl+HbvM6M\nPYazZOtDEHpGnCMk9JQXiNm+gZy2mql5ASwl7GYcaJLFYNz0Tg5OWkDJ79716n2T\nDT28KbtMITNM05bsWp1CojrRJs82NVllFKvsuU02J6f62MVe5WQfjej9u3gyfhU/\nc1ElTDm9u8gTJu62esP/5935PpN96a9tdM4rgK/7c5+KuCgRovzsdQ/zEdQGbxxH\nxuEBll0CXOkKO3onD0Cd7oI7izCDhZ41M39vcFo6OGCr+q+kKmMZdta7/ScLeIDb\nFVi7wpyGseJl6tvuHmI92ADUkIIAzfLBr61Z1Apegt0Fpo9Rqxyz4rMNiA2FvgEr\n//p0ju8mQ7ibgp5wuIom/yJnrA/VKD6Qy0/LIVNVQn9A3JWo2Sbjo1V4sLypcKZB\nbZDoA1woEcLdtlZiox4BpQ/MHkHlczucqAHShZiL8YeoqAwH/+F5TYvAeB5uyBG1\nG+M9ujK9pVW89AUVJbedgQX2uh5kC/P9tfRlwREi/Fe90swfh+A7ME1vP3IUddA4\ncSg/bgNUtuqvIOVG8lw9\n=qabU\n-----END PGP SIGNATURE-----\n",
+          "payload": "tree 69b58bfee9d189f17e30c3aa2df2556c38aa1e60\nparent 64311a22c34a8116e46be790a15efab7896454eb\nauthor github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> 1797158886 +0000\ncommitter GitHub <noreply@github.com> 1797158886 +0000\n\nVolna byShadow64/volna update v1.0.0 SHA256 a4295ff91f3f7f0bcaa454aee5585a4e2b7e47c76193049b5780329cb9ee6b43"
+        }
+      }
+    }
+  ]
+}

@@ -7,10 +7,23 @@ import (
 	"slices"
 	"time"
 
+	"github.com/byShadow64/volna/internal/probe"
 	"github.com/byShadow64/volna/internal/profiles"
 )
 
-const tuneTimeout = 180 * time.Second
+const tuneTimeout = 3 * time.Minute
+const largeTuneExpired = "Проверка выбранных сервисов заняла слишком много времени. Повторите с меньшим набором."
+
+// A large foreground search needs several waves of the same host checks.
+// Give subsequent waves bounded extra time without increasing concurrency
+// or prolonging a background repair during an active session.
+func tuneBudget(r Request) time.Duration {
+	if r.Repair {
+		return tuneTimeout
+	}
+	extra := min(3, max(0, probe.Batches(r.Services, r.Symptoms)-1))
+	return tuneTimeout + time.Duration(extra)*time.Minute
+}
 
 func validSymptoms(symptoms map[string]string, services []string) bool {
 	for id, value := range symptoms {

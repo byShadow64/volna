@@ -51,8 +51,8 @@ func TestWindowsEngine(t *testing.T) {
 	}
 	selections(t, SmartSystem, check)
 	t.Run("expanded", func(t *testing.T) { check(t, expandedSelection()) })
-	// Include the longest generated command as well as a direct default
-	// with only a single provider routed.
+	t.Run("longest", func(t *testing.T) { check(t, longestSystemSelection()) })
+	// Exercise per-provider overrides with and without a direct default.
 	t.Run("mixed-ai", func(t *testing.T) {
 		check(t, Selection{Profile: SmartSystem, Services: []string{"youtube", "discord", "ai"}, Routes: map[string]string{
 			"youtube": "combined", "discord": "reverse", "ai": "split", "ai-claude": "combined",

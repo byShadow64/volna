@@ -7,7 +7,7 @@ on:
         type: boolean
         default: false
       system:
-        description: Test the system profile and its driver on this disposable Windows VM
+        description: Test Select All auto-tuning, the system profile and its driver on this disposable Windows VM
         type: boolean
         default: false
       clients:
@@ -21,7 +21,8 @@ permissions:
 jobs:
   connections:
     runs-on: windows-latest
-    timeout-minutes: 16
+    # Allow for a full six-minute search and its media check only on opt-in runs.
+    timeout-minutes: ${{ inputs.system && 23 || 16 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

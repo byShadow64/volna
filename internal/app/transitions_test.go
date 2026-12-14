@@ -223,3 +223,39 @@ func TestVerificationFailureRestoresPriorProfile(t *testing.T) {
 		})
 	}
 }
+
+func TestFullSelectionBudget(t *testing.T) {
+	r := request("tune")
+	r.Services = []string{"youtube", "discord", "ai"}
+	r.Symptoms = map[string]string{"youtube": "auto"}
+	if tuneBudget(r) != 3*time.Minute {
+		t.Fatal("ten concurrent requests must fit one wave")
+	}
+	r.Services = append(r.Services, "telegram", "github", "gitlab", "npm", "pypi", "cursor", "copilot", "steam", "epic", "gog")
+	if tuneBudget(r) != 4*time.Minute {
+		t.Fatal("select all")
+	}
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	c, _ := setup(t, System{})
+	c.done, c.cancel, c.state.Busy = make(chan struct{}), cancel, "tune"
+	c.run(ctx, r, nil)
+	if s := finish(t, c); s.Error != largeTuneExpired || s.AutoManaged || s.Active != nil {
+		t.Fatalf("unexpected timeout: %+v", s)
+	}
+	r.Symptoms["discord"] = "voice"
+	if tuneBudget(r) != 5*time.Minute {
+		t.Fatal("gateway should add a third wave")
+	}
+	r.Services = append([]string{"youtube", "discord", "chatgpt", "claude", "gemini", "studio", "perplexity"}, r.Services[3:]...)
+	for _, id := range r.Services {
+		r.Symptoms[id] = "app"
+	}
+	if tuneBudget(r) != 6*time.Minute {
+		t.Fatal("diagnostics for all applications")
+	}
+	r.Repair = true
+	if tuneBudget(r) != 3*time.Minute {
+		t.Fatal("must not prolong background repair")
+	}
+}

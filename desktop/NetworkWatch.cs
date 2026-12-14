@@ -153,6 +153,9 @@ namespace Volna
             _ = Exchange("check");
         }
 
+        private static int HealthInterval(bool failed, int slow, bool risk) =>
+            failed || slow > 0 ? 15 : risk ? 30 : 300;
+
         private void AfterOperation(string operation)
         {
             if (operation == null) return;
@@ -176,7 +179,7 @@ namespace Volna
             if (!failures.Overlaps(firstFailures) && state.slowChecks < 3)
             {
                 firstFailures = failures;
-                ScheduleHealth(failures.Count == 0 && state.slowChecks == 0 ? 300 : 15);
+                ScheduleHealth(HealthInterval(failures.Count != 0, state.slowChecks, state.risk != null));
                 return;
             }
             firstFailures.Clear();

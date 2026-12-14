@@ -85,6 +85,7 @@ function Test-CallCheck([Reflection.Assembly]$Assembly) {
     $canceled = $measure.Invoke($null,@([Threading.CancellationToken]::new($true),$false))
     if (!$canceled.IsCanceled) { throw 'Already canceled probe did not exit immediately.' }
     Write-Host 'STUN address policy, response validation, UDP statistics and cancellation passed offline.'
+    if ($Assembly.GetName().Version -ge [Version]'1.1.0.0') { Test-UdpTrend $Assembly }
 
     if ($env:VOLNA_TEST_DNS_PING -eq '1') {
         $task = $measure.Invoke($null,@([Threading.CancellationToken]::None,$true))
@@ -98,4 +99,67 @@ function Test-CallCheck([Reflection.Assembly]$Assembly) {
             throw 'Unexpected UDP result.'
         }
     }
+}
+
+function Test-UdpTrend([Reflection.Assembly]$Assembly) {
+    $flags = [Reflection.BindingFlags]'NonPublic,Instance'
+    $reading = $Assembly.GetType('Volna.CallCheck+Reading',$true)
+    $type = $Assembly.GetType('Volna.CallCheck+Trend',$true)
+    $trend = [Activator]::CreateInstance($type,$true)
+    $record = $type.GetMethod('Record',$flags)
+    $clear = $type.GetMethod('Clear',$flags)
+    $list = $type.GetField('history',$flags).GetValue($trend)
+    $regular = [int[]](20,20,20,20,20,20,20,20,20,20)
+    $slow = [int[]](70,70,70,70,70,70,70,70,70,70)
+    $spread = [int[]](10,20,20,20,20,20,20,20,20,40)
+    $loss = [int[]](20,20,0,20,20,0,20,20,20,20)
+    $none = [int[]]::new(10)
+    $start = [DateTime]::UtcNow
+
+    function Add-UdpReading([int[]]$Times,[int]$Minute=0,[string]$Peer='1.1.1.1',[bool]$English=$true) {
+        $items = if (!$Peer) { ,([object[]]@($true)) } else { ,([object[]]@([Net.IPAddress]::Parse($Peer),$Times)) }
+        $r = [Activator]::CreateInstance($reading,$flags,$null,$items,$null)
+        return $record.Invoke($trend,@($r,$English,$start.AddMinutes($Minute)))
+    }
+
+    $first = Add-UdpReading $regular
+    $second = Add-UdpReading $slow
+    $third = Add-UdpReading $slow
+    if ($first -match 'Previous|retest' -or $second -notmatch 'Previous . Median 20 ms . Range 0 ms . Unanswered 0%' -or
+        $second -match 'retest' -or $third -notmatch 'Latency stayed high' -or
+        (Add-UdpReading $regular) -match 'retest' -or (Add-UdpReading $spread) -match 'retest' -or
+        (Add-UdpReading $spread) -notmatch 'RTT variation' -or $list.Count -ne 5) { throw 'Bad latency/variation trend or unbounded history.' }
+    # Both absolute and relative thresholds must hold. Do not compare
+    # timing with an earlier sample that had fewer than five replies.
+    foreach ($case in @(
+        @{ First=$regular; Next=[int[]](@(69)*10) },
+        @{ First=[int[]](@(220)*10); Next=[int[]](@(300)*10) },
+        @{ First=$regular; Next=[int[]](20,20,20,20,20,20,20,20,20,49) },
+        @{ First=[int[]](10,20,20,20,20,20,20,20,20,60); Next=[int[]](10,20,20,20,20,20,20,20,20,99) },
+        @{ First=[int[]](10,10,10,10,0,0,0,0,0,0); Next=$slow }
+    )) {
+        $clear.Invoke($trend,$null)
+        $null = Add-UdpReading $case.First
+        $null = Add-UdpReading $case.Next
+        if ((Add-UdpReading $case.Next) -match 'retest') { throw 'Exaggerated timing trend.' }
+    }
+    $clear.Invoke($trend,$null)
+    $oneMiss = [int[]](20,0,20,20,20,20,20,20,20,20)
+    if ($list.Count -ne 0 -or (Add-UdpReading $oneMiss) -match 'Previous|retest' -or
+        (Add-UdpReading $oneMiss) -match 'retest' -or (Add-UdpReading $loss) -match 'retest' -or
+        (Add-UdpReading $loss) -notmatch 'Repeated missing replies' -or
+        (Add-UdpReading $none) -notmatch 'none of 10 UDP requests.*\nPrevious . Median 20 ms . Range 0 ms . Unanswered 20%' -or
+        (Add-UdpReading $regular) -match 'retest') { throw 'Bad consecutive missing-reply warning.' }
+    foreach ($peer in '1.0.0.1','2606:4700:4700::1111') {
+        if ((Add-UdpReading $loss -Peer $peer) -match 'Previous|retest') { throw 'Dissimilar endpoints compared.' }
+    }
+    $null = Add-UdpReading $loss
+    if ((Add-UdpReading $loss 30) -match 'Previous|retest' -or (Add-UdpReading $loss 29) -match 'Previous|retest' -or
+        (Add-UdpReading $loss -Peer '') -notmatch 'not tested' -or (Add-UdpReading $loss) -match 'Previous|retest' -or
+        (Add-UdpReading ([int[]](20,21))) -match 'Previous|retest' -or $list.Count -ne 0) { throw 'Stale or incomplete UDP results compared.' }
+    $null = Add-UdpReading $loss -English $false
+    $ru = Add-UdpReading $loss -English $false
+    if ($ru -match 'Previous|Median|retest|Discord' -or $ru -notmatch '\u0420\u0430\u043d\u0435\u0435' -or
+        $ru -notmatch '\u043f\u043e\u0432\u0442\u043e\u0440\u0438\u0442\u0435') { throw 'Missing or untranslated Russian UDP trend.' }
+    Write-Host 'UDP trend, warnings, recovery, isolation, expiry and localization passed offline.'
 }

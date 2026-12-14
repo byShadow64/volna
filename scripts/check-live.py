@@ -56,7 +56,9 @@ class Session:
 
     def perform(self, action, **data):
         state = self.send(action, **data)["state"]
-        deadline = time.monotonic() + (200 if action == "tune" else 100)
+        # A large selection can use the full six-minute foreground budget.
+        timeout = 380 if len(data.get("services", ())) > 10 else 200
+        deadline = time.monotonic() + (timeout if action == "tune" else 100)
         while state["busy"]:
             if time.monotonic() > deadline:
                 raise TimeoutError(action)
@@ -96,6 +98,16 @@ HTTPS_HOSTS = {
     "youtube": ("www.youtube.com", "i.ytimg.com"),
     "discord": ("discord.com", "cdn.discordapp.com"),
     "ai": ("chatgpt.com", "claude.ai", "gemini.google.com", "aistudio.google.com", "www.perplexity.ai"),
+    "telegram": ("web.telegram.org",),
+    "github": ("github.com",),
+    "gitlab": ("gitlab.com",),
+    "npm": ("registry.npmjs.org",),
+    "pypi": ("pypi.org",),
+    "cursor": ("cursor.com",),
+    "copilot": ("api.githubcopilot.com",),
+    "steam": ("store.steampowered.com",),
+    "epic": ("store.epicgames.com",),
+    "gog": ("www.gog.com",),
 }
 
 
@@ -109,9 +121,11 @@ def dns_samples(state, category):
     return len(ai_hosts(state)) if category == "ai" else 2
 
 
-def verify_targets(state, services, report):
+def verify_targets(state, services, report, player=False):
     hosts = dict(HTTPS_HOSTS, ai=ai_hosts(state))
     expected = [(key, host) for key in hosts if key in services for host in hosts[key]]
+    if player:
+        expected.append(("youtube", "www.youtube-nocookie.com"))
     if ([(row["service"], row["host"]) for row in report["results"]] != expected or
             report["total"] != len(expected) or report["passed"] != sum(row["ok"] for row in report["results"])):
         raise RuntimeError("Unexpected HTTPS targets or counts")
@@ -274,7 +288,7 @@ def ai_window(path, initial, results):
     results.record("AI window / exit", True, "Quit acknowledged, port 19088 available")
 
 
-def playback(context, results, pac=None):
+def playback(context, results, pac=None, label=None):
     """Same public Player API demo clip with and without Volna, no account."""
     page = context.new_page()
     media_status = set()
@@ -285,7 +299,7 @@ def playback(context, results, pac=None):
             media_status.add(response.status)
 
     page.on("response", media_response)
-    label = "YouTube playback / " + ("Volna" if pac else "baseline")
+    label = label or "YouTube playback / " + ("Volna" if pac else "baseline")
     try:
         # Keep consent, login, rate limits and ads intact. Do not collect page
         # text, cookies, device identifiers or signed media URLs in CI logs.
@@ -1035,6 +1049,100 @@ def automatic_system(session, results, before):
         session.perform("forget-networks")
 
 
+def select_all_report(results, state, report, attempts, player, health=False):
+    verify_targets(state, list(HTTPS_HOSTS), report, player)
+    if report["total"] != (20 if player else 19):
+        raise RuntimeError("Select All did not measure every default target")
+    phase = "health" if health else report["profile"]
+    for row in report["results"]:
+        successes = row["successes"]
+        if (row["attempts"] != attempts or not 0 <= successes <= attempts or
+                row["ok"] != (successes > attempts // 2)):
+            raise RuntimeError("Select All returned an incomplete probe series")
+        if not health and row["service"] not in ("youtube", "discord"):
+            continue
+        # A completed probe that the site declined is an observation, not
+        # a broken harness. Never publish page content, URLs or local errors.
+        detail = f"{successes}/{attempts} · {row['ms']} ms"
+        problem = row.get("problem", "")
+        if re.fullmatch("[a-z-]{1,32}", problem):
+            detail += " · " + problem
+        results.record(f"Select All / {phase} / {row['host']}", row["ok"], detail)
+
+
+def select_all_system(session, results, before, player):
+    # Match SurveyDraft.Services and Overview.Selected on a fresh install:
+    # 17 cards, five automatic AI choices grouped under "ai", no custom sites.
+    services = list(HTTPS_HOSTS)
+    dns = dict.fromkeys(("ai", "video", "chat", "dev", "games"), "auto")
+    params = dict(services=services, profile="split", network=0, networkKey="d" * 64,
+                  scope="windows", dns=dns)
+    if player:
+        params["symptoms"] = {"youtube": "auto"}
+    try:
+        tuned = session.perform("tune", **params)
+        reports = tuned["measurements"] or []
+        profiles = [report["profile"] for report in reports]
+        if (not tuned["ready"] or tuned["tested"] != services or
+                profiles[:4] != ["direct", "split", "reverse", "combined"] or
+                any(p not in ("verify-direct", "verify-candidate", "smart-system") for p in profiles[4:])):
+            raise RuntimeError("Select All skipped a service or system profile")
+        for i, report in enumerate(reports):
+            select_all_report(results, tuned, report, 3 if i < 4 else 5, player)
+        active = tuned["active"]
+        selected = tuned["dns"] or {}
+        if (active != tuned["plan"] or tuned["pac"] or not set(selected).issubset(dns)
+                or set(tuned.get("autoDns", [])) != set(selected)
+                or tuned["scope"] != ("windows" if selected else "")):
+            raise RuntimeError("Select All applied unconfirmed settings")
+        if active and (active["profile"] != "smart-system" or active["services"] != services
+                       or not set(services).issubset(active["routes"])):
+            raise RuntimeError("Select All lost a route")
+        if tuned.get("autoManaged"):
+            if tuned.get("autoServices") != services or tuned.get("autoScope") != "windows":
+                raise RuntimeError("Select All changed the automatic scope")
+        elif active or selected or reports[0]["passed"]:
+            raise RuntimeError("Select All lost automatic management")
+        routes = active["routes"] if active else dict.fromkeys(services, "direct")
+        if not set(routes.values()).issubset(profiles[:4]):
+            raise RuntimeError("Select All applied a route it did not test")
+        results.record("Select All / system", True,
+                       f"17 services, {reports[0]['total']} targets per pass, {len(selected)}/5 DNS overrides, "
+                       f"YouTube {routes['youtube']}, Discord {routes['discord']}")
+        verify_windows(before, "after Select All", active=bool(selected))
+
+        # Exercise the actual final configuration with Edge's default transport.
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="msedge", headless=True, chromium_sandbox=True)
+            try:
+                context = browser.new_context()
+                playback(context, results, label="Select All / YouTube playback")
+                discord_gateway(context, results, "Select All / Discord WebSocket")
+            finally:
+                browser.close()
+
+        # Health checks inherit the selected symptoms from the managed core.
+        check = dict(active or {"profile": "split", "services": services}, network=0)
+        if player and not tuned.get("autoManaged"):
+            check["symptoms"] = params["symptoms"]
+        health = session.perform("check", **check)
+        keys = ("active", "autoManaged", "autoServices", "autoScope", "autoDns", "dns", "scope", "pac")
+        if (any(health.get(key) != tuned.get(key) for key in keys) or health["tested"] != services or
+                len(health["measurements"] or []) != 1 or
+                health["measurements"][0]["profile"] != (active["profile"] if active else "direct")):
+            raise RuntimeError("Select All changed settings or lost targets during the health check")
+        select_all_report(results, health, health["measurements"][0], 1, player, health=True)
+    finally:
+        stopped = session.perform("stop")
+        verify_stopped(stopped)
+        verify_windows(before, "after Select All stop")
+        reset = session.perform("forget-networks")
+        if (any(stopped.get(key) for key in ("autoManaged", "autoServices", "autoScope", "autoDns"))
+                or reset.get("memoryNetworks") or reset.get("memoryChoices")):
+            raise RuntimeError("Select All left automatic settings or history behind")
+        results.record("Select All / stop", True, "Windows settings restored, automatic session and history cleared")
+
+
 def system_profile(session, results, combined=False):
     """Use only the published app's normal installer and start/stop controls."""
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
@@ -1190,6 +1298,8 @@ def run():
         if os.environ.get("VOLNA_LIVE_SYSTEM") == "true":
             if version >= (0, 3, 0):
                 automatic_system(session, results, before_windows)
+            if version >= (1, 0, 0):
+                select_all_system(session, results, before_windows, player=version >= (1, 1, 0))
             system_profile(session, results, combined=version >= (0, 2, 3))
             if initial["supported"] and version >= (0, 2, 3):
                 verify_stopped(session.perform("state"))

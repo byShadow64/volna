@@ -34,6 +34,7 @@ namespace Volna
                 case "direct": return English.T("Без профиля");
                 case "verify-direct": return English.T("Повтор без профиля");
                 case "verify-previous": return English.T("Прежний профиль");
+                case "verify-candidate": return English.Enabled ? "First combination" : "Первая комбинация";
                 case "smart-system": case "smart-browser": return English.T("Автонастройка");
             }
             return state.Native.Concat(state.System).FirstOrDefault(c => c.id == id)?.name ?? id;

@@ -124,6 +124,10 @@ try {
         Test-Playback $assembly
         . "$PSScriptRoot/check-call.ps1"
         Test-CallCheck $assembly
+        if ($assembly.GetName().Version -ge [Version]'1.1.0.0') {
+            . "$PSScriptRoot/check-diagnosis.ps1"
+            Test-Diagnosis $assembly
+        }
     }
     $type = $assembly.GetType('Volna.Desktop', $true)
     $desktop = [Activator]::CreateInstance($type, $true)
@@ -200,6 +204,10 @@ try {
     Test-Cards
     . "$PSScriptRoot/check-quality.ps1"
     Test-Quality
+    if ($assembly.GetName().Version -ge [Version]'1.1.0.0') {
+        . "$PSScriptRoot/check-impact.ps1"
+        Test-Impact
+    }
     . "$PSScriptRoot/check-recheck.ps1"
     Test-QuickCheck
     Invoke-UiButton 'DnsTab'

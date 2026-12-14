@@ -14,8 +14,10 @@ func Choose(baseline probe.Report, candidates []probe.Report, service string) in
 	before := hosts(baseline, service)
 	var options []score
 	for i, candidate := range candidates {
-		s, safe := assess(before, hosts(candidate, service))
+		after := hosts(candidate, service)
+		s, safe := assess(before, after)
 		if safe && s.gain {
+			s.entry = after[entryHost(service)].working
 			s.index = i
 			options = append(options, s)
 		}
@@ -34,6 +36,25 @@ func Choose(baseline probe.Report, candidates []probe.Report, service string) in
 	// Preserve caller order when the faster median is inside the noise floor.
 	options = slices.DeleteFunc(options, func(s score) bool { return s.meanMedian-median >= max(25, s.meanMedian/10) })
 	return options[0].index
+}
+
+// Do not let a working thumbnail, player or gateway outweigh the main
+// page. Only safe candidates that already showed a gain are ranked here.
+func entryHost(service string) string {
+	switch service {
+	case "youtube":
+		return "www.youtube.com"
+	case "discord":
+		return "discord.com"
+	}
+	return ""
+}
+
+// EntryReached records a usable homepage during screening. If a candidate
+// was chosen for that page, a different asset cannot confirm its recovery.
+func EntryReached(r probe.Report, service string) bool {
+	host := entryHost(service)
+	return host != "" && hosts(r, service)[host].working
 }
 
 // Confirm requires a real gain for at least one requested service. Any
@@ -157,6 +178,7 @@ func hosts(r probe.Report, service string) map[string]measurement {
 }
 
 type score struct {
+	entry                     bool
 	index                     int
 	gain                      bool
 	working, success, minRate int
@@ -222,6 +244,12 @@ func assess(before, after map[string]measurement) (score, bool) {
 // At equal coverage and total success, prefer fewer losses on the weakest
 // working host. A fast static endpoint cannot compensate for a flaky page.
 func (s score) compareReliability(other score) int {
+	if s.entry != other.entry {
+		if s.entry {
+			return 1
+		}
+		return -1
+	}
 	if s.working != other.working {
 		return s.working - other.working
 	}

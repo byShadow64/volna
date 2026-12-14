@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	version  = "1.0.0"
+	version  = "1.1.0"
 	exeName  = "Volna.exe"
 	coreName = "app/Volna.Core.exe"
 	zipName  = "Volna-" + version + "-windows-amd64.zip"

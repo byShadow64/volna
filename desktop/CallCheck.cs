@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Net;
@@ -16,7 +17,12 @@ namespace Volna
         private const int Samples = 10;
         private const int ReplyTimeout = 500;
 
-        internal static async Task<string> MeasureAsync(CancellationToken token, bool english)
+        // The connectivity check uses this one-shot API. The window receives
+        // the same reading and decides on the UI thread whether it is current.
+        internal static async Task<string> MeasureAsync(CancellationToken token, bool english) =>
+            (await ObserveAsync(token).ConfigureAwait(false)).Describe(english);
+
+        internal static async Task<Reading> ObserveAsync(CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
             using (var limit = CancellationTokenSource.CreateLinkedTokenSource(token))
@@ -31,16 +37,14 @@ namespace Volna
                     var completed = await Task.WhenAny(lookup, Task.Delay(2000, ct)).ConfigureAwait(false);
                     ct.ThrowIfCancellationRequested();
                     var addresses = completed == lookup ? await lookup.ConfigureAwait(false) : Array.Empty<IPAddress>();
-                    if (addresses.Length == 0)
-                        return english ? "Could not resolve the test server. UDP was not tested."
-                                       : "Не удалось определить адрес сервера. UDP не проверен.";
-                    var result = await Task.Run(() => Measure(addresses, ct, english), ct).ConfigureAwait(false);
+                    if (addresses.Length == 0) return new Reading(dnsFailed: true);
+                    var result = await Task.Run(() => Measure(addresses, ct), ct).ConfigureAwait(false);
                     ct.ThrowIfCancellationRequested();
                     return result;
                 }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested)
                 {
-                    return Inconclusive(english);
+                    return new Reading();
                 }
             }
         }
@@ -75,7 +79,7 @@ namespace Volna
                 prefix != 0xc05863 && prefix != 0xc0af30 && prefix != 0xc63364 && prefix != 0xcb0071;
         }
 
-        private static string Measure(IPAddress[] addresses, CancellationToken token, bool english)
+        private static Reading Measure(IPAddress[] addresses, CancellationToken token)
         {
             using (var rng = RandomNumberGenerator.Create())
             {
@@ -99,14 +103,14 @@ namespace Volna
                                 if (token.WaitHandle.WaitOne(120)) token.ThrowIfCancellationRequested();
                                 times[i] = Probe(socket, Request(rng), token);
                             }
-                            return Summary(times, ip.AddressFamily == AddressFamily.InterNetworkV6, english);
+                            return new Reading(ip, times);
                         }
                     }
                     catch (SocketException) { token.ThrowIfCancellationRequested(); }
                     catch (ObjectDisposedException) when (token.IsCancellationRequested) { token.ThrowIfCancellationRequested(); }
                 }
             }
-            return Inconclusive(english);
+            return new Reading();
         }
 
         private static byte[] Request(RandomNumberGenerator rng)
@@ -176,18 +180,104 @@ namespace Volna
             ? "No UDP reply from the test server. The result is inconclusive."
             : "Нет ответа по UDP от тестового сервера. Причину определить не удалось.";
 
-        private static string Summary(int[] samples, bool ipv6, bool english)
+        internal sealed class Reading
         {
-            int[] replies = samples.Where(ms => ms > 0).OrderBy(ms => ms).ToArray();
-            int n = replies.Length;
-            if (n == 0) return Inconclusive(english);
-            int median = (replies[(n - 1) / 2] + replies[n / 2] + 1) / 2;
-            int missing = (samples.Length - n) * 100 / samples.Length;
-            string range = n < 2 ? "—" : (replies[n - 1] - replies[0]) + (english ? " ms" : " мс");
-            string family = ipv6 ? "IPv6" : "IPv4";
-            return english
-                ? $"UDP · {family} · Median {median} ms\nRTT range {range} · Unanswered {missing}%"
-                : $"UDP · {family} · Медиана {median} мс\nРазброс {range} · Без ответа {missing}%";
+            // Only the Cloudflare destination is retained in memory, never
+            // the mapped client address. No individual timings are retained.
+            internal readonly IPAddress Peer;
+            internal readonly int Median, Range, Unanswered, Attempts;
+            private readonly bool dnsFailed;
+
+            internal Reading(bool dnsFailed = false) { this.dnsFailed = dnsFailed; }
+
+            internal Reading(IPAddress peer, int[] samples)
+            {
+                Peer = peer;
+                Attempts = samples.Length;
+                var replies = samples.Where(ms => ms > 0).OrderBy(ms => ms).ToArray();
+                int n = replies.Length;
+                Unanswered = Attempts - n;
+                if (n > 0) Median = (replies[(n - 1) / 2] + replies[n / 2] + 1) / 2;
+                Range = n < 2 ? -1 : replies[n - 1] - replies[0];
+            }
+
+            internal string Describe(bool english)
+            {
+                if (dnsFailed)
+                    return english ? "Could not resolve the test server. UDP was not tested."
+                                   : "Не удалось определить адрес сервера. UDP не проверен.";
+                if (Median == 0) return Inconclusive(english);
+                string family = Peer.AddressFamily == AddressFamily.InterNetworkV6 ? "IPv6" : "IPv4";
+                string range = Range < 0 ? "—" : Range + (english ? " ms" : " мс");
+                int missing = Unanswered * 100 / Attempts;
+                return english
+                    ? $"UDP · {family} · Median {Median} ms\nRTT range {range} · Unanswered {missing}%"
+                    : $"UDP · {family} · Медиана {Median} мс\nРазброс {range} · Без ответа {missing}%";
+            }
+        }
+
+        // Keep the summary entry point for offline checks of older releases.
+        private static string Summary(int[] samples, bool ipv6, bool english) =>
+            new Reading(ipv6 ? IPAddress.IPv6None : IPAddress.None, samples).Describe(english);
+
+        // Only explicitly requested, completed tests on one endpoint can
+        // contribute. Do not mix warm-up failures with ten timed requests.
+        internal sealed class Trend
+        {
+            private readonly List<Reading> history = new List<Reading>(5);
+            private DateTime last;
+
+            internal void Clear() => history.Clear();
+
+            internal string Record(Reading current, bool english, DateTime now)
+            {
+                string text = current.Describe(english);
+                if (current.Peer == null || current.Attempts != Samples)
+                {
+                    Clear();
+                    return text;
+                }
+                if (history.Count > 0 && (now < last || now - last >= TimeSpan.FromMinutes(30) ||
+                    !history.Last().Peer.Equals(current.Peer))) Clear();
+                last = now;
+                if (history.Count == 5) history.RemoveAt(0);
+                history.Add(current);
+                if (current.Unanswered == Samples)
+                    text = english ? "After warm-up, none of 10 UDP requests received a reply."
+                                   : "После пробного ответа ни один из 10 запросов UDP не получил ответа.";
+                if (history.Count < 2) return text;
+                var previous = history[history.Count - 2];
+                string ms = english ? " ms" : " мс";
+                string median = previous.Median > 0 ? previous.Median + ms : "—";
+                string range = previous.Range >= 0 ? previous.Range + ms : "—";
+                int missing = previous.Unanswered * 100 / Samples;
+                text += english
+                    ? $"\nPrevious · Median {median} · Range {range} · Unanswered {missing}%"
+                    : $"\nРанее · медиана {median} · разброс {range} · без ответа {missing}%";
+
+                // 10 attempts give 10-point resolution. One miss, or a
+                // single unusually slow run, is never enough for a warning.
+                string warning = null;
+                if (current.Unanswered >= 2 && previous.Unanswered >= 2)
+                    warning = english ? "Repeated missing replies." : "Два замера с пропусками ответов.";
+                else if (history.Count >= 3 && current.Unanswered <= 5 && previous.Unanswered <= 5)
+                {
+                    var baseline = history.Take(history.Count - 2).Where(r => r.Unanswered <= 5).ToArray();
+                    if (baseline.Length > 0)
+                    {
+                        // Larger middle value on even sizes is conservative.
+                        int middle = baseline.Length / 2;
+                        int typical = baseline.OrderBy(r => r.Median).ElementAt(middle).Median;
+                        int spread = baseline.OrderBy(r => r.Range).ElementAt(middle).Range;
+                        if (Math.Min(current.Median, previous.Median) >= typical + Math.Max(50, (typical + 1) / 2))
+                            warning = english ? "Latency stayed high for two tests." : "Задержка повышена два замера подряд.";
+                        else if (Math.Min(current.Range, previous.Range) >= spread + Math.Max(30, spread))
+                            warning = english ? "RTT variation stayed high for two tests." : "Разброс вырос в двух замерах подряд.";
+                    }
+                }
+                if (warning == null) return text;
+                return text + "\n" + warning + (english ? " Pause downloads and retest." : "Приостановите загрузки и повторите тест.");
+            }
         }
     }
 }

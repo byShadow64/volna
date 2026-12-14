@@ -97,6 +97,7 @@ namespace Volna
             On("ForgetNetworks", () => _ = Exchange("forget-networks"));
             InitializeRepair();
             InitializeQuality();
+            InitializeInsights();
             Window.SizeChanged += (_, e) => FitHome(e.NewSize.Width, e.NewSize.Height);
             FitHome(Window.Width, Window.Height);
             On("DnsTab", () => Navigate("Dns"));
@@ -280,6 +281,7 @@ namespace Volna
                 {
                     string operation = observation;
                     bool autoCheck = CompleteObservation();
+                    FinishInsight(operation);
                     AfterOperation(operation);
                     if (autoCheck) { await Exchange("check"); return; }
                 }

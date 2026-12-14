@@ -578,12 +578,14 @@
                 <TextBlock Text="Проверить"/>
               </StackPanel>
             </Button>
+            <Button DockPanel.Dock="Right" Name="HomeResults" Style="{StaticResource Quiet}" Foreground="{DynamicResource Accent}" Content="Итоги" Visibility="Collapsed"/>
             <Button Name="ChooseServices" Style="{StaticResource Quiet}" AutomationProperties.Name="Выбрать сервисы" ToolTip="Выбрать сервисы" DockPanel.Dock="Right">
               <Path Style="{StaticResource Icon}" Data="M12 4V20 M4 12H20" Margin="0"/>
             </Button>
             <TextBlock Text="Сервисы" Style="{StaticResource Title}" FontWeight="Bold" FontSize="22" Margin="0,0,16,0"/>
             <TextBlock Name="OverviewCount" Style="{StaticResource Small}" VerticalAlignment="Center"/>
           </DockPanel>
+          <TextBlock Name="HomeRisk" Style="{StaticResource Small}" TextWrapping="Wrap" Foreground="{DynamicResource Accent}" Visibility="Collapsed" Margin="0,6,0,0"/>
           <StackPanel Name="HomeRows" Margin="0,8,0,0"/>
         </StackPanel>
 
@@ -650,6 +652,37 @@
           </DockPanel>
         </Border>
         <StackPanel Name="DiagnosticsHead" Visibility="Collapsed">
+          <Border Name="InsightCard" Style="{StaticResource Card}" Padding="20,16" Margin="0,0,0,14" Visibility="Collapsed">
+            <StackPanel>
+              <DockPanel>
+                <ComboBox Name="ImpactHistory" DockPanel.Dock="Right" Width="192" AutomationProperties.Name="История сравнений"/>
+                <TextBlock Text="Результаты автонастройки" Style="{StaticResource Title}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+              </DockPanel>
+              <StackPanel Name="ImpactMetrics" Margin="0,12,0,0">
+                <Border Background="{DynamicResource Soft}" CornerRadius="12" Padding="16,12">
+                  <UniformGrid Rows="1">
+                    <StackPanel>
+                      <TextBlock Text="Доступно" Style="{StaticResource Small}"/>
+                      <TextBlock Name="ImpactPassed" FontWeight="SemiBold" FontSize="20" Margin="0,2,0,0"/>
+                    </StackPanel>
+                    <StackPanel>
+                      <TextBlock Text="Медиана" Style="{StaticResource Small}"/>
+                      <TextBlock Name="ImpactLatency" FontWeight="SemiBold" FontSize="20" Margin="0,2,0,0"/>
+                    </StackPanel>
+                    <StackPanel>
+                      <TextBlock Text="Восстановлено" Style="{StaticResource Small}"/>
+                      <TextBlock Name="ImpactRecovered" FontWeight="SemiBold" Foreground="{DynamicResource Accent}" FontSize="20" Margin="0,2,0,0"/>
+                    </StackPanel>
+                  </UniformGrid>
+                </Border>
+                <TextBlock Name="ImpactDetails" Style="{StaticResource Small}" TextWrapping="Wrap" Margin="0,10,0,0"/>
+                <TextBlock Name="ImpactSample" Style="{StaticResource Small}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+              </StackPanel>
+              <TextBlock Name="InsightMemory" Style="{StaticResource Small}" TextWrapping="Wrap" Margin="0,10,0,0"/>
+              <TextBlock Name="InsightStandby" FontSize="14" TextWrapping="Wrap" Margin="0,10,0,0"/>
+              <TextBlock Name="InsightRisk" FontSize="14" Foreground="{DynamicResource Accent}" TextWrapping="Wrap" Margin="0,10,0,0"/>
+            </StackPanel>
+          </Border>
           <Border Name="TrafficChart" Style="{StaticResource Card}" Padding="20"/>
           <Border Name="DiagnosticServices" Style="{StaticResource Card}" Margin="0,14,0,14" Padding="20,12">
             <StackPanel>
@@ -971,7 +1004,8 @@
                 <Button Name="ForgetNetworks" DockPanel.Dock="Right" Padding="12,4" Margin="14,0,0,0" Content="Очистить"/>
                 <StackPanel VerticalAlignment="Center">
                   <TextBlock Text="Память сетей" FontSize="16" FontWeight="SemiBold"/>
-                  <TextBlock Text="Настройки последних 20 сетей хранятся на устройстве до 30 дней." Style="{StaticResource Small}"/>
+                  <TextBlock Name="MemorySummary" Style="{StaticResource Small}" Foreground="{DynamicResource Accent}" TextWrapping="Wrap" Margin="0,3"/>
+                  <TextBlock Text="До четырёх наборов для каждой из 20 сетей. Срок хранения на устройстве — 30 дней." Style="{StaticResource Small}" TextWrapping="Wrap"/>
                 </StackPanel>
               </DockPanel>
             </StackPanel>

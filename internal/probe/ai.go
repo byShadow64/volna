@@ -56,13 +56,13 @@ var (
 
 // Keep ordinary denials as HTTP statuses. Only an explicit notice from the
 // origin can distinguish a geographic restriction from an ordinary 403.
-func aiInterruption(origin *url.URL, resp *http.Response, kind string) issue {
+func responseInterruption(origin *url.URL, resp *http.Response, kind string) issue {
 	if strings.EqualFold(resp.Header.Get("Cf-Mitigated"), "challenge") {
 		return challenge
 	}
 	switch resp.StatusCode {
 	case 301, 302, 303, 307, 308:
-		return aiRedirect(origin, resp.Header.Get("Location"))
+		return redirectInterruption(origin, resp.Header.Get("Location"))
 	case http.StatusUnauthorized:
 		return login
 	case 400, 403, 429, 451, 503:
@@ -97,7 +97,7 @@ func interruptionBody(prefix []byte, kind string) issue {
 		message, _ := data["message"].(string)
 		denied = checkAccess(strings.ToLower(message), "")
 	case "text/html", "text/plain", "":
-		denied = checkPage(prefix, true, kind)
+		denied = checkPage(prefix, kind)
 	}
 	switch denied {
 	case region, login, challenge:
@@ -116,14 +116,15 @@ func regionCode(code string) bool {
 }
 
 // Inspect the redirect locally. Never follow it or put its URL in a report.
-func aiRedirect(origin *url.URL, location string) issue {
+func redirectInterruption(origin *url.URL, location string) issue {
 	to, err := origin.Parse(location)
 	if err != nil || to.Scheme != "https" || to.User != nil || (to.Port() != "" && to.Port() != "443") {
 		return issue{}
 	}
 	from, host := strings.ToLower(origin.Hostname()), strings.ToLower(to.Hostname())
 	path := strings.Trim(strings.ToLower(to.EscapedPath()), "/")
-	if from == "gemini.google.com" || from == "aistudio.google.com" {
+	switch from {
+	case "gemini.google.com", "aistudio.google.com", "www.youtube.com", "www.youtube-nocookie.com":
 		if host == "accounts.google.com" {
 			switch path {
 			case "servicelogin", "interactivelogin", "accountchooser", "signin", "signin/v2/identifier",

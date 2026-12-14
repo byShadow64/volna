@@ -1,6 +1,8 @@
 """Offline publication tests. All GitHub requests are mocked."""
 import base64
 import hashlib
+import json
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import call, patch
 
@@ -37,7 +39,10 @@ class ManifestTests(unittest.TestCase):
     def test_create(self, sleep, github, read):
         github.side_effect = [{"sha": HEAD}, [{"ref": REF + "-extra"}], {}, [],
                               {"commit": {"sha": SIGNED}}, [], [COMMIT], FILE]
-        manifest.main()
+        with TemporaryDirectory() as folder:
+            path = manifest.Path(folder) / "history.json"
+            manifest.main(path)
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), [COMMIT])
         self.assertEqual(github.call_args_list, [
             call("commits/" + TAG), call("git/matching-refs/heads/" + BRANCH),
             call("git/refs", {"ref": REF, "sha": HEAD}), call(HISTORY),
@@ -85,8 +90,20 @@ class ManifestTests(unittest.TestCase):
 
     def test_unexpected_publication(self, github, read):
         github.side_effect = [*EXISTING, [], {"commit": {"sha": HEAD}}, [COMMIT]]
-        with self.assertRaises(RuntimeError):
-            manifest.main()
+        with TemporaryDirectory() as folder:
+            path = manifest.Path(folder) / "history.json"
+            with self.assertRaises(RuntimeError):
+                manifest.main(path)
+            self.assertFalse(path.exists())
+
+    def test_refuse_stale_proof_file(self, github, read):
+        github.side_effect = [*EXISTING, [COMMIT], FILE]
+        with TemporaryDirectory() as folder:
+            path = manifest.Path(folder) / "history.json"
+            path.write_text("stale", encoding="utf-8")
+            with self.assertRaises(FileExistsError):
+                manifest.main(path)
+            self.assertEqual(path.read_text(encoding="utf-8"), "stale")
 
 
 if __name__ == "__main__":

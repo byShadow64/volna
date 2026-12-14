@@ -9,6 +9,7 @@ namespace Volna
 {
     internal sealed partial class Desktop
     {
+        private readonly CallCheck.Trend callTrend = new CallCheck.Trend();
         private CancellationTokenSource mediaPending;
         private bool MediaBusy => mediaPending != null;
         private string mediaIdentity, callResult, videoResult;
@@ -23,6 +24,7 @@ namespace Volna
         private void ClearMedia()
         {
             CancelMediaTests();
+            callTrend.Clear();
             mediaIdentity = videoResult = callResult = null;
         }
 
@@ -61,10 +63,25 @@ namespace Volna
                             result = ExplainPlayback(await playback.RunAsync(test.Token), en);
                         }
                     }
-                    else result = await CallCheck.MeasureAsync(test.Token, en);
+                    else
+                    {
+                        var reading = await CallCheck.ObserveAsync(test.Token);
+                        // The network may have changed before its dispatcher
+                        // notification, or the user may have cancelled the test.
+                        if (test.IsCancellationRequested) return;
+                        if (closing || disconnected || state == null ||
+                            VolatileNetwork != networkVersion || mediaIdentity != identity ||
+                            English.Enabled != en || identity != QualityIdentity())
+                        {
+                            ClearMedia();
+                            return;
+                        }
+                        result = callTrend.Record(reading, en, DateTime.UtcNow);
+                    }
                 }
                 catch (Exception)
                 {
+                    if (!video && !test.IsCancellationRequested) callTrend.Clear();
                     result = video ? (en ? "Unable to open the test in your browser." : "Не удалось открыть тест в браузере.")
                         : (en ? "Could not complete the UDP test." : "Не удалось завершить проверку UDP.");
                 }

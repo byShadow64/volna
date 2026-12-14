@@ -13,6 +13,27 @@ import (
 	"github.com/byShadow64/volna/internal/tune"
 )
 
+// A failed joint DNS trial may still have restored a service. Only retry
+// automatic changes with a real gain and no loss anywhere in their category.
+// Never split a manual request or attribute a custom site's gain to a rule.
+func improvedDNS(r Request, changed map[string]bool, baseline, after probe.Report) map[string]bool {
+	groups := make(map[string][]string)
+	for _, service := range r.Services {
+		id := profiles.CategoryID(service)
+		groups[id] = append(groups[id], service)
+	}
+	gains := make(map[string]bool)
+	for id := range changed {
+		if r.DNS[id] != "auto" {
+			return nil
+		}
+		if tune.Confirm(after, baseline, groups[id]) {
+			gains[id] = true
+		}
+	}
+	return gains
+}
+
 // An explicit DNS selection is a constraint. Only categories previously
 // assigned by this session's auto-tune can be reconsidered. Never move a
 // browser-only choice into a Windows policy.
@@ -71,7 +92,6 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 	next := make(catalog.Plan)
 	maps.Copy(next, before.DNS)
 	changed := map[string]bool{}
-	managed := slices.Clone(before.AutoDNS)
 	for id, candidate := range candidates {
 		provider, requested := choices[id]
 		if requested && (provider == "auto" || provider == candidate.Provider) &&
@@ -82,13 +102,9 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 				continue
 			}
 			changed[id] = true
-			if provider == "auto" && !slices.Contains(managed, id) {
-				managed = append(managed, id)
-			}
 		}
 	}
-	added := len(changed)
-	if added == 0 {
+	if len(changed) == 0 {
 		msg, err := runProfiles("DNS без изменений. Устойчивого преимущества нет.", false)
 		// The resolver pair can stay put even when a new service adds
 		// samples. Refresh only the evidence, without replacing the lease.
@@ -102,7 +118,6 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 	// profile on both sides of the DNS change, before testing new profiles.
 	var baseline probe.Report
 	// A category outside the selected services cannot change their routes.
-	// Use a single pair of concurrent HTTPS checks even for all three.
 	check := slices.ContainsFunc(r.Services, func(service string) bool {
 		return changed[profiles.CategoryID(service)]
 	})
@@ -122,6 +137,15 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 		return "", err
 	}
 	c.progress("DNS · проверяем выбранные правила…")
+	if len(before.AutoDNS) != 0 {
+		// If neither plan can be installed, do not claim that the old
+		// auto-managed rules are still active.
+		defer c.update(func(s *State) {
+			if len(s.DNS) == 0 {
+				s.AutoDNS = nil
+			}
+		})
+	}
 	restoreDNS := func() error {
 		c.mu.Lock()
 		closing := c.closed
@@ -135,38 +159,49 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 			}
 		}
 		if err := c.applyDNS(before.DNS, before.Scope); err != nil {
-			return fmt.Errorf("не удалось восстановить исходный DNS: %w", err)
+			// A browser replacement is atomic. If it failed the rejected
+			// candidate is still active, so explicitly remove it.
+			return errors.Join(fmt.Errorf("не удалось восстановить исходный DNS: %w", err), c.stopDNS())
 		}
 		return nil
 	}
-	// Browser replacements are atomic. Windows must release the old lease.
-	if r.Scope == "windows" && len(before.DNS) > 0 {
-		if err = c.stopDNS(); err != nil {
-			return "", err
-		}
-		// Releasing Windows DNS can block in the policy service. If the
-		// user cancelled in the meantime, restore only the original lease.
-		if err = ctx.Err(); err != nil {
-			return "", errors.Join(err, restoreDNS())
-		}
-	}
-	if err = c.applyDNS(next, r.Scope); err != nil {
-		if r.Scope == "windows" && c.sys.RetryDNSCleanup != nil {
-			// Neither cancellation nor a profile-only fallback can resolve
-			// a partially applied Windows policy. Report the full failure.
-			return "", err
-		}
-		if r.Scope == "windows" && len(before.DNS) > 0 {
-			if undo := restoreDNS(); undo != nil {
-				return "", errors.Join(err, undo)
+	installed := before.DNS
+	for retry := false; ; retry = true {
+		// If only a service outside the changed categories regressed, a
+		// second measurement may use the same lease without reconnecting.
+		if !sameProviders(installed, next) {
+			windowsLease := r.Scope == "windows" && len(installed) > 0
+			if windowsLease {
+				if err = c.stopDNS(); err != nil {
+					if retry {
+						err = errors.Join(err, restoreDNS())
+					}
+					return "", err
+				}
 			}
+			if err = ctx.Err(); err != nil {
+				return "", errors.Join(err, restoreDNS())
+			}
+			if err = c.applyDNS(next, r.Scope); err != nil {
+				if r.Scope == "windows" && c.sys.RetryDNSCleanup != nil {
+					// Never install a second lease over incomplete cleanup.
+					return "", err
+				}
+				if retry || windowsLease {
+					if undo := restoreDNS(); undo != nil {
+						return "", errors.Join(err, undo)
+					}
+				}
+				if ctx.Err() != nil {
+					return "", ctx.Err()
+				}
+				return runProfiles("DNS без изменений. "+err.Error(), true)
+			}
+			installed = next
 		}
-		if ctx.Err() != nil {
-			return "", ctx.Err()
+		if !check {
+			break
 		}
-		return runProfiles("DNS без изменений. "+err.Error(), true)
-	}
-	if check {
 		c.progress("DNS · проверяем HTTPS после смены серверов…")
 		var after probe.Report
 		if original == nil {
@@ -179,16 +214,38 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 		if err != nil {
 			return "", errors.Join(err, restoreDNS())
 		}
-		if !tune.NoRegression(after, baseline, r.Services) {
+		safe := tune.NoRegression(after, baseline, r.Services)
+		var gains map[string]bool
+		if !safe || retry {
+			gains = improvedDNS(r, changed, baseline, after)
+		}
+		if safe && (!retry || len(gains) == len(changed)) {
+			trial.current = &after
+			if original == nil {
+				trial.direct = &after
+			}
+			break
+		}
+		if retry || len(gains) == 0 {
 			if err = restoreDNS(); err != nil {
 				return "", err
 			}
 			return runProfiles("Проверка HTTPS показала ухудшение. Восстановлен прежний DNS.", true)
 		}
-		trial.current = &after
-		if original == nil {
-			trial.direct = &after
+		// Try just once, keeping the original reference for every service.
+		// The first candidate has been published and must stay immutable.
+		next = maps.Clone(installed)
+		for id := range changed {
+			if gains[id] {
+				continue
+			}
+			if old, ok := before.DNS[id]; ok {
+				next[id] = old
+			} else {
+				delete(next, id)
+			}
 		}
+		changed = gains
 	}
 	if ctx.Err() != nil {
 		return "", errors.Join(ctx.Err(), restoreDNS())
@@ -205,6 +262,12 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 		}
 	}
 	if err == nil {
+		managed := slices.Clone(before.AutoDNS)
+		for id := range changed {
+			if choices[id] == "auto" && !slices.Contains(managed, id) {
+				managed = append(managed, id)
+			}
+		}
 		slices.Sort(managed)
 		c.state.AutoDNS = managed
 	}
@@ -212,5 +275,5 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 	if err != nil {
 		return "", errors.Join(err, restoreDNS())
 	}
-	return fmt.Sprintf("DNS обновлён для %d из %d категорий. %s", added, len(choices), msg), nil
+	return fmt.Sprintf("DNS обновлён для %d из %d категорий. %s", len(changed), len(choices), msg), nil
 }

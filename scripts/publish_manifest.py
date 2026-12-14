@@ -41,7 +41,7 @@ def inputs():
     return tag, head, data, f"Volna {REPO} update {tag} SHA256 {digest}"
 
 
-def main():
+def main(history_path=None):
     tag, head, data, message = inputs()
     if github("commits/" + tag)["sha"] != head:
         raise RuntimeError("The tag no longer points to the tested commit")
@@ -81,8 +81,13 @@ def main():
     if (remote["type"] != "file" or remote["path"] != path or remote["encoding"] != "base64"
             or base64.b64decode(remote["content"].replace("\n", ""), validate=True) != data):
         raise RuntimeError("Published manifest differs from the tested build")
+    # Pass this exact response to the pinned desktop verifier in the next
+    # step. It needs neither a token nor another request to GitHub.
+    if history_path is not None:
+        with history_path.open("x", encoding="utf-8") as output:
+            json.dump(latest, output, separators=(",", ":"))
     print("Verified update manifest", tag, commit["sha"])
 
 
 if __name__ == "__main__":
-    main()
+    main(Path(os.environ["RUNNER_TEMP"]) / "volna-update-history.json")

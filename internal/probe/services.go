@@ -105,7 +105,7 @@ func selectedTargets(ctx context.Context, services []string) []endpoint {
 	}
 	if slices.Contains(services, "youtube") {
 		switch symptoms["youtube"] {
-		case "video", "app", "disconnect", "latency":
+		case "auto", "video", "app", "disconnect", "latency":
 			selected = append(selected, playerTarget)
 		}
 	}

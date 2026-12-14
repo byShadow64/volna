@@ -60,6 +60,7 @@ namespace Volna
             networkVersion = current;
             ClearMedia();
             qualityHistory.Clear();
+            ClearInsights();
             firstFailures.Clear();
             ScheduleHealth(12);
             lastCheck = null;

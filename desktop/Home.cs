@@ -216,6 +216,7 @@ namespace Volna
 
         private void RenderHome()
         {
+            RenderInsights();
             RenderQuality();
             var selected = Selected();
             var report = ResultsVisible(selected) ? lastCheck : null;
@@ -224,8 +225,7 @@ namespace Volna
             if (homeKey == key) return;
             homeKey = key;
             Text("Latency", report?.passed > 0 ? report.medianMs + English.T(" мс") : "—");
-            Text("OverviewCount", report == null ? ids.Length.ToString() :
-                checkedAt + (state.memoryHit ? English.T("  ·  Сохранённый профиль проверен") : ""));
+            Text("OverviewCount", report == null ? ids.Sum(id => id == "ai" ? SurveyAi.Length : 1).ToString() : checkedAt);
             foreach (string panel in new[] { "HomeRows", "DetailServices" })
             {
                 var list = Get<StackPanel>(panel);

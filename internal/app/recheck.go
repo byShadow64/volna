@@ -57,6 +57,7 @@ func sameServices(a, b []string) bool {
 // Hold the user's original measurement across both DNS and profile changes.
 // The sample after the DNS switch is also relevant to the combined result.
 type tuneTrial struct {
+	entries          []string
 	initial, current *probe.Report
 	direct, proven   *probe.Report
 	retryDNS         bool
@@ -130,6 +131,9 @@ func (c *Controller) autoTune(ctx context.Context, r Request, original *profiles
 	} else {
 		msg, err = c.optimize(ctx, r.Selection, original, trial)
 	}
+	if err == nil && ctx.Err() == nil {
+		c.publishImpact(r, original, trial, !sameProviders(dns, c.state.DNS), started)
+	}
 	if err != nil || trial.proven == nil || trial.retryDNS || !reliableSample(*trial.proven) {
 		return msg, err
 	}
@@ -163,11 +167,7 @@ func failedServices(report probe.Report, services []string) []string {
 	var failed []string
 	for _, id := range services {
 		if slices.ContainsFunc(report.Results, func(row probe.Result) bool {
-			switch row.Problem {
-			case "", "network", "timeout", "dns", "blocked":
-				return row.Service == id && !row.PolicyInterrupted && (!row.OK || row.Attempts != row.Successes)
-			}
-			return false
+			return row.Service == id && repairable(row) && (!row.OK || row.Attempts != row.Successes)
 		}) {
 			failed = append(failed, id)
 		}

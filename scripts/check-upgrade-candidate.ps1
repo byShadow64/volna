@@ -11,8 +11,8 @@ if ($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_EVENT_NAME -cne 'push' -or
     throw 'This candidate check needs a hosted Windows build and its manifest digest.'
 }
 
-$version = '0.3.1'
-$pin = '2446c1cfa6b9ab67593c1e8464f260fb633dd25722cdadcfd5aeb42a3ec82201'
+$version = '1.0.0'
+$pin = '55fcac2bdf3e72504cbdcc8feac6ef9c293b0c5a7506436f52eef03983c0fb99'
 $dist = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\dist')).Path
 $manifest = Join-Path $dist 'SHA256SUMS.txt'
 if ((Get-FileHash -LiteralPath $manifest).Hash -ne $env:MANIFEST) { throw 'Incorrect candidate manifest.' }
@@ -78,6 +78,12 @@ function Install-Candidate {
         $first = $parse.Invoke($null, (,$raw))
         $second = $parse.Invoke($null, (,$raw))
         $feed.GetMethod('CheckOffer', $hidden).Invoke($null, @($first, $second, $Previous, $Next))
+        # The new signature is issued only after all tests pass. Verify the
+        # previous signature and reject its replay, then check the candidate
+        # ZIP against the hashes from the isolated package job.
+        $phase = 'signed manifest verification'
+        & "$PSScriptRoot/check-publication.ps1" -Feed $feed -Candidate $second
+        $phase = 'candidate package verification'
         $payload = $feed.GetMethod('Verify', $hidden).Invoke($null,
             @($second, $sums, $data, [Threading.CancellationToken]::None))
 
@@ -126,6 +132,10 @@ try {
     } finally { $sourceZip.Dispose() }
     [IO.File]::Copy($archive, (Join-Path $dir $name))
     [IO.File]::Copy($manifest, (Join-Path $dir 'SHA256SUMS.txt'))
+    $null = [IO.Directory]::CreateDirectory((Join-Path $dir 'fixtures'))
+    foreach ($item in 'check-publication.ps1', 'fixtures/manifest-v1.0.0.json') {
+        [IO.File]::Copy((Join-Path $PSScriptRoot $item), (Join-Path $dir $item))
+    }
     [IO.File]::WriteAllText($pilot, ${function:Install-Candidate}.ToString())
 
     $info = [Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\runas.exe'))

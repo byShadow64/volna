@@ -52,6 +52,7 @@ type endpoint struct {
 
 const (
 	prefixLimit  = 512
+	concurrency  = 10
 	probeTimeout = 4 * time.Second
 )
 
@@ -157,6 +158,13 @@ func probeClient(transport http.RoundTripper) *http.Client {
 	}
 }
 
+// Batches counts the groups of probes that cannot run concurrently.
+// Use the actual target list, including application checks and custom sites.
+func Batches(services []string, symptoms map[string]string) int {
+	count := len(selectedTargets(WithSymptoms(context.Background(), symptoms), services))
+	return (count + concurrency - 1) / concurrency
+}
+
 func run(ctx context.Context, services []string, rounds int, transport http.RoundTripper) Report {
 	selected := selectedTargets(ctx, services)
 	client := probeClient(transport)
@@ -168,7 +176,7 @@ func run(ctx context.Context, services []string, rounds int, transport http.Roun
 	}
 	rows := make([]Result, len(selected))
 	var wg sync.WaitGroup
-	slots := make(chan struct{}, 10)
+	slots := make(chan struct{}, concurrency)
 	for i, target := range selected {
 		wg.Add(1)
 		go func() {
@@ -285,12 +293,10 @@ func check(ctx context.Context, client *http.Client, target endpoint) issue {
 		}
 		return issue{}
 	}
-	symptoms, _ := ctx.Value(symptomsKey{}).(map[string]string)
-	inspect := target.service != "youtube" && target.service != "discord" || symptoms[target.service] == "region"
-	if inspect {
-		if denied := aiInterruption(req.URL, resp, kind); denied.code != "" {
-			return denied
-		}
+	// The symptom selects endpoints, never the meaning of a response.
+	// An interstitial on the player or thumbnail is not proof of access.
+	if denied := responseInterruption(req.URL, resp, kind); denied.code != "" {
+		return denied
 	}
 	if resp.StatusCode != http.StatusOK {
 		return issue{fmt.Sprintf("http_%d", resp.StatusCode), fmt.Sprintf("HTTP %d", resp.StatusCode)}
@@ -304,9 +310,11 @@ func check(ctx context.Context, client *http.Client, target endpoint) issue {
 	// content type). Check it for portal and block notices before accepting
 	// HTTP 200, without requiring the body to contain HTML markup.
 	if target.mediaType == siteProbe && (kind == "text/plain" || kind == "") && len(prefix) > 0 {
-		return checkPage(prefix, true, kind)
+		return checkPage(prefix, kind)
 	}
-	if inspect && kind != "text/html" {
+	// Inspect a challenge served instead of the expected image or API
+	// response before reporting a generic content type mismatch.
+	if kind != "text/html" || (target.mediaType != "text/html" && target.mediaType != siteProbe) {
 		if denied := interruptionBody(prefix, kind); denied.code != "" {
 			return denied
 		}
@@ -318,7 +326,7 @@ func check(ctx context.Context, client *http.Client, target endpoint) issue {
 		return issue{"empty", "Пустой ответ"}
 	}
 	if kind == "text/html" {
-		return checkPage(prefix, inspect, kind)
+		return checkPage(prefix, kind)
 	}
 	if target.mediaType == siteProbe {
 		return issue{}

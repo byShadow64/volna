@@ -32,6 +32,7 @@ function Test-ReleaseFeed([Reflection.Assembly]$Assembly) {
     }
 
     if (!$newer.Invoke($null, @('0.2.9','0.2.10')) -or !$newer.Invoke($null, @('0.3.1','1.0.0')) -or
+        !$newer.Invoke($null, @('1.0.0','1.1.0')) -or $newer.Invoke($null, @('1.1.0','1.0.0')) -or
         $newer.Invoke($null, @('1.0.0','0.9.9')) -or $newer.Invoke($null, @('1.0.0','0.3.1')) -or
         $newer.Invoke($null, @($version,$version))) { throw 'Incorrect release ordering' }
     foreach ($bad in '1.0.0-rc','10.00.1','2.1','1.2.3.4','v1.2.3','65535.0.0','1.65535.0','1.0.65535') {
@@ -64,6 +65,7 @@ function Test-ReleaseFeed([Reflection.Assembly]$Assembly) {
     }
 
     $release = Read-Fixture $meta
+    & "$PSScriptRoot/check-publication.ps1" -Feed $feed -Candidate $release
     $offered = $feed.GetField('offered', $flags)
     $savedOffer = $offered.GetValue($null)
     try {

@@ -180,3 +180,17 @@ func TestCustomSiteProxyPolicyAndCancellation(t *testing.T) {
 		t.Fatal("cancelled direct route", c, err)
 	}
 }
+
+func TestAutomaticYouTubePlayer(t *testing.T) {
+	services := []string{"youtube", "discord", "ai", "telegram", "github", "gitlab", "npm", "pypi", "cursor", "copilot", "steam", "epic", "gog"}
+	for _, test := range []struct {
+		symptom string
+		count   int
+	}{{"auto", 20}, {"video", 20}, {"website", 19}, {"region", 19}} {
+		ctx := WithSymptoms(t.Context(), map[string]string{"youtube": test.symptom})
+		rows := selectedTargets(ctx, services)
+		if Batches(services, map[string]string{"youtube": test.symptom}) != 2 || len(rows) != test.count || slices.Contains(rows, playerTarget) != (test.count == 20) {
+			t.Fatalf("%s: %+v", test.symptom, rows)
+		}
+	}
+}

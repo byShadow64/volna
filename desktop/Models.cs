@@ -13,6 +13,33 @@ namespace Volna
         public bool quit { get; set; }
     }
 
+    internal sealed class ConnectionRisk
+    {
+        public string kind { get; set; }
+        public string service { get; set; }
+        public string host { get; set; }
+        public int baselineMs { get; set; }
+        public int recentMs { get; set; }
+        public int misses { get; set; }
+        public int samples { get; set; }
+    }
+
+    internal sealed class TuneImpact
+    {
+        public int total { get; set; }
+        public int before { get; set; }
+        public int after { get; set; }
+        public int restored { get; set; }
+        public int lost { get; set; }
+        public int matched { get; set; }
+        public int beforeMs { get; set; }
+        public int afterMs { get; set; }
+        public int elapsedMs { get; set; }
+        public bool dnsChanged { get; set; }
+        public bool routesChanged { get; set; }
+        public bool repair { get; set; }
+    }
+
     internal sealed class Snapshot
     {
         public string version { get; set; }
@@ -37,6 +64,12 @@ namespace Volna
         public string[] autoServices { get; set; }
         public string autoScope { get; set; }
         public string[] autoDns { get; set; }
+        public TuneImpact impact { get; set; }
+        public ConnectionRisk risk { get; set; }
+        public Dictionary<string, string> reserves { get; set; }
+        public bool reserveUsed { get; set; }
+        public int memoryNetworks { get; set; }
+        public int memoryChoices { get; set; }
         public bool memoryHit { get; set; }
         public bool quickCheck { get; set; }
         public string[] tested { get; set; }

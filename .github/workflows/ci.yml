@@ -115,6 +115,7 @@ jobs:
           python3 -B scripts/test_package.py
           python3 -B scripts/test_directory.py
           python3 -B scripts/test_manifest.py
+          pwsh -NoLogo -NoProfile -NonInteractive -File scripts/check-manifest-signature.ps1 -Fixture
           node --test scripts/test-playback.mjs
           echo "manifest=$(sha256sum dist/SHA256SUMS.txt | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Stage this exact archive for Windows tests and release
@@ -148,7 +149,7 @@ jobs:
           VOLNA_TEST_LOCAL_PROFILE: '1'
           VOLNA_RECORD_WAVES: '1'
         run: ./scripts/check-desktop.ps1
-      - name: Upgrade a real 0.3.1 install with the candidate before release
+      - name: Upgrade a real 1.0.0 install with the candidate before release
         if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.repository == 'byShadow64/volna'
         shell: powershell
         timeout-minutes: 3
@@ -203,6 +204,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MANIFEST: ${{ needs.package.outputs.manifest }}
         run: python3 -I scripts/publish_manifest.py
+      - name: Verify the new manifest with the pinned v1.0.0 signature checker
+        if: github.repository == 'byShadow64/volna'
+        env:
+          MANIFEST: ${{ needs.package.outputs.manifest }}
+        run: pwsh -NoLogo -NoProfile -NonInteractive -File scripts/check-manifest-signature.ps1
       - name: Publish Windows archive and checksums
         env:
           GH_TOKEN: ${{ github.token }}

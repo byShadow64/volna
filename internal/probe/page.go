@@ -10,7 +10,7 @@ import (
 // A successful HTTPS exchange can still lead to an interstitial. Look only
 // for explicit notices in visible text within the bounded response prefix.
 // The legitimate pages can vary by locale, template and experiment.
-func checkPage(prefix []byte, ai bool, mediaType string) issue {
+func checkPage(prefix []byte, mediaType string) issue {
 	z := html.NewTokenizer(bytes.NewReader(prefix))
 	var visible, title strings.Builder
 	var markup, hidden, inTitle bool
@@ -47,11 +47,9 @@ func checkPage(prefix []byte, ai bool, mediaType string) issue {
 			return issue{"portal", "Возможно, требуется вход в сеть"}
 		}
 	}
-	if ai {
-		// A generic "Access denied" heading can precede a precise reason.
-		if denied := checkAccess(text, strings.Join(strings.Fields(strings.ToLower(title.String())), " ")); denied.code != "" {
-			return denied
-		}
+	// A generic "Access denied" heading can precede a precise reason.
+	if denied := checkAccess(text, strings.Join(strings.Fields(strings.ToLower(title.String())), " ")); denied.code != "" {
+		return denied
 	}
 	for _, notice := range []string{
 		"access denied", "access blocked", "request blocked", "website blocked",
@@ -70,9 +68,11 @@ func checkPage(prefix []byte, ai bool, mediaType string) issue {
 }
 
 func checkAccess(text, title string) issue {
+	text = strings.ReplaceAll(text, "’", "'")
 	for _, notice := range []string{
 		"verify you are human", "verify you are a human", "verify that you are human",
 		"checking your browser", "complete the captcha", "confirm you are not a robot",
+		"sign in to confirm you're not a bot", "sign in to confirm you are not a bot",
 		"подтвердите, что вы человек", "подтвердите, что вы не робот", "пройдите проверку captcha",
 	} {
 		if strings.Contains(text, notice) {
@@ -85,7 +85,6 @@ func checkAccess(text, title string) issue {
 	case "unsupported country", "unsupported region":
 		return region
 	}
-	text = strings.ReplaceAll(text, "’", "'")
 	text = strings.ReplaceAll(text, "isn't", "is not")
 	text = strings.ReplaceAll(text, "not currently", "not")
 	if regionCode(text) || text == "unsupported country" || text == "unsupported region" {

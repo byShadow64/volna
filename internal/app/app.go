@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -66,33 +67,40 @@ const dnsCleanupRequired = "Сначала завершите очистку DNS
 const stoppedMessage = "Профиль и DNS Волны отключены"
 
 type State struct {
-	SlowChecks   int                 `json:"slowChecks,omitempty"`
-	AutoManaged  bool                `json:"autoManaged,omitempty"`
-	AutoServices []string            `json:"autoServices,omitempty"`
-	AutoScope    string              `json:"autoScope,omitempty"`
-	AutoDNS      []string            `json:"autoDns,omitempty"`
-	MemoryHit    bool                `json:"memoryHit,omitempty"`
-	QuickCheck   bool                `json:"quickCheck,omitempty"`
-	Pings        []catalog.Result    `json:"pings"`
-	Preview      catalog.Plan        `json:"preview"`
-	DNS          catalog.Plan        `json:"dns"`
-	Scope        string              `json:"scope"`
-	Proxy        bool                `json:"proxy"`
-	Plan         *profiles.Selection `json:"plan"`
-	Supported    bool                `json:"supported"`
-	Ready        bool                `json:"ready"`
-	Active       *profiles.Selection `json:"active"`
-	Busy         string              `json:"busy"`
-	Progress     string              `json:"progress"`
-	Error        string              `json:"error"`
-	Message      string              `json:"message"`
-	Reference    *probe.Report       `json:"reference"`
-	Measurements []Measurement       `json:"measurements"`
-	Tested       []string            `json:"tested"`
-	Best         string              `json:"best"`
+	Impact         *Impact             `json:"impact,omitempty"`
+	Risk           *ConnectionRisk     `json:"risk,omitempty"`
+	Reserves       map[string]string   `json:"reserves,omitempty"`
+	ReserveUsed    bool                `json:"reserveUsed,omitempty"`
+	MemoryNetworks int                 `json:"memoryNetworks,omitempty"`
+	MemoryChoices  int                 `json:"memoryChoices,omitempty"`
+	SlowChecks     int                 `json:"slowChecks,omitempty"`
+	AutoManaged    bool                `json:"autoManaged,omitempty"`
+	AutoServices   []string            `json:"autoServices,omitempty"`
+	AutoScope      string              `json:"autoScope,omitempty"`
+	AutoDNS        []string            `json:"autoDns,omitempty"`
+	MemoryHit      bool                `json:"memoryHit,omitempty"`
+	QuickCheck     bool                `json:"quickCheck,omitempty"`
+	Pings          []catalog.Result    `json:"pings"`
+	Preview        catalog.Plan        `json:"preview"`
+	DNS            catalog.Plan        `json:"dns"`
+	Scope          string              `json:"scope"`
+	Proxy          bool                `json:"proxy"`
+	Plan           *profiles.Selection `json:"plan"`
+	Supported      bool                `json:"supported"`
+	Ready          bool                `json:"ready"`
+	Active         *profiles.Selection `json:"active"`
+	Busy           string              `json:"busy"`
+	Progress       string              `json:"progress"`
+	Error          string              `json:"error"`
+	Message        string              `json:"message"`
+	Reference      *probe.Report       `json:"reference"`
+	Measurements   []Measurement       `json:"measurements"`
+	Tested         []string            `json:"tested"`
+	Best           string              `json:"best"`
 }
 
 type Controller struct {
+	reserve     *standby
 	latency     latencyWatch
 	disableDNS  func() error
 	mu          sync.Mutex
@@ -113,10 +121,9 @@ type Controller struct {
 }
 
 func New(sys System) *Controller {
-	if sys.Memory != nil {
-		sys.Memory.read(time.Now()) // Prune expired records even without a new tune.
-	}
+	networks, choices := sys.Memory.counts(time.Now()) // Also prune expired records.
 	return &Controller{sys: sys, state: State{
+		MemoryNetworks: networks, MemoryChoices: choices,
 		Supported: sys.Supported, Ready: sys.Ready(), Proxy: sys.Proxy, Error: sys.StartupError,
 	}}
 }
@@ -130,6 +137,7 @@ func (c *Controller) update(f func(*State)) {
 // A check describes the currently active connection. Comparisons are
 // historical experiments and remain exportable across profile switches.
 func (s *State) clearResults() {
+	s.Impact = nil
 	s.QuickCheck = false
 	s.MemoryHit = false
 	s.Measurements, s.Tested, s.Plan, s.Best = nil, nil, nil, ""
@@ -164,6 +172,7 @@ func (c *Controller) reapLocked() {
 		}
 		c.recent = nil
 		c.resetLatencyLocked()
+		c.clearReserveLocked()
 		last, exited := c.state.Active, c.proc
 		c.state.Active, c.proc, c.state.Message = nil, nil, ""
 		c.stopPending = false
@@ -188,8 +197,19 @@ func (c *Controller) Snapshot() State {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.reapLocked()
+	c.expireReserveLocked(time.Now())
 	// Published selections and measurements are immutable.
-	return c.state
+	s := c.state
+	s.Reserves = maps.Clone(s.Reserves)
+	if s.Impact != nil {
+		v := *s.Impact
+		s.Impact = &v
+	}
+	if s.Risk != nil {
+		risk := *s.Risk
+		s.Risk = &risk
+	}
+	return s
 }
 
 func (c *Controller) Start(req Request) error {
@@ -283,7 +303,7 @@ func (c *Controller) Start(req Request) error {
 	var ctx context.Context
 	var cancel context.CancelFunc
 	if req.Action == "tune" {
-		ctx, cancel = context.WithTimeout(context.Background(), tuneTimeout)
+		ctx, cancel = context.WithTimeout(context.Background(), tuneBudget(req))
 	} else {
 		ctx, cancel = context.WithCancel(context.Background())
 	}
@@ -316,6 +336,8 @@ func (c *Controller) Start(req Request) error {
 			req.Services = c.state.AutoServices
 		}
 	}
+	c.state.Impact = nil
+	c.beginReserveLocked(req)
 	if req.Action == "compare" || req.Action == "check" || req.Action == "tune" {
 		c.state.clearResults()
 		c.lastCheck = req.Action == "check"
@@ -429,7 +451,15 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 		msg = "Проверка завершена"
 	}
 	ready := c.sys.Ready()
+	refreshMemory := r.Action == "tune" || r.Action == "forget-networks"
+	var networks, choices int
+	if refreshMemory {
+		networks, choices = c.sys.Memory.counts(time.Now())
+	}
 	c.mu.Lock()
+	if refreshMemory {
+		c.state.MemoryNetworks, c.state.MemoryChoices = networks, choices
+	}
 	if r.Action == "recover" && ctx.Err() != nil {
 		// Cancellation may have arrived just after Launch succeeded.
 		c.mu.Unlock()
@@ -453,7 +483,11 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 		msg = "Операция отменена"
 		err = nil
 		if ctx.Err() == context.DeadlineExceeded {
-			err = errors.New("Сеть не удалось проверить за три минуты. Повторите попытку.")
+			if tuneBudget(r) > tuneTimeout {
+				err = errors.New(largeTuneExpired)
+			} else {
+				err = errors.New("Сеть не удалось проверить за три минуты. Повторите попытку.")
+			}
 		}
 		if r.Action == "check" {
 			c.clearCheckLocked()
@@ -462,6 +496,8 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 		// Publish recommendations only after successful restoration, with
 		// cancellation excluded by the same lock used in Start.
 		switch r.Action {
+		case "forget-networks":
+			c.state.MemoryHit = false
 		case "compare":
 			c.state.Best = best
 		case "reference":
@@ -510,7 +546,10 @@ func (c *Controller) run(ctx context.Context, r Request, original *profiles.Sele
 	if c.state.Busy == "stop" {
 		c.stopErr = err
 	}
-	c.updateLatencyLocked(r, err == nil && ctx.Err() == nil, time.Now())
+	now := time.Now()
+	success := err == nil && ctx.Err() == nil
+	c.finishReserveLocked(r, success, now)
+	c.updateLatencyLocked(r, success, now)
 	c.state.Ready = ready
 	c.state.Progress, c.state.Busy = "", ""
 	c.cancel()

@@ -32,7 +32,11 @@ namespace Volna
             map["Задержка выросла. Волна повторит замер."] = "Latency has increased. Volna will check again.";
             map["Очистить"] = "Clear";
             map["Память сетей"] = "Saved networks";
-            map["Настройки последних 20 сетей хранятся на устройстве до 30 дней."] = "Settings for up to 20 networks are kept on this device for 30 days.";
+            map["До четырёх наборов для каждой из 20 сетей. Срок хранения на устройстве — 30 дней."] = "Up to four configurations per network for 20 networks. Kept on this device for 30 days.";
+            map["Итоги"] = "Results";
+            map["Результаты автонастройки"] = "Auto-tune results";
+            map["История сравнений"] = "Comparison history";
+            map["Восстановлено"] = "Restored";
         }
     }
 }

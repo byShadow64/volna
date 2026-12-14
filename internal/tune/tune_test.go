@@ -384,3 +384,25 @@ func TestHealthyRecheckChecksEveryHost(t *testing.T) {
 		}
 	}
 }
+
+func TestHomepageOutranksSecondaryAssets(t *testing.T) {
+	const player = "www.youtube-nocookie.com"
+	missing := func(name string) probe.Result { return row(name, 0, 3, 4000, 0) }
+	ok := func(name string) probe.Result { return row(name, 3, 3, 50, 80) }
+	base := report(missing(page), missing(image), missing(player))
+	secondary := report(missing(page), ok(image), ok(player))
+	entry := report(row(page, 3, 3, 270, 330), missing(image), missing(player))
+	for _, list := range [][]probe.Report{{secondary, entry}, {entry, secondary}} {
+		best := Choose(base, list, "youtube")
+		if best < 0 || !EntryReached(list[best], "youtube") {
+			t.Fatalf("selected only media assets with winner %d", best)
+		}
+	}
+	// The priority cannot waive the no-regression rule.
+	if Choose(secondary, []probe.Report{entry}, "youtube") != -1 {
+		t.Fatal("discarded working endpoints")
+	}
+	if !EntryReached(report(ok(chat)), "discord") || EntryReached(entry, "telegram") {
+		t.Fatal("unexpected entry point")
+	}
+}

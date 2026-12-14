@@ -12,6 +12,64 @@ import (
 // names are collected. A generation change discards even the previous median.
 type healthTarget struct{ service, host string }
 
+// ConnectionRisk is a hint to repeat an automatic check sooner. Misses count
+// failed service probes, never UDP packet loss. Neither signal is evidence for
+// changing a profile. Only confirmed() and the existing failure checks are.
+type ConnectionRisk struct {
+	Kind       string `json:"kind"`
+	Service    string `json:"service"`
+	Host       string `json:"host"`
+	Samples    int    `json:"samples"`
+	Misses     int    `json:"misses,omitempty"`
+	BaselineMs int    `json:"baselineMs,omitempty"`
+	RecentMs   int    `json:"recentMs,omitempty"`
+}
+
+// Each check contributes one observation, including the verified tune used
+// as a starting point. Newest first, positive milliseconds for a response,
+// -1 for a transport failure, 0 for an unused slot.
+type riskWindow [5]int
+
+func trendSample(row probe.Result) int {
+	if !row.PolicyInterrupted && row.Attempts > 0 {
+		if row.OK && row.Problem == "" && row.Ms > 0 && row.Successes == row.Attempts {
+			return row.Ms
+		}
+		if !row.OK && row.Attempts == 1 && row.Successes == 0 {
+			switch row.Problem {
+			case "network", "dns", "timeout":
+				return -1
+			}
+		}
+	}
+	return 0
+}
+
+func (h riskWindow) warning(id healthTarget) *ConnectionRisk {
+	var samples, misses int
+	for _, v := range h {
+		if v != 0 {
+			samples++
+		}
+		if v < 0 {
+			misses++
+		}
+	}
+	// Two recent errors can matter even if a single retry succeeds.
+	// Two consecutive successes clear the warning.
+	if misses >= 2 && (h[0] < 0 || h[1] < 0) {
+		return &ConnectionRisk{Kind: "misses", Service: id.service, Host: id.host, Samples: samples, Misses: misses}
+	}
+	// Two distinct increases guard against a flat series and one spike.
+	// Each step must add at least 20 ms AND 20% of the starting value.
+	// The total increase must be at least 60 ms AND 50% of that value.
+	a, b, c := h[2], h[1], h[0]
+	if a > 0 && min(b-a, c-b) >= max(20, (a+4)/5) && c-a >= max(60, (a+1)/2) {
+		return &ConnectionRisk{Kind: "latency", Service: id.service, Host: id.host, Samples: 3, BaselineMs: a, RecentMs: c}
+	}
+	return nil
+}
+
 type endpointLatency struct {
 	history  []int
 	verified bool
@@ -22,11 +80,14 @@ type latencyWatch struct {
 	network int
 	at      time.Time
 	rows    map[healthTarget]endpointLatency
+	trends  map[healthTarget]riskWindow
+	risk    *ConnectionRisk
 }
 
 const (
 	slowConfirmations = 3
 	slowWindow        = 90 * time.Second
+	trendGap          = 8 * time.Minute
 )
 
 // A verified multi-round baseline can be used immediately. After a network
@@ -46,6 +107,10 @@ func (w *latencyWatch) observe(network int, report probe.Report, now time.Time) 
 	if w.network != network || gap < 0 || gap > 20*time.Minute {
 		w.rows = nil
 	}
+	if w.network != network || gap < 0 || gap > trendGap {
+		w.trends = nil
+	}
+	w.observeTrends(report)
 	next := make(map[healthTarget]endpointLatency, len(report.Results))
 	count := 0
 	for _, row := range report.Results {
@@ -72,8 +137,38 @@ func (w *latencyWatch) observe(network int, report probe.Report, now time.Time) 
 		}
 		next[id] = history
 	}
-	*w = latencyWatch{network: network, at: now, rows: next}
+	w.network, w.at, w.rows = network, now, next
 	return count
+}
+
+func (w *latencyWatch) observeTrends(report probe.Report) {
+	// A browser challenge, certificate issue, cancelled or ambiguous
+	// measurement invalidates the service, including its sibling hosts.
+	exclude := make(map[string]bool)
+	for _, row := range report.Results {
+		if trendSample(row) == 0 {
+			exclude[row.Service] = true
+		}
+	}
+	next := make(map[healthTarget]riskWindow, len(report.Results))
+	var best *ConnectionRisk
+	for _, row := range report.Results {
+		if exclude[row.Service] {
+			continue
+		}
+		id := healthTarget{row.Service, row.Host}
+		h := w.trends[id]
+		copy(h[1:], h[:])
+		h[0] = trendSample(row)
+		next[id] = h
+		// Prefer repeated failures, then the largest latency increase.
+		r := h.warning(id)
+		if r != nil && (best == nil || r.Misses > best.Misses ||
+			r.Misses == best.Misses && r.RecentMs-r.BaselineMs > best.RecentMs-best.BaselineMs) {
+			best = r
+		}
+	}
+	w.trends, w.risk = next, best
 }
 
 // A secondary endpoint must never turn a sign-in, challenge, or regional
@@ -105,6 +200,7 @@ func (w *latencyWatch) confirmed(network *int, report probe.Report, now time.Tim
 func (c *Controller) resetLatencyLocked() {
 	c.latency = latencyWatch{}
 	c.state.SlowChecks = 0
+	c.state.Risk = nil
 }
 
 func (c *Controller) updateLatencyLocked(r Request, successful bool, now time.Time) {
@@ -112,6 +208,7 @@ func (c *Controller) updateLatencyLocked(r Request, successful bool, now time.Ti
 	// interrupted work, route edits, and manual probes break the sequence.
 	if r.Action == "check" && !r.Full && r.Network != nil && c.state.AutoManaged && successful && len(c.state.Measurements) == 1 {
 		c.state.SlowChecks = c.latency.observe(*r.Network, c.state.Measurements[0].Report, now)
+		c.state.Risk = c.latency.risk
 		return
 	}
 	c.resetLatencyLocked()

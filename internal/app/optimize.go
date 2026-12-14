@@ -100,6 +100,12 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 			return msg, err
 		}
 	}
+	if len(trial.repair) > 0 {
+		committed, msg, err = c.tryStandby(ctx, wanted, original, trial)
+		if committed || err != nil {
+			return msg, err
+		}
+	}
 	opts := trial.memory.prefer(c.candidates(wanted.Profile))
 	baseline, reports, err := c.screen(ctx, services, opts, trial.direct, trial.repair, original)
 	if err != nil {
@@ -122,6 +128,9 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 			route = original.Route(id)
 		} else if win := tune.Choose(baseRoutes, reports, id); win >= 0 {
 			route = opts[win].ID
+			if tune.EntryReached(reports[win], id) {
+				trial.entries = append(trial.entries, id)
+			}
 			useful = true
 		}
 		if slices.Contains(services, id) || route != plan.Routes["ai"] {
@@ -143,10 +152,22 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 		}
 		return "Профили не дали устойчивого выигрыша. Оставили прежние настройки.", nil
 	}
-	allDirect := revert && len(changedRoutes(plan, nil)) == 0
+	committed, msg, err = c.verifyPlan(ctx, plan, original, trial, baseline, revert, false)
+	return msg, err
+}
+
+// A standby must pass the same direct, previous and joint comparisons as a
+// full search. The extra guard requires a gain on every promoted route.
+func (c *Controller) verifyPlan(ctx context.Context, plan profiles.Selection, original *profiles.Selection, trial *tuneTrial, baseline probe.Report, revert, standbyTrial bool) (bool, string, error) {
+	services := plan.Services
+	routes := profiles.RouteIDs(services)
+	baseRoutes := byRoute(baseline)
+	changed := changedRoutes(plan, nil)
+	fromPrevious := changedRoutes(plan, original)
+	allDirect := revert && len(changed) == 0
 	if !allDirect {
-		if err = plan.Validate(); err != nil {
-			return "", err
+		if err := plan.Validate(); err != nil {
+			return false, "", err
 		}
 	}
 	// Recheck direct access and any active profile covering a requested
@@ -154,77 +175,179 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 	c.progress("Повторная проверка без профиля · 5 попыток")
 	fresh, err := c.measure(ctx, "verify-direct", services, 5)
 	if err != nil {
-		return "", err
+		return false, "", err
 	}
 	var old *probe.Report
 	if original != nil && slices.ContainsFunc(services, original.Routed) {
 		c.progress("Проверяем исходный профиль · 5 попыток")
 		if err = c.start(ctx, *original); err != nil {
-			return "", err
+			return false, "", err
 		}
 		report, problem := c.measure(ctx, "verify-previous", services, 5)
 		if problem != nil {
-			return "", problem
+			return false, "", problem
 		}
 		old = &report
 		// If the winner is already running, another stop, five probes and
 		// a rollback cannot prove a gain on a changed route. Keep it alive.
-		if sameServices(original.Services, services) && len(changedRoutes(plan, original)) == 0 {
+		if sameServices(original.Services, services) && len(fromPrevious) == 0 {
 			if trial.preservesConnection(report, services) &&
 				tune.NoRegression(report, baseline, services) && tune.NoRegression(report, fresh, services) {
 				trial.proven = &report
 			}
-			committed = true
-			return "Профили не дали устойчивого выигрыша. Оставили прежние настройки.", nil
+			return true, "Профили не дали устойчивого выигрыша. Оставили прежние настройки.", nil
 		}
 		if err = c.stop(); err != nil {
-			return "", err
+			return false, "", err
 		}
 	}
 	c.progress("Проверяем общую стратегию · 5 попыток")
 	profile := Direct
 	if !allDirect {
 		if err = c.start(ctx, plan); err != nil {
-			return "", err
+			return false, "", err
 		}
 		profile = plan.Profile
 	}
 	joint, err := c.measure(ctx, profile, services, 5)
 	if err != nil {
-		return "", err
+		return false, "", err
 	}
 	// If direct access deteriorated mid-test, a partial recovery must not
 	// count as a win over the initial, healthier connection.
-	changed := changedRoutes(plan, nil)
-	jointRoutes := byRoute(joint)
-	vsDirect := func(control probe.Report) bool {
-		if revert {
-			return tune.NoRegression(jointRoutes, control, routes)
+	freshRoutes := byRoute(fresh)
+	accepted := func(result probe.Report) bool {
+		vsDirect := func(control probe.Report) bool {
+			if revert {
+				return tune.NoRegression(result, control, routes)
+			}
+			return tune.ConfirmChanged(result, control, routes, changed)
 		}
-		return tune.ConfirmChanged(jointRoutes, control, routes, changed)
+		return trial.preservesConnection(joint, services) &&
+			(!standbyTrial || confirmStandby(plan, fromPrevious, trial, old, result, baseRoutes, freshRoutes)) &&
+			vsDirect(baseRoutes) && vsDirect(freshRoutes) &&
+			(!revert || old != nil && tune.ConfirmChanged(result, byRoute(*trial.current), routes, fromPrevious)) &&
+			(old == nil || tune.ConfirmChanged(result, byRoute(*old), routes, fromPrevious)) &&
+			!slices.ContainsFunc(fromPrevious, func(id string) bool {
+				return plan.Route(id) != Direct && !trial.routeGain(result, baseRoutes, freshRoutes, id)
+			})
 	}
-	if !trial.preservesConnection(joint, services) ||
-		!vsDirect(baseRoutes) || !vsDirect(byRoute(fresh)) ||
-		(revert && (old == nil || !tune.ConfirmChanged(jointRoutes, byRoute(*trial.current), routes, changedRoutes(plan, original)))) ||
-		(old != nil && !tune.ConfirmChanged(jointRoutes, byRoute(*old), routes, changedRoutes(plan, original))) {
-		return "Повторный тест не подтвердил улучшение. Вернули прежние настройки.", nil
+	result := byRoute(joint)
+	if !accepted(result) {
+		const rejected = "Повторный тест не подтвердил улучшение. Вернули прежние настройки."
+		// A standby already has a bounded fallback to the ordinary search.
+		// A direct rollback cannot offer another combination.
+		if revert || standbyTrial || len(routes) < 2 {
+			return false, rejected, nil
+		}
+		next, restart := c.revisePlan(plan, original, trial, old, result, baseRoutes, freshRoutes)
+		if next == nil {
+			return false, rejected, nil
+		}
+		// Keep the first trial in reports without labelling it the winner.
+		// Snapshots can still hold the old slice.
+		c.update(func(s *State) {
+			s.Measurements = slices.Clone(s.Measurements)
+			s.Measurements[len(s.Measurements)-1].Profile = "verify-candidate"
+		})
+		if restart {
+			if err = c.stop(); err != nil {
+				return false, "", err
+			}
+			if err = c.start(ctx, *next); err != nil {
+				return false, "", err
+			}
+		}
+		plan = *next
+		changed, fromPrevious = changedRoutes(plan, nil), changedRoutes(plan, original)
+		// Exactly one new full pass. Do not mix the best rows from two
+		// reports, skip a selected site, or weaken any comparison.
+		joint, err = c.measure(ctx, profile, services, 5)
+		if err != nil {
+			return false, "", err
+		}
+		if !accepted(byRoute(joint)) {
+			return false, rejected, nil
+		}
 	}
 	if allDirect {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if err = ctx.Err(); err != nil {
-			return "", err
-		}
-		c.state.Busy = "committing"
-		c.state.Best = Direct
-		c.canRecover = false
-		trial.proven = &joint
-		committed = true
-		return "Восстановлено прямое подключение. Профиль отключён.", nil
+		return c.commitDirect(ctx, joint, trial)
 	}
-	msg, err = c.commitPlan(ctx, plan, joint, trial, false)
-	committed = err == nil
-	return msg, err
+	msg, err := c.commitPlan(ctx, plan, joint, trial, false)
+	return err == nil, msg, err
+}
+
+// A working thumbnail or an unrelated recovery on Discord cannot prove
+// that changing the YouTube route helped. Require each new profile to beat
+// both direct samples on the endpoints it actually changes.
+func (t *tuneTrial) routeGain(result, base, fresh probe.Report, id string) bool {
+	if slices.Contains(t.entries, id) && !tune.EntryReached(result, id) {
+		return false
+	}
+	only := []string{id}
+	return tune.Confirm(result, base, only) && tune.Confirm(result, fresh, only)
+}
+
+// A noisy direct site can veto an unrelated recovery. Recheck that case
+// without interrupting the process. For a route that actually regressed,
+// restore its previous setting first. If neither direct nor the screened
+// winner connected, try an independently measured spare once.
+func (c *Controller) revisePlan(plan profiles.Selection, original *profiles.Selection, trial *tuneTrial, old *probe.Report, joint, base, fresh probe.Report) (*profiles.Selection, bool) {
+	controls := []probe.Report{base, fresh}
+	for _, control := range []*probe.Report{old, trial.initial, trial.current} {
+		if control != nil {
+			controls = append(controls, byRoute(*control))
+		}
+	}
+	s := c.Snapshot()
+	s.Measurements = s.Measurements[:len(s.Measurements)-1]
+	spares := rankStandby(Request{Selection: plan}, s)
+	next := profiles.Selection{Profile: plan.Profile, Services: plan.Services, Routes: map[string]string{}}
+	var benefit, retry, restart bool
+	for _, id := range profiles.RouteIDs(plan.Services) {
+		only := []string{id}
+		route, prior := plan.Route(id), activeRoute(original, id)
+		regressed := slices.ContainsFunc(controls, func(control probe.Report) bool {
+			return !tune.NoRegression(joint, control, only)
+		})
+		failed := route != prior && route != Direct && !trial.routeGain(joint, base, fresh, id)
+		if regressed || failed {
+			retry = true
+			if route != prior {
+				route, restart = prior, true
+				if spare := spares[id]; failed && !regressed && prior == Direct && spare != "" && spare != Direct &&
+					!slices.ContainsFunc(joint.Results, func(row probe.Result) bool { return row.Service == id && !repairable(row) }) {
+					route, benefit = spare, true
+				}
+			}
+		} else if route != prior && route != Direct {
+			benefit = true
+		}
+		// Expand provider overrides before changing the aggregate AI route.
+		next.Routes[id] = route
+	}
+	if !retry || !benefit || next.Validate() != nil {
+		return nil, false
+	}
+	if !restart {
+		return &plan, false
+	}
+	return &next, true
+}
+
+// A direct recovery has no child process, but still needs the same
+// cancellation boundary as a generated profile.
+func (c *Controller) commitDirect(ctx context.Context, joint probe.Report, trial *tuneTrial) (bool, string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return false, "", err
+	}
+	c.state.Busy = "committing"
+	c.state.Best = Direct
+	c.canRecover = false
+	trial.proven = &joint
+	return true, "Восстановлено прямое подключение. Профиль отключён.", nil
 }
 
 func (c *Controller) commitPlan(ctx context.Context, plan profiles.Selection, joint probe.Report, trial *tuneTrial, remembered bool) (string, error) {

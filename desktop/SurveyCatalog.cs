@@ -198,7 +198,9 @@ namespace Volna
             foreach (string id in ids)
             {
                 var issue = lastSurvey.Issue(id);
-                if (issue != "auto") result[id] = issue;
+                // Explicit auto includes the player page for YouTube. Keep
+                // the user's actual symptom distinct from a video complaint.
+                if (issue != "auto" || id == "youtube") result[id] = issue;
             }
             return result;
         }

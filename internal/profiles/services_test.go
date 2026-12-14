@@ -24,6 +24,21 @@ func expandedSelection() Selection {
 	return s
 }
 
+// Exercise the longest preset and four different 253-byte hostnames.
+func longestSystemSelection() Selection {
+	s := expandedSelection()
+	for i, id := range s.Services {
+		if strings.HasPrefix(id, "site:") {
+			delete(s.Routes, id)
+			id = "site:" + strings.Repeat(strings.Repeat("x", 63)+".", 3) +
+				strings.Repeat("y", 55) + fmt.Sprintf("%02d.com", i)
+			s.Services[i] = id
+		}
+		s.Routes[id] = "combined"
+	}
+	return s
+}
+
 func TestExpandedServices(t *testing.T) {
 	s := expandedSelection()
 	if err := s.Validate(); err != nil {
@@ -99,14 +114,84 @@ func TestExactSiteScope(t *testing.T) {
 }
 
 func TestExpandedEngine(t *testing.T) {
-	args, err := expandedSelection().Args()
-	if err != nil {
-		t.Fatal(err)
+	for _, s := range []Selection{expandedSelection(), longestSystemSelection()} {
+		args, err := s.Args()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := len(strings.Join(args, " ")); n >= 32000 {
+			t.Fatalf("command too long: %d", n)
+		}
+		engineDryRun(t, args)
 	}
-	if n := len(strings.Join(args, " ")); n >= 32000 {
-		t.Fatalf("command too long: %d", n)
+}
+
+func matchingMediaRules(args []string, host string) []string {
+	var matches []string
+	var protocol string
+	for _, arg := range args {
+		if name, ok := strings.CutPrefix(arg, "--filter-l7="); ok {
+			protocol = name
+		}
+		if list, ok := strings.CutPrefix(arg, "--hostlist-domains="); ok {
+			for suffix := range strings.SplitSeq(list, ",") {
+				if host == suffix || strings.HasSuffix(host, "."+suffix) {
+					matches = append(matches, protocol)
+				}
+			}
+		}
 	}
-	engineDryRun(t, args)
+	return matches
+}
+
+// A larger selection may append TLS rules and expand the shared QUIC list.
+// It must keep the original rules for the two media services unchanged.
+func TestExpandedMediaRoutes(t *testing.T) {
+	media := map[string]string{
+		"www.youtube.com": "youtube", "www.youtube-nocookie.com": "youtube",
+		"i.ytimg.com": "youtube", "rr1---sn-test.googlevideo.com": "youtube",
+		"youtubei.googleapis.com": "youtube", "gateway.discord.gg": "discord",
+		"cdn.discordapp.com": "discord", "media.discordapp.net": "discord",
+	}
+	routes := []string{"direct"}
+	for _, option := range Options {
+		routes = append(routes, option.ID)
+	}
+	for _, yt := range routes {
+		for _, dc := range routes {
+			s := expandedSelection()
+			s.Routes["youtube"], s.Routes["discord"] = yt, dc
+			slices.Reverse(s.Services)
+			full, err := s.Args()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for host, id := range media {
+				want := []string{"tls", "quic"}
+				if s.Routes[id] == "direct" {
+					want = nil
+				}
+				if got := matchingMediaRules(full, host); Owner(host) != id || !slices.Equal(got, want) {
+					t.Fatalf("%s via %s matched %v, want %v", host, s.Routes[id], got, want)
+				}
+			}
+			if yt == "direct" && dc == "direct" {
+				continue // A standalone all-direct plan does not launch the engine.
+			}
+			pair, err := (Selection{Profile: SmartSystem, Services: []string{"youtube", "discord"},
+				Routes: map[string]string{"youtube": yt, "discord": dc}}).Args()
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Compare the selectors, original TLS blocks, QUIC actions and
+			// voice discovery. Skip only the expanded QUIC host list.
+			i, j := slices.Index(pair, "--filter-udp=443"), slices.Index(full, "--filter-udp=443")
+			if i < 1 || j <= i || i+3 > len(pair) || j+3 > len(full) || !slices.Equal(pair[:i], full[:i]) ||
+				!slices.Equal(pair[i:i+2], full[j:j+2]) || !slices.Equal(pair[i+3:], full[j+3:]) {
+				t.Fatalf("media filters changed for YouTube %s and Discord %s", yt, dc)
+			}
+		}
+	}
 }
 
 func TestEquivalentAIFormats(t *testing.T) {

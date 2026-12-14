@@ -22,9 +22,12 @@ import (
 )
 
 const (
-	maxNetworks    = 20
-	maxMemoryBytes = 512 << 10
-	memoryLifetime = 30 * 24 * time.Hour
+	maxNetworks          = 20
+	maxChoicesPerNetwork = 4
+	maxMemoryEntries     = maxNetworks * maxChoicesPerNetwork
+	maxMemoryBytes       = 512 << 10
+	maxMemoryHosts       = 128
+	memoryLifetime       = 30 * 24 * time.Hour
 )
 
 // NetworkMemory is owned by a single controller. Its path comes from the
@@ -42,14 +45,15 @@ type networkHistory struct {
 // Only the hashes of network, selection and endpoint identities are kept.
 // Neither DNS names supplied by a user nor raw reports go into the history.
 type networkRecord struct {
-	Key       string            `json:"key"`
-	Selection string            `json:"selection"`
-	Version   string            `json:"version"`
-	At        time.Time         `json:"at"`
-	Routes    []string          `json:"routes,omitempty"`
-	Fallback  []string          `json:"fallback,omitempty"`
-	DNS       catalog.Plan      `json:"dns,omitempty"`
-	Timings   map[string]timing `json:"timings"`
+	Key        string            `json:"key"`
+	Selection  string            `json:"selection"`
+	Version    string            `json:"version"`
+	At         time.Time         `json:"at"`
+	Routes     []string          `json:"routes,omitempty"`
+	Fallback   []string          `json:"fallback,omitempty"`
+	FallbackAt time.Time         `json:"fallbackAt,omitzero"`
+	DNS        catalog.Plan      `json:"dns,omitempty"`
+	Timings    map[string]timing `json:"timings"`
 }
 
 type timing struct {
@@ -77,6 +81,81 @@ func (r Request) signature() string {
 	return signature(r.NetworkKey, services, profiles.Native(r.Profile), r.Scope, r.DNS, r.Symptoms)
 }
 
+// Only counts reach the UI. Do not expose a fingerprint or the names or
+// contents of a previous network's selections in a snapshot or report.
+func (m *NetworkMemory) counts(now time.Time) (networks, choices int) {
+	h := m.read(now)
+	seen := make(map[string]bool)
+	for _, entry := range h.Entries {
+		seen[entry.Key] = true
+	}
+	return len(seen), len(h.Entries)
+}
+
+func (m *NetworkMemory) compatible(version string) bool {
+	// The catalog, route order, selection hash and engine are identical in
+	// these two builds. Do not infer compatibility from a shared major version.
+	return version == m.Version || version == "1.0.0/v1.0.8" && m.Version == "1.1.0/v1.0.8"
+}
+
+func (rec networkRecord) valid(now time.Time) bool {
+	if !validDigest(rec.Key) || !validDigest(rec.Selection) || rec.At.After(now) ||
+		now.Sub(rec.At) >= memoryLifetime || rec.DNS.Validate() != nil ||
+		len(rec.Timings) == 0 || len(rec.Timings) > maxMemoryHosts || len(rec.Routes) > maxMemoryHosts {
+		return false
+	}
+	for digest, t := range rec.Timings {
+		if !validDigest(digest) || t.Ms < 1 || t.Tail < t.Ms || t.Tail > 60000 {
+			return false
+		}
+	}
+	// A saved record cannot mix options from different engines. Validate
+	// profile IDs before exposing even a preference to the DNS comparison.
+	var mode string
+	validOption := func(id string) bool {
+		if mode == "" {
+			mode = id
+		}
+		return slices.ContainsFunc(profiles.For(mode), func(o profiles.Option) bool { return o.ID == id })
+	}
+	for _, id := range rec.Routes {
+		if id != Direct && !validOption(id) {
+			return false
+		}
+	}
+	if len(rec.Routes) > 0 && mode == "" {
+		return false
+	}
+	for i, id := range rec.Fallback {
+		if !validOption(id) || slices.Contains(rec.Fallback[:i], id) {
+			return false
+		}
+	}
+	return true
+}
+
+// Keep the newest evidence for each exact selection. A switch of services,
+// symptoms, mode or DNS must not discard the other choices on that network.
+func (h *networkHistory) limit() {
+	slices.SortStableFunc(h.Entries, func(a, b networkRecord) int { return b.At.Compare(a.At) })
+	seen := make(map[string]map[string]bool)
+	h.Entries = slices.DeleteFunc(h.Entries, func(rec networkRecord) bool {
+		choices := seen[rec.Key]
+		if choices == nil {
+			if len(seen) == maxNetworks {
+				return true
+			}
+			choices = make(map[string]bool)
+			seen[rec.Key] = choices
+		}
+		if choices[rec.Selection] || len(choices) == maxChoicesPerNetwork {
+			return true
+		}
+		choices[rec.Selection] = true
+		return false
+	})
+}
+
 func (m *NetworkMemory) read(now time.Time) networkHistory {
 	var h networkHistory
 	if m == nil {
@@ -93,11 +172,21 @@ func (m *NetworkMemory) read(now time.Time) networkHistory {
 	h = m.readVerified(fi)
 	count := len(h.Entries)
 	h.Entries = slices.DeleteFunc(h.Entries, func(rec networkRecord) bool {
-		return rec.Version != m.Version || !validDigest(rec.Key) || !validDigest(rec.Selection) ||
-			rec.At.After(now) || now.Sub(rec.At) >= memoryLifetime || rec.DNS.Validate() != nil ||
-			len(rec.Timings) == 0 || len(rec.Timings) > 128
+		return !m.compatible(rec.Version) || !rec.valid(now)
 	})
-	if len(h.Entries) < count {
+	h.limit()
+	changed := len(h.Entries) < count
+	for i := range h.Entries {
+		rec := &h.Entries[i]
+		if rec.FallbackAt.IsZero() {
+			continue // In 1.0.0 the only fallback timestamp was rec.At.
+		}
+		if len(rec.Fallback) == 0 || rec.FallbackAt.After(rec.At) || now.Sub(rec.FallbackAt) >= memoryLifetime {
+			rec.Fallback, rec.FallbackAt = nil, time.Time{}
+			changed = true
+		}
+	}
+	if changed {
 		_ = m.store(h)
 	}
 	return h
@@ -120,7 +209,7 @@ func (m *NetworkMemory) readVerified(expected os.FileInfo) networkHistory {
 	}
 	b, err := io.ReadAll(io.LimitReader(f, maxMemoryBytes+1))
 	var h networkHistory
-	if err != nil || int64(len(b)) != opened.Size() || !strictjson.DecodeLimit(b, &h, maxMemoryBytes) || len(h.Entries) > maxNetworks {
+	if err != nil || int64(len(b)) != opened.Size() || !strictjson.DecodeLimit(b, &h, maxMemoryBytes) || len(h.Entries) > maxMemoryEntries {
 		return networkHistory{}
 	}
 	return h
@@ -132,7 +221,19 @@ func (m *NetworkMemory) store(h networkHistory) error {
 		return err
 	}
 	if len(data) > maxMemoryBytes {
-		return errors.New("network history too large")
+		// If many large selections fill the byte budget, evict only as
+		// much old evidence as necessary to fit the latest verified plan.
+		size := len(data)
+		for size > maxMemoryBytes && len(h.Entries) > 1 {
+			last := len(h.Entries) - 1
+			entry, _ := json.Marshal(h.Entries[last]) // Already marshalled above.
+			size -= len(entry) + 1                    // Include one separating comma.
+			h.Entries = h.Entries[:last]
+		}
+		if size > maxMemoryBytes {
+			return errors.New("network history too large")
+		}
+		data, _ = json.Marshal(h)
 	}
 	dir := filepath.Dir(m.Path)
 	if err = os.MkdirAll(dir, 0700); err != nil {
@@ -189,9 +290,12 @@ func (m *NetworkMemory) lookup(r Request, now time.Time) *networkRecord {
 		return nil
 	}
 	h := m.read(now)
+	key := r.signature()
 	for i := range h.Entries {
 		rec := &h.Entries[i]
-		if rec.Key == r.NetworkKey && rec.Selection == r.signature() {
+		if rec.Key == r.NetworkKey && rec.Selection == key &&
+			(len(rec.Routes) == 0 || rec.plan(r) != nil) &&
+			(len(rec.Fallback) == 0 || profiles.Native(rec.Fallback[0]) == profiles.Native(r.Profile)) {
 			return rec
 		}
 	}
@@ -254,38 +358,80 @@ func (rec *networkRecord) healthy(report probe.Report, services []string) bool {
 	return tune.NoRegression(report, old, services)
 }
 
+func fullEvidence(report probe.Report, services []string) bool {
+	return len(report.Results) > 0 && reliableSample(report) &&
+		tune.Complete(report, services, report.Results[0].Attempts) &&
+		!slices.ContainsFunc(report.Results, func(row probe.Result) bool { return row.PolicyInterrupted })
+}
+
+// A repair may compare only the affected services. Do not promote those
+// measurements to full coverage or renew a backup's original lifetime.
+// Only the screen order can use these IDs, never a fast switch.
+func (rec *networkRecord) rememberFallback(r Request, s State, h networkHistory) {
+	var failed []string
+	for _, o := range profiles.For(r.Profile) {
+		for _, v := range s.Measurements {
+			if v.Profile != o.ID {
+				continue
+			}
+			if fullEvidence(v.Report, r.Services) {
+				rec.Fallback = append(rec.Fallback, o.ID)
+			} else if !reliableSample(v.Report) {
+				failed = append(failed, o.ID)
+			}
+			break
+		}
+	}
+	if len(rec.Fallback) > 0 {
+		rec.FallbackAt = rec.At
+		return
+	}
+	if !r.Repair {
+		return
+	}
+	for _, old := range h.Entries {
+		if old.Key != rec.Key || old.Selection != rec.Selection || !sameProviders(old.DNS, rec.DNS) {
+			continue
+		}
+		for _, id := range old.Fallback {
+			if profiles.Native(id) == profiles.Native(r.Profile) && !slices.Contains(failed, id) {
+				rec.Fallback = append(rec.Fallback, id)
+			}
+		}
+		if len(rec.Fallback) > 0 {
+			rec.FallbackAt = old.FallbackAt
+			if rec.FallbackAt.IsZero() {
+				rec.FallbackAt = old.At
+			}
+		}
+		break
+	}
+}
+
 func (m *NetworkMemory) save(r Request, s State, report probe.Report, now time.Time) error {
-	if m == nil || !validDigest(r.NetworkKey) || !reliableSample(report) {
+	if m == nil || s.QuickCheck || s.MemoryHit || !validDigest(r.NetworkKey) || !fullEvidence(report, r.Services) {
 		return nil
 	}
 	rec := networkRecord{Key: r.NetworkKey, Selection: r.signature(), Version: m.Version, At: now.UTC(),
 		DNS: maps.Clone(s.DNS), Timings: map[string]timing{}}
 	if s.Active != nil {
-		if !s.Active.Generated() || !sameServices(s.Active.Services, r.Services) {
+		if !s.Active.Generated() || !sameServices(s.Active.Services, r.Services) ||
+			profiles.Native(s.Active.Profile) != profiles.Native(r.Profile) || s.Active.Validate() != nil {
 			return nil
 		}
 		for _, id := range routeKeys(r.Services) {
 			rec.Routes = append(rec.Routes, s.Active.Route(id))
 		}
 	}
-	// Remember only measured working alternatives. They can influence the
-	// order of future trials but must pass the same checks as fresh options.
-	for _, o := range profiles.For(r.Profile) {
-		for _, v := range s.Measurements {
-			if v.Profile == o.ID && tune.Complete(v.Report, r.Services, 3) && reliableSample(v.Report) {
-				rec.Fallback = append(rec.Fallback, o.ID)
-				break
-			}
-		}
-	}
 	for _, row := range report.Results {
 		rec.Timings[signature(rec.Key, row.Service, row.Host)] = timing{row.Ms, row.TailMs}
 	}
 	h := m.read(now)
-	h.Entries = slices.DeleteFunc(h.Entries, func(entry networkRecord) bool { return entry.Key == r.NetworkKey })
-	h.Entries = append([]networkRecord{rec}, h.Entries...)
-	if len(h.Entries) > maxNetworks {
-		h.Entries = h.Entries[:maxNetworks]
+	rec.rememberFallback(r, s, h)
+	if !rec.valid(now) {
+		return nil
 	}
+	h.Entries = append([]networkRecord{rec}, h.Entries...)
+	h.limit()
 	return m.store(h)
 }

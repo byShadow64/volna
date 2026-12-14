@@ -161,10 +161,14 @@ namespace Volna
                 Text("QualityVideoResult", String.IsNullOrEmpty(playback)
                     ? English.T("Видео ещё не проверено. Тестовый ролик YouTube откроется в браузере.") : playback);
 
-                var report = valid && ResultsVisible(Selected()) ? lastCheck : null;
+                bool stale = networkChanged || VolatileNetwork != networkVersion;
+                var report = valid && !stale && ResultsVisible(Selected()) ? lastCheck : null;
                 var rows = report?.results?.Where(r => QualityOwner(r) == id).ToArray() ?? Array.Empty<Result>();
                 var identity = QualityIdentity();
-                var key = json.Serialize(new { id, identity, checkedAt, rows, English.Enabled, networkChanged, state.busy });
+                // The advice can change even when this service's rows stay
+                // identical (another service recovered or a user rated a call).
+                var notice = QualityAdvice(id, rows, report, stale);
+                var key = json.Serialize(new { id, identity, checkedAt, rows, English.Enabled, notice });
                 if (key == qualityViewKey) return;
                 qualityViewKey = key;
                 Get<Border>("QualityIcon").Child = valid ? ServiceIcon(id, 25) : null;
@@ -178,27 +182,20 @@ namespace Volna
                 Text("QualityMedian", QualityTime(sample.Median));
                 Text("QualityMax", QualityTime(sample.Maximum));
                 DrawQualityStrip(rows.Length == 0 ? Array.Empty<QualitySample>() : qualityHistory.Series(identity, id));
-                var notice = QualityAdvice(id, rows);
                 Text("QualityNotice", notice);
                 Show("QualityNotice", !String.IsNullOrEmpty(notice));
             }
             finally { updatingQuality = false; }
         }
 
-        private string QualityAdvice(string id, Result[] rows)
+        private string QualityAdvice(string id, Result[] rows, Report report, bool stale)
         {
             if (id == null) return English.T("Выберите хотя бы один сервис.");
             if (state.busy == "check") return English.T("Проверка сервисов…");
-            if (networkChanged) return English.T("Сеть изменилась. Повторите проверку.");
+            if (stale) return English.T("Сеть изменилась. Повторите проверку.");
             if (rows.Length == 0) return English.T("Для подробной проверки нажмите «Проверить сервисы».");
-            var problem = rows.FirstOrDefault(r => !r.ok && r.problem == "region") ?? rows.FirstOrDefault(r => !r.ok);
-            if (problem != null) return NextStep(problem.problem);
-            if (rows.Any(r => r.successes < r.attempts))
-                return English.T("Часть запросов завершилась с ошибкой. Повторите проверку.");
-            if (rows.Any(r => r.kind == "tls"))
-                return English.T("Проверка TLS подтверждает защищённое соединение с узлом. Вход и функции приложения проверяются отдельно.");
-            return id == "youtube" || id == "discord" ? "" :
-                English.T("Запросы прошли. Возможность входа и функции приложения зависят от сервиса.");
+            var others = report.results.Where(r => QualityOwner(r) != id).ToArray();
+            return Diagnosis.Explain(id, rows, others, discordCallWorked == false, English.Enabled);
         }
 
         private static string QualityKind(Result row)
