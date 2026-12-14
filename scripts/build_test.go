@@ -394,3 +394,11 @@ func TestBuildHelpNeedsNoCompiler(t *testing.T) {
 		t.Fatalf("help staged files: %v", err)
 	}
 }
+
+func TestPackagedDNSLinks(t *testing.T) {
+	source := "[directory](docs/DNS.md) [catalog](DNS.md) [local](docs/ARCHITECTURE.md)"
+	url := "https://github.com/byShadow64/volna/blob/v" + version + "/docs/DNS.md"
+	if got := string(sourceLinks([]byte(source))); got != "[directory]("+url+") [catalog]("+url+") [local](docs/ARCHITECTURE.md)" {
+		t.Fatal(got)
+	}
+}

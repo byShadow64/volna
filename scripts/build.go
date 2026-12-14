@@ -446,7 +446,9 @@ func bundle() error {
 // Keep source links usable when reading the docs from the release ZIP.
 func sourceLinks(data []byte) []byte {
 	base := "https://github.com/byShadow64/volna/blob/v" + version + "/"
-	s := string(data)
+	// Older installers enforce an exact ZIP file list. Link the new
+	// DNS reference to this tag from both the root and docs/ guides.
+	s := strings.NewReplacer("(docs/DNS.md)", "("+base+"docs/DNS.md)", "(DNS.md)", "("+base+"docs/DNS.md)").Replace(string(data))
 	for _, folder := range []string{"internal/", "cmd/", "catalog/", "desktop/", "scripts/", ".github/"} {
 		for _, prefix := range []string{"(", "(../"} {
 			s = strings.ReplaceAll(s, prefix+folder, "("+base+folder)
