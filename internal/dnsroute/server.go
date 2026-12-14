@@ -61,7 +61,7 @@ func listenWithRetry(port int, c *http.Client, choose func(string) Route, wait f
 		return s, nil
 	}
 	if port == 0 {
-		return nil, listenError("Не удалось открыть TCP и UDP на общем динамическом порту.")
+		return nil, listenError("На свободном порту TCP и UDP тоже недоступны.")
 	}
 	return nil, failures.diagnostic(portOwners(port))
 }

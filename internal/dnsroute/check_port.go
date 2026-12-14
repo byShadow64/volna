@@ -16,7 +16,7 @@ func checkPort(open func(func(string) Route) (*Server, error)) (string, error) {
 		// sockets at all. Never install a rule pointing at a random port.
 		control, problem := listen(0, nil, refuse)
 		if problem != nil {
-			return "", errors.Join(err, errors.New("На свободном порту TCP и UDP тоже недоступны."))
+			return "", errors.Join(err, problem)
 		}
 		return "", errors.Join(err, errors.New("На другом порту TCP и UDP доступны."), control.Close())
 	}
