@@ -156,7 +156,10 @@ function Test-Survey([object]$Desktop) {
         $choices = [object[]]::new(1)
         $choices[0] = [string[]]@('youtube','discord','chatgpt','ai')
         $issues = $type.GetMethod('SurveySymptoms', $flags).Invoke($Desktop, $choices)
-        if ($issues.Count -ne 2 -or $issues['discord'] -ne 'voice' -or $issues['chatgpt'] -ne 'app') {
+        # 1.1 passes the default YouTube symptom explicitly to include the player.
+        $player = $type.Assembly.GetName().Version -ge [Version]'1.1.0.0'
+        if ($issues.Count -ne (2 + [int]$player) -or ($player -and $issues['youtube'] -ne 'auto') -or
+            $issues['discord'] -ne 'voice' -or $issues['chatgpt'] -ne 'app') {
             throw 'Lost or incorrectly propagated a service symptom.'
         }
         $newDraft = $type.GetMethod('NewSurvey', $flags)
