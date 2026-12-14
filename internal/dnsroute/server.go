@@ -60,6 +60,9 @@ func listenWithRetry(port int, c *http.Client, choose func(string) Route, wait f
 	if s != nil {
 		return s, nil
 	}
+	if port == 0 {
+		return nil, listenError("Не удалось открыть TCP и UDP на общем динамическом порту.")
+	}
 	return nil, failures.diagnostic(portOwners(port))
 }
 
@@ -74,17 +77,8 @@ func listenOnce(port int, c *http.Client, choose func(string) Route) (*Server, l
 		if host == "::1" {
 			family = "6"
 		}
-		tcp, err := config.Listen(context.Background(), "tcp"+family, net.JoinHostPort(host, strconv.Itoa(port)))
-		if err != nil {
-			failures.record("TCP"+family, err)
-			continue
-		}
-		// NRPT sends both protocols to one address. Hold TCP while acquiring
-		// UDP and release it before trying the next loopback address.
-		udp, err := config.ListenPacket(context.Background(), "udp"+family, tcp.Addr().String())
-		if err != nil {
-			tcp.Close()
-			failures.record("UDP"+family, err)
+		tcp, udp := listenPair(&config, family, net.JoinHostPort(host, strconv.Itoa(port)), &failures)
+		if tcp == nil {
 			continue
 		}
 		ctx, cancel := context.WithCancel(context.Background())
@@ -95,6 +89,40 @@ func listenOnce(port int, c *http.Client, choose func(string) Route) (*Server, l
 		return s, listenFailures{}
 	}
 	return nil, failures
+}
+
+// NRPT requires the same address and port for both protocols. Keep the
+// first socket open while acquiring the second. Only the diagnostic control
+// uses port zero. Windows can exclude a whole range of TCP-assigned ports
+// from UDP, so let UDP choose once too if the first pair fails there.
+func listenPair(config *net.ListenConfig, family, address string, failures *listenFailures) (net.Listener, net.PacketConn) {
+	ctx := context.Background()
+	tcp, err := config.Listen(ctx, "tcp"+family, address)
+	if err != nil {
+		failures.record("TCP"+family, err)
+		return nil, nil
+	}
+	udp, err := config.ListenPacket(ctx, "udp"+family, tcp.Addr().String())
+	if err == nil {
+		return tcp, udp
+	}
+	tcp.Close()
+	failures.record("UDP"+family, err)
+	if !strings.HasSuffix(address, ":0") {
+		return nil, nil
+	}
+	udp, err = config.ListenPacket(ctx, "udp"+family, address)
+	if err != nil {
+		failures.record("UDP"+family, err)
+		return nil, nil
+	}
+	tcp, err = config.Listen(ctx, "tcp"+family, udp.LocalAddr().String())
+	if err != nil {
+		udp.Close()
+		failures.record("TCP"+family, err)
+		return nil, nil
+	}
+	return tcp, udp
 }
 
 type listenFailures struct {

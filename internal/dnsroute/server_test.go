@@ -322,3 +322,49 @@ func TestBusyListenerRecovers(t *testing.T) {
 	}
 	checkRefused(t, "tcp4", addr)
 }
+
+// Simulate WSAEACCES on the port assigned by the TCP allocator. Only the
+// diagnostic can request a fresh UDP port. The policy listener stays fixed.
+func TestControlPortUsesBothAllocators(t *testing.T) {
+	for _, failure := range []int{0, 3, 4} {
+		t.Run(strconv.Itoa(failure), func(t *testing.T) {
+			config := dnsListenConfig()
+			control := config.Control
+			var calls []string
+			config.Control = func(network, addr string, raw syscall.RawConn) error {
+				calls = append(calls, network+" "+addr)
+				if len(calls) == 2 || len(calls) == failure {
+					return os.NewSyscallError("bind", syscall.Errno(10013))
+				}
+				if control != nil {
+					return control(network, addr, raw)
+				}
+				return nil
+			}
+			var failures listenFailures
+			tcp, udp := listenPair(&config, "4", "127.0.0.1:0", &failures)
+			if tcp != nil {
+				defer tcp.Close()
+			}
+			if udp != nil {
+				defer udp.Close()
+			}
+			if len(calls) < 3 || calls[2] != "udp4 127.0.0.1:0" {
+				t.Fatal(calls)
+			}
+			if failure == 0 {
+				if tcp == nil || udp == nil || tcp.Addr().String() != udp.LocalAddr().String() {
+					t.Fatal(calls, failures)
+				}
+			} else if len(calls) != failure || tcp != nil || udp != nil {
+				t.Fatal(calls, failures)
+			} else if failure == 4 {
+				reuse, err := net.ListenPacket("udp4", strings.TrimPrefix(calls[3], "tcp4 "))
+				if err != nil {
+					t.Fatal("leaked UDP socket", err)
+				}
+				reuse.Close()
+			}
+		})
+	}
+}
