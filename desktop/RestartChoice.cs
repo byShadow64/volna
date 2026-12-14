@@ -123,7 +123,13 @@ namespace Volna
                     case 1: return NoAdminToken;
                     case 2: return StartupFailed;
                 }
-                if (left == 0) return ReadyTimeout;
+                if (left == 0)
+                {
+                    // Retire the signal before a busy UI thread can delay
+                    // cleanup. Late children cannot resume an expired survey.
+                    ready.Dispose();
+                    return ReadyTimeout;
+                }
                 if (next == null) continue;
                 try
                 {
@@ -156,7 +162,14 @@ namespace Volna
             }
         }
 
-        private static async Task<int> LaunchSystem(string token, Action<string> progress)
+        private static void RequestFromExplorer(string args)
+        {
+            dynamic shell = DesktopShell();
+            shell.ShellExecute(Launcher, args, InstallFolder, "runas", 1);
+        }
+
+        private static async Task<int> LaunchSystem(string token, Action<string> progress,
+            Func<string, Process> start, Action<string> retry)
         {
             using (var ready = CreateElevationEvent(token))
             using (var restricted = CreateElevationEvent(token + RestrictedSuffix))
@@ -164,7 +177,7 @@ namespace Volna
             {
                 string args = "--resume " + token;
                 progress(English.T("Ожидаем разрешения Windows…"));
-                using (var next = StartAdministrator(args))
+                using (var next = start(args))
                 {
                     progress(English.T("Запускаем «Систему»…"));
                     int code = await Task.Run(() => WaitForElevation(next, ready, restricted, failed, ElevationTimeoutMs));
@@ -177,8 +190,7 @@ namespace Volna
                 // retry a user's cancellation or a denied shell request.
                 restricted.Reset();
                 progress(English.T("Запрашиваем права через Проводник Windows…"));
-                dynamic shell = DesktopShell();
-                shell.ShellExecute(Launcher, args, InstallFolder, "runas", 1);
+                retry(args);
                 return await Task.Run(() => WaitForElevation(null, ready, restricted, failed, ElevationTimeoutMs));
             }
         }
@@ -207,7 +219,7 @@ namespace Volna
                 int code = await LaunchSystem(token, message => {
                     stage = message;
                     Notice(message, false, true);
-                });
+                }, StartAdministrator, RequestFromExplorer);
                 confirmed = code == 0;
                 if (!confirmed) error = RestartProblem(code);
             }

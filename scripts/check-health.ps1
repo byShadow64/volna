@@ -171,9 +171,14 @@ function Test-RestartChoice([object]$Desktop) {
                             }
                         }
                         $null = $event.Reset()
-                        if ($wait.Invoke($null,@($null,$event,$limited,$failed,5)) -ne 1460) {
-                            throw 'An unconfirmed shell launch was accepted.'
-                        }
+                        $expired = $nonce + '.expired'
+                        $timeout = $type.GetMethod('CreateElevationEvent',$static).Invoke($null, @($expired))
+                        try {
+                            if ($wait.Invoke($null,@($null,$timeout,$limited,$failed,5)) -ne 1460 -or
+                                $signal.Invoke($null,@($expired,$true))) {
+                                throw 'An unconfirmed or late shell launch was accepted.'
+                            }
+                        } finally { $timeout.Dispose() }
                         $null = $limited.Set()
                         if ($wait.Invoke($null,@($null,$event,$limited,$failed,100)) -ne 740) {
                             throw 'An unelevated child did not report its token.'
@@ -184,6 +189,7 @@ function Test-RestartChoice([object]$Desktop) {
                             throw 'Failed startup was accepted without a ready core.'
                         }
                     } finally { $limited.Dispose(); $failed.Dispose() }
+                    Test-ElevationRetry $type
                 } elseif (!$wait.Invoke($null,@($hostProcess,$event))) {
                     throw 'System restart confirmation failed.'
                 }
@@ -217,6 +223,51 @@ function Test-RestartChoice([object]$Desktop) {
 
 # Run on an idle Overview. The only live profile is a loopback browser PAC
 # with automatic checks off. No website, DNS service or Windows route is used.
+# Exercise the packaged retry decision without presenting an actual UAC
+# prompt to the runner. The cross-process test uses real Windows tokens.
+function Test-ElevationRetry([Type]$Owner) {
+    $static = [Reflection.BindingFlags]'NonPublic, Static'
+    $launch = $Owner.GetMethod('LaunchSystem',$static)
+    $signal = $Owner.GetMethod('ElevationEvent',$static)
+    foreach ($case in 'ready','restricted','twice','failed','cancel') {
+        $nonce = [Guid]::NewGuid().ToString('N')
+        $calls = [Collections.Generic.List[string]]::new()
+        $progress = [Action[string]]{ param($text) }
+        $first = [Func[string,Diagnostics.Process]]{
+            param($arguments)
+            $calls.Add($arguments)
+            if ($case -eq 'cancel') { throw 'UAC-cancel-1223' }
+            $target = switch ($case) {
+                'ready' { $nonce }
+                'failed' { $nonce + '.failed' }
+                default { $nonce + '.restricted' }
+            }
+            if (!$signal.Invoke($null,@($target,$true))) { throw 'No primary signal.' }
+            return $null
+        }
+        $retry = [Action[string]]{
+            param($arguments)
+            $calls.Add($arguments)
+            $target = if ($case -eq 'twice') { $nonce + '.restricted' } else { $nonce }
+            if (!$signal.Invoke($null,@($target,$true))) { throw 'No retry signal.' }
+        }
+        $task = $launch.Invoke($null,@($nonce,$progress,$first,$retry))
+        Wait-UiCondition { $task.IsCompleted } "System restart $case"
+        if ($case -eq 'cancel') {
+            if (!$task.IsFaulted -or $task.Exception.ToString() -notmatch 'UAC-cancel-1223') {
+                throw 'Expected a cancelled UAC request.'
+            }
+        } else {
+            $expected = switch ($case) { 'twice' { 740 } 'failed' { 1 } default { 0 } }
+            if ($task.GetAwaiter().GetResult() -ne $expected) { throw "Restart failed for $case." }
+        }
+        $count = if ($case -in 'twice','restricted') { 2 } else { 1 }
+        if ($calls.Count -ne $count -or @($calls | Where-Object { $_ -cne "--resume $nonce" }).Count -or
+            $signal.Invoke($null,@($nonce,$true))) { throw "Unexpected restart count or token for $case." }
+    }
+    Write-Host 'System handoff confirmed once, retry limited to a restricted child, cancellation and failure preserved.'
+}
+
 function Test-Health([object]$Desktop) {
     $type = $Desktop.GetType()
     $flags = [Reflection.BindingFlags]'NonPublic, Instance'
