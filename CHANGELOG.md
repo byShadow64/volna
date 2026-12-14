@@ -1,5 +1,11 @@
 # История версий
 
+## [1.1.1](https://github.com/byShadow64/volna/releases/tag/v1.1.1) · 14 декабря 2026
+
+В тёмной теме названия проверок и домены в раскрытых строках сервисов теперь отображаются светлым текстом. Цвет меняется вместе с темой на вкладках **Обзор** и **Диагностика**, даже если список уже открыт.
+
+In dark mode, expanded service rows now show check names and domains in light text. On **Overview** and **Diagnostics**, the text color follows theme changes even when the list is already open.
+
 ## [1.1.0](https://github.com/byShadow64/volna/releases/tag/v1.1.0) · 14 декабря 2026
 
 **Исправления для «Выбрать всё»**

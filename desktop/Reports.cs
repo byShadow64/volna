@@ -172,7 +172,10 @@ namespace Volna
             DockPanel.SetDock(result, Dock.Right);
             result.SetResourceReference(TextBlock.ForegroundProperty, color);
             panel.Children.Add(result);
-            panel.Children.Add(new TextBlock { Text = host, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+            // An Expander can supply the system text brush instead of the window palette.
+            var address = new TextBlock { Text = host, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+            address.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+            panel.Children.Add(address);
             var row = new Border { Child = panel, BorderThickness = new Thickness(0,0,0,1) };
             if (r != null && motion)
                 row.Loaded += (s,e) => Enter(row);

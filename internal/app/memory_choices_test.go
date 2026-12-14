@@ -208,6 +208,24 @@ func TestMemoryFallbackLifetimeAndCompatibleMigration(t *testing.T) {
 	}
 }
 
+func TestThemePatchPreservesNetworkChoices(t *testing.T) {
+	now := time.Now().UTC()
+	for _, source := range []string{"1.0.0/v1.0.8", "1.1.0/v1.0.8"} {
+		m, r := testMemory(t), rememberedRequest()
+		m.Version = source
+		if err := m.save(r, State{}, paired(3, 25, 40), now); err != nil {
+			t.Fatal(err)
+		}
+		m.Version = "1.1.1/v1.0.8"
+		if rec := m.lookup(r, now.Add(time.Hour)); rec == nil || rec.Version != source || !rec.At.Equal(now) {
+			t.Fatalf("lost or renewed measurements from %s", source)
+		}
+		if m.compatible("1.1.0/v1.0.9") || m.compatible("0.3.1/v1.0.8") || m.compatible("1.1.2/v1.0.8") {
+			t.Fatal("accepted an unreviewed migration")
+		}
+	}
+}
+
 func TestMemoryRejectsUnverifiedPlansAndUntrustedFields(t *testing.T) {
 	m, r := testMemory(t), rememberedRequest()
 	now := time.Now().UTC()

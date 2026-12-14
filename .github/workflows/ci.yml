@@ -149,7 +149,7 @@ jobs:
           VOLNA_TEST_LOCAL_PROFILE: '1'
           VOLNA_RECORD_WAVES: '1'
         run: ./scripts/check-desktop.ps1
-      - name: Upgrade a real 1.0.0 install with the candidate before release
+      - name: Upgrade a real 1.1.0 install with the candidate before release
         if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.repository == 'byShadow64/volna'
         shell: powershell
         timeout-minutes: 3

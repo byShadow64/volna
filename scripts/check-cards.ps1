@@ -1,3 +1,46 @@
+# Keep the same controls open across a palette change. Rebuilding the list
+# would hide a brush that was captured once instead of a dynamic resource.
+function Test-AddressTheme([string]$List, [bool]$Measured) {
+    $groups = (Get-UiElement $List).Children
+    $expanded = @($groups | ForEach-Object { $_.IsExpanded })
+    $initialDark = $type.GetField('dark', $flags).GetValue($desktop)
+    try {
+        $labels = foreach ($group in $groups) {
+            $group.IsExpanded = $true
+            foreach ($row in $group.Content.Children) {
+                if ($row -is [Windows.Controls.Border]) {
+                    $cells = $row.Child.Children
+                    $cells[$cells.Count - 1]
+                }
+            }
+        }
+        if ($labels.Count -ne 9 -or !($labels.Text -match 'chatgpt\.com') -or
+            ($Measured -and !($labels.Text -match 'HTTPS.*chatgpt\.com'))) {
+            throw "Missing service addresses on $List."
+        }
+        Invoke-UiEvents
+        $window.UpdateLayout()
+        ($groups | Where-Object { $_.Tag -eq 'ai' }).BringIntoView()
+        foreach ($darkTheme in $true, $false) {
+            if ($type.GetField('dark', $flags).GetValue($desktop) -ne $darkTheme) { Invoke-UiButton 'Theme' }
+            if ($Measured -and $List -eq 'HomeRows' -and !$english) {
+                $themeName = if ($darkTheme) { 'dark' } else { 'light' }
+                Save-UiView "expanded-services-$themeName"
+            }
+            $ink = $window.Resources['Ink']
+            foreach ($label in $labels) {
+                if (!$label.IsVisible -or !$label.Foreground.Color.Equals($ink.Color) -or $label.TextWrapping -ne 'Wrap') {
+                    throw "Wrong address color, visibility or wrapping on $List for $($label.Text)."
+                }
+            }
+        }
+    }
+    finally {
+        if ($type.GetField('dark', $flags).GetValue($desktop) -ne $initialDark) { Invoke-UiButton 'Theme' }
+        for ($i = 0; $i -lt $groups.Count; $i++) { $groups[$i].IsExpanded = $expanded[$i] }
+    }
+}
+
 # Run after Test-EnglishLayout. Feed Diagnostics local measurements only,
 # without opening a connection, applying a recommendation or saving a report.
 function Test-Cards {
@@ -119,6 +162,16 @@ function Test-Cards {
             if (-not $advice.IsVisible -or
                 $advice.TranslatePoint($origin, $cards).Y -lt $panel.TranslatePoint($origin, $cards).Y + $panel.ActualHeight - 1) {
                 throw 'Ordinary advice must appear below the network check results.'
+            }
+            if ($type.Assembly.GetName().Version -ge [Version]'1.1.1.0') {
+                Test-AddressTheme 'DetailServices' $true
+                Invoke-UiButton 'OverviewTab'
+                Test-AddressTheme 'HomeRows' $true
+                $last.SetValue($desktop, $null)
+                $render.Invoke($desktop, $null)
+                Test-AddressTheme 'HomeRows' $false
+                Invoke-UiButton 'DiagnosticsTab'
+                Test-AddressTheme 'DetailServices' $false
             }
         }
         finally {

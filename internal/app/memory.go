@@ -93,9 +93,18 @@ func (m *NetworkMemory) counts(now time.Time) (networks, choices int) {
 }
 
 func (m *NetworkMemory) compatible(version string) bool {
-	// The catalog, route order, selection hash and engine are identical in
-	// these two builds. Do not infer compatibility from a shared major version.
-	return version == m.Version || version == "1.0.0/v1.0.8" && m.Version == "1.1.0/v1.0.8"
+	// Allow only reviewed forward migrations with the same engine, catalog,
+	// route order and selection hash. The 1.1.1 theme fix changes none of them.
+	if version == m.Version {
+		return true
+	}
+	switch m.Version {
+	case "1.1.0/v1.0.8":
+		return version == "1.0.0/v1.0.8"
+	case "1.1.1/v1.0.8":
+		return version == "1.0.0/v1.0.8" || version == "1.1.0/v1.0.8"
+	}
+	return false
 }
 
 func (rec networkRecord) valid(now time.Time) bool {

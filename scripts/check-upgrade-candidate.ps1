@@ -11,8 +11,8 @@ if ($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_EVENT_NAME -cne 'push' -or
     throw 'This candidate check needs a hosted Windows build and its manifest digest.'
 }
 
-$version = '1.0.0'
-$pin = '55fcac2bdf3e72504cbdcc8feac6ef9c293b0c5a7506436f52eef03983c0fb99'
+$version = '1.1.0'
+$pin = 'c224a787d8478c4eaa2071bd8618ff4a74a253e40bd681993d3e726abd5850f6'
 $dist = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\dist')).Path
 $manifest = Join-Path $dist 'SHA256SUMS.txt'
 if ((Get-FileHash -LiteralPath $manifest).Hash -ne $env:MANIFEST) { throw 'Incorrect candidate manifest.' }

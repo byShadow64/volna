@@ -29,13 +29,13 @@ Volna includes checks for 17 services. Add up to four more sites by typing a hos
   <img src="docs/panel-en.png" width="100%" alt="Volna overview with service selection and network checks">
 </picture>
 
-[1.1.0 release notes](https://github.com/byShadow64/volna/releases/tag/v1.1.0) · [Auto-tune results](#auto-tune-results) · [Third-party components](THIRD_PARTY.md) · [Security](SECURITY.md)
+[1.1.1 release notes](https://github.com/byShadow64/volna/releases/tag/v1.1.1) · [Auto-tune results](#auto-tune-results) · [Third-party components](THIRD_PARTY.md) · [Security](SECURITY.md)
 
 ## Quick start
 
 Volna supports Windows 10 x64 (version 1903 or later) and Windows 11 x64. You need .NET Framework 4.8 or 4.8.1.
 
-1. Download `Volna-1.1.0-windows-amd64.zip` and `SHA256SUMS.txt` from [release 1.1.0](https://github.com/byShadow64/volna/releases/tag/v1.1.0). [Verify the ZIP file’s SHA-256 checksum](SECURITY.md#установка-и-права). Volna executables have no Authenticode signature.
+1. Download `Volna-1.1.1-windows-amd64.zip` and `SHA256SUMS.txt` from [release 1.1.1](https://github.com/byShadow64/volna/releases/tag/v1.1.1). [Verify the ZIP file’s SHA-256 checksum](SECURITY.md#установка-и-права). Volna executables have no Authenticode signature.
 2. **Extract the entire ZIP** into a new folder. Keep `Volna.exe` next to the `app` folder. When you open `Volna.exe`, Windows asks for administrator privileges. Choose **No** for a separate browser window, or hold **Shift** while opening Volna to skip the prompt. Choose **Yes** for [System mode](#system-mode) or Windows DNS rules.
 3. Click **Auto-tune** on Overview. In **What isn’t working?** select services and optionally describe the symptoms. Click **Auto-tune** to start. For manual setup, open **Profiles**, select a mode and click **Enable**.
 4. In **Browser** mode, click **Open sites** for a separate Edge or Chrome window. In **System** mode open the app you normally use. Click the mode below the power button to open **Profiles**.
@@ -47,7 +47,7 @@ Volna supports Windows 10 x64 (version 1903 or later) and Windows 11 x64. You ne
 Run this command in the download folder.
 
 ```sh
-gh attestation verify Volna-1.1.0-windows-amd64.zip --repo byShadow64/volna
+gh attestation verify Volna-1.1.1-windows-amd64.zip --repo byShadow64/volna
 ```
 
 This verifies that the ZIP came from a GitHub Actions build in the project repository. [How to verify the tag and workflow](SECURITY.md#происхождение-сборки).
@@ -146,7 +146,7 @@ When you start Auto-tune, the time limit ranges from three to six minutes depend
 
 ### Site catalog
 
-In **What isn’t working?**, click **Catalog** or start typing a name. The built-in list includes [20 sites](https://github.com/byShadow64/volna/blob/v1.1.0/catalog/services.tsv) such as DeepSeek, Figma, Hugging Face and Twitch. Search runs locally. Click a card to add the displayed hostname. The four-site limit includes both catalog selections and manually entered sites. Each entry covers only the exact hostname. The check excludes subdomains and account sign-in. DNS categories stay unchanged.
+In **What isn’t working?**, click **Catalog** or start typing a name. The built-in list includes [20 sites](https://github.com/byShadow64/volna/blob/v1.1.1/catalog/services.tsv) such as DeepSeek, Figma, Hugging Face and Twitch. Search runs locally. Click a card to add the displayed hostname. The four-site limit includes both catalog selections and manually entered sites. Each entry covers only the exact hostname. The check excludes subdomains and account sign-in. DNS categories stay unchanged.
 
 **Update catalog** fetches a list from GitHub. Volna verifies the [source and GitHub commit signature](SECURITY.md#обновление-каталога-сайтов), checksum and each entry. The catalog contains only names, domains and aliases. If verification fails, the current list stays in place. Choose **Previous version** when available or **Restore built-in** to return to the bundled list. Your site selections stay intact.
 
@@ -309,7 +309,7 @@ By default Volna checks for stable GitHub releases at startup and every 12 hours
 
 Starting with 1.0.0, the installer also verifies the GitHub signature on a commit containing the checksum manifest digest for the selected version. [How verification works](SECURITY.md#обновления).
 
-**To upgrade from 1.0.0**, open **⚙ → Updates · GitHub**. If automatic checks are off, click **Check**. Wait for the download to finish and click **Install**. When Volna restarts, check that the version is 1.1.0 and enable the profile. The next auto-tune can retest matching entries saved in 1.0.0.
+**To update from 1.1.0 or 1.0.0**, open **⚙ → Updates · GitHub**. If automatic checks are off, click **Check**. Once the download finishes, click **Install**. After Volna restarts, check for 1.1.1 beside the app name and turn your profile back on. Auto-tune can recheck matching network settings saved by either version.
 
 In 0.3.0 and 0.3.1, also click **Install** after the download. In 0.2.9, click **Update**.
 
@@ -341,7 +341,7 @@ go run ./scripts/build.go
 
 The [build script](scripts/build.go) downloads the system engine, C# compiler and .NET Framework reference assemblies and verifies their SHA-256 checksums. It writes the ZIP and checksums to `dist/`.
 
-[GitHub Actions](.github/workflows/ci.yml) tests the desktop window, profiles and temporary NRPT rules on a disposable Windows runner. The pre-release checks also upgrade an installed copy of 1.0.0. Linux tests run with the Go race detector. See [how to run the checks locally](CONTRIBUTING.md#проверить-код).
+[GitHub Actions](.github/workflows/ci.yml) tests the desktop window, profiles and temporary NRPT rules on a disposable Windows runner. The pre-release checks also upgrade an installed copy of 1.1.0. Linux tests run with the Go race detector. See [how to run the checks locally](CONTRIBUTING.md#проверить-код).
 
 ### Performance tests
 
