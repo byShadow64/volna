@@ -167,9 +167,16 @@ namespace Volna
         {
             // The DNS tab has its own scope. Picking a system profile alone
             // must never turn a browser-only choice into a Windows rule.
-            if ((dnsEdited && browser == windowsDns) || (browser && state.proxy) || (state.dns != null && state.scope != (browser ? "browser" : "windows")))
+            if ((browser && state.proxy) || (state.dns != null && state.scope != (browser ? "browser" : "windows")))
                 return new Dictionary<string,string>();
             var zones = dnsEdited ? Zones() : dnsRows.Keys.ToDictionary(key => key, key => "auto");
+            if (dnsEdited && browser == windowsDns)
+            {
+                // Auto is a request to measure this profile's own network.
+                // Keep its categories independent of explicit server choices.
+                foreach (var key in zones.Keys.ToArray())
+                    if (zones[key] != "auto") zones.Remove(key);
+            }
             if (state.dns != null)
                 foreach (var id in state.dns.Keys)
                     if (state.autoDns?.Contains(id) != true) zones.Remove(id);
@@ -184,7 +191,7 @@ namespace Volna
             control.IsEnabled = !Busy && zones.Count > 0;
             string scope = browser ? English.T("Браузер") : "Windows";
             Text("TuneDnsHint", browser && state.proxy ? English.T("DNS определяет внешний прокси") :
-                dnsEdited && browser == windowsDns ? English.T("В разделе DNS выбран другой режим") :
+                zones.Count == 0 && dnsEdited && browser == windowsDns && Zones().Count != 0 ? English.T("В разделе DNS выбран другой режим") :
                 zones.Count == 0 ? English.T("Правила останутся без изменений") :
                 control.IsChecked != true ? English.T("Только профили подключения") :
                 (zones.Count == dnsRows.Count ? English.T("Все категории") : English.T("Категории · ") + zones.Count + English.T(" из ") + dnsRows.Count) +

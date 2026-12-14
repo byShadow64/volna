@@ -383,6 +383,12 @@ try {
             $chooseMode = $type.GetMethod('ChangeMode', $flags)
             $null = $chooseMode.Invoke($desktop, @($false))
             if ($tuneZones.Invoke($desktop, $null).Count) { throw 'Browser DNS reached System.' }
+            $boxes[1].SelectedValue = 'auto'
+            Invoke-UiEvents
+            $mixed = $tuneZones.Invoke($desktop, $null)
+            if ($mixed.Count -ne 1 -or $mixed.Values -notcontains 'auto') { throw 'Scope change lost an automatic category.' }
+            $boxes[1].SelectedValue = 'off'
+            Invoke-UiEvents
             Invoke-UiButton 'DnsWindows'
             if ($tuneZones.Invoke($desktop, $null).Values -notcontains 'geohide-eu') { throw 'Lost explicit Windows choice.' }
             $null = $chooseMode.Invoke($desktop, @($true))
