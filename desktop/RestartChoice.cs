@@ -100,17 +100,87 @@ namespace Volna
             catch (UnauthorizedAccessException) { return false; }
         }
 
-        private static bool WaitForElevation(Process next, EventWaitHandle ready)
+        // A setup helper can have a restricted token. The shell can return a
+        // new process without elevation, or accept a launch without returning
+        // a process handle. Only the ready signal confirms a usable session.
+        private const int NoAdminToken = 740, StartupFailed = 1, ReadyTimeout = 1460;
+        private const string RestrictedSuffix = ".restricted", FailureSuffix = ".failed";
+        // Both the initial state and the validated draft can require a core
+        // exchange (40 s each). This is an upper bound, not a startup delay.
+        private const int ElevationTimeoutMs = 100000;
+
+        private static int WaitForElevation(Process next, EventWaitHandle ready,
+            EventWaitHandle restricted, EventWaitHandle failed, int timeoutMs)
         {
-            if (next == null) return false;
+            var signals = new WaitHandle[] { ready, restricted, failed };
             var clock = Stopwatch.StartNew();
-            while (clock.Elapsed < TimeSpan.FromSeconds(30))
+            while (true)
             {
-                if (ready.WaitOne(120)) return true;
-                try { if (next.HasExited) return false; }
-                catch (Win32Exception) { } // Higher integrity can deny process queries.
+                int left = (int)Math.Max(0, timeoutMs - clock.ElapsedMilliseconds);
+                switch (WaitHandle.WaitAny(signals, Math.Min(120, left)))
+                {
+                    case 0: return 0;
+                    case 1: return NoAdminToken;
+                    case 2: return StartupFailed;
+                }
+                if (left == 0) return ReadyTimeout;
+                if (next == null) continue;
+                try
+                {
+                    if (!next.HasExited) continue;
+                    // A signal can race the exit check. A zero exit by
+                    // itself never proves that an elevated window is ready.
+                    if (ready.WaitOne(0)) return 0;
+                    int code = next.ExitCode;
+                    return code == 0 ? StartupFailed : code;
+                }
+                catch (Win32Exception) { next = null; }
+                catch (InvalidOperationException) { next = null; }
             }
-            return false;
+        }
+
+        private static string RestartProblem(int code)
+        {
+            switch (code)
+            {
+                case NoAdminToken:
+                    return English.T("Windows снова запустила Волну без прав администратора (740). Откройте Volna.exe через «Запуск от имени администратора».");
+                case ReadyTimeout:
+                    return English.T("«Система» не подтвердила запуск за 100 секунд. Проверьте, нет ли запроса Windows за другими окнами.");
+                case StartupFailed:
+                    return English.T("Новое окно или ядро не запустилось. Проверьте, нет ли второй копии Волны в трее, и распакованы ли файлы одной версии.");
+                case 1223:
+                    return English.T("Срок действия запроса на перезапуск истёк. Повторите запуск.");
+                default:
+                    return English.T("Новая копия Волны завершилась до запуска «Системы». Код ") + code + ".";
+            }
+        }
+
+        private static async Task<int> LaunchSystem(string token, Action<string> progress)
+        {
+            using (var ready = CreateElevationEvent(token))
+            using (var restricted = CreateElevationEvent(token + RestrictedSuffix))
+            using (var failed = CreateElevationEvent(token + FailureSuffix))
+            {
+                string args = "--resume " + token;
+                progress(English.T("Ожидаем разрешения Windows…"));
+                using (var next = StartAdministrator(args))
+                {
+                    progress(English.T("Запускаем «Систему»…"));
+                    int code = await Task.Run(() => WaitForElevation(next, ready, restricted, failed, ElevationTimeoutMs));
+                    if (code != NoAdminToken) return code;
+                }
+
+                // Only an explicitly non-elevated child can reach this point.
+                // That child exits before reading the draft. Retry the normal
+                // Windows 'runas' verb once via the interactive desktop. Never
+                // retry a user's cancellation or a denied shell request.
+                restricted.Reset();
+                progress(English.T("Запрашиваем права через Проводник Windows…"));
+                dynamic shell = DesktopShell();
+                shell.ShellExecute(Launcher, args, InstallFolder, "runas", 1);
+                return await Task.Run(() => WaitForElevation(null, ready, restricted, failed, ElevationTimeoutMs));
+            }
         }
 
         private async Task RestartAsAdmin(bool tune, bool full)
@@ -130,21 +200,27 @@ namespace Volna
             timer.Stop();
             ++generation;
             Enable("Root", false);
-            bool confirmed = false, declined = false;
+            bool confirmed = false;
+            string stage = English.T("Не удалось подготовить перезапуск.");
             try
             {
-                using (var ready = CreateElevationEvent(token))
-                using (var next = StartAdministrator("--resume " + token))
-                    confirmed = await Task.Run(() =>
-                    {
-                        // Retire the signal before a busy dispatcher can delay
-                        // the timeout. The outer using also covers launch failure.
-                        try { return WaitForElevation(next, ready); }
-                        finally { ready.Dispose(); }
-                    });
+                int code = await LaunchSystem(token, message => {
+                    stage = message;
+                    Notice(message, false, true);
+                });
+                confirmed = code == 0;
+                if (!confirmed) error = RestartProblem(code);
             }
-            catch (Win32Exception ex) { declined = ex.NativeErrorCode == 1223; }
-            catch (Exception) { } // Keep the original session usable on a failed launch.
+            catch (Exception ex)
+            {
+                // Keep the original session usable. Do not copy exception
+                // text, local file names, or the one-time token into the UI.
+                int code = ex is Win32Exception win ? win.NativeErrorCode : ex.HResult;
+                error = code == 1223 || code == unchecked((int)0x800704C7)
+                    ? English.T("Перезапуск отменён.")
+                    : stage + " " + English.T("Ошибка Windows. Код ") +
+                        (code < 0 ? "0x" + code.ToString("X8") : code.ToString()) + ".";
+            }
             finally
             {
                 awaitingElevation = false;
@@ -158,8 +234,6 @@ namespace Volna
             if (confirmed) { Window.Close(); return; }
             preparingElevation = false;
             Enable("Root", true);
-            error = declined ? English.T("Перезапуск отменён.") :
-                English.T("Не удалось запустить «Систему» с правами администратора. Закройте Волну и выберите для Volna.exe «Запуск от имени администратора».");
             Render();
             Schedule();
         }

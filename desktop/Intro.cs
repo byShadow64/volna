@@ -236,6 +236,7 @@ namespace Volna
                     MessageBox.Show(Window, ex.Message, English.T("Не удалось запустить Волну"),
                         MessageBoxButton.OK, MessageBoxImage.Error);
                 }
+                else ElevationEvent(elevationKey.Split('|')[1] + FailureSuffix, true);
                 Environment.ExitCode = 1;
                 disconnected = true;
                 Window.Close();

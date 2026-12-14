@@ -18,9 +18,18 @@ function Test-ResumeRefusal {
     if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -eq $Restricted.IsPresent) {
         throw 'Unexpected Windows token.'
     }
-    $ready = $null
+    $ready = $limited = $failed = $settings = $null
     if ($Restricted) {
-        $ready = [Threading.EventWaitHandle]::new($false, 'ManualReset', "Local\Volna.Elevation.$Token")
+        # Create the production ACL while actually restricted, not from the
+        # elevated runner. Also keep a standard core open throughout handoff.
+        Add-Type -AssemblyName WindowsBase, PresentationCore, PresentationFramework, System.Web.Extensions, System.Security
+        $asm = [Reflection.Assembly]::LoadFrom((Join-Path $Folder 'Volna.exe'))
+        $owner = $asm.GetType('Volna.Desktop', $true)
+        $flags = [Reflection.BindingFlags]'Static,NonPublic'
+        $create = $owner.GetMethod('CreateElevationEvent', $flags)
+        $ready = $create.Invoke($null, @($Token))
+        $limited = $create.Invoke($null, @($Token + '.restricted'))
+        $failed = $create.Invoke($null, @($Token + '.failed'))
     }
     try {
         $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $Folder 'Volna.exe'), "--resume $Token")
@@ -45,19 +54,36 @@ function Test-ResumeRefusal {
                 if ($clock.ElapsedMilliseconds -gt 10000) { throw 'Rejected restart did not exit within 10 seconds.' }
             }
             if ($Restricted) {
-                if ($child.ExitCode -ne 740 -or $ready.WaitOne(0)) { throw 'Expected ERROR_ELEVATION_REQUIRED.' }
+                if ($child.ExitCode -ne 740 -or $ready.WaitOne(0) -or !$limited.WaitOne(0) -or $failed.WaitOne(0)) { throw 'Expected ERROR_ELEVATION_REQUIRED.' }
             } elseif ($child.ExitCode -notin 1, 1223) { throw 'An orphan restart was not rejected.' }
         } finally {
             if (!$child.HasExited) { $child.Kill(); $null = $child.WaitForExit(5000) }
             $child.Dispose()
         }
         if ($Restricted) {
-            # Keep the actual standard-user event alive for the approved child.
-            [IO.File]::WriteAllText((Join-Path $Folder 'waiting'), 'ready')
-            if (!$ready.WaitOne(30000)) { throw 'No confirmation.' }
+            $null = $limited.Reset()
+            $name = $owner.GetMethod('RestartKey',$flags).Invoke($null, @($asm.GetName().Version.ToString(3) + '|' + $Token))
+            $json = '{"choice":{"profile":"split","services":["youtube"]},"time":' + [DateTime]::UtcNow.Ticks + '}'
+            $data = [Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($json),
+                [Text.Encoding]::ASCII.GetBytes($name),[Security.Cryptography.DataProtectionScope]::CurrentUser)
+            $settings = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\byShadow64\Volna\Updates')
+            $settings.SetValue($name,$data,[Microsoft.Win32.RegistryValueKind]::Binary)
+            $standard = [Activator]::CreateInstance($asm.GetType('Volna.CoreClient', $true))
+            try {
+                $reply = $standard.RequestAsync('{"action":"state"}').GetAwaiter().GetResult() | ConvertFrom-Json
+                if (!$reply.state -or $reply.state.supported) { throw 'Expected a standard core before handoff.' }
+                [IO.File]::WriteAllText((Join-Path $Folder 'waiting'), 'ready')
+                $code = $owner.GetMethod('WaitForElevation',$flags).Invoke($null,@($null,$ready,$limited,$failed,30000))
+                if ($code -ne 0) { throw "Restart failed with code $code." }
+                if ($settings.GetValue($name)) { throw 'The System selection was not consumed.' }
+                if (!$standard.CloseAsync().GetAwaiter().GetResult()) { throw 'Standard core did not stop.' }
+            } finally { $standard.Dispose() }
             [IO.File]::WriteAllText((Join-Path $Folder 'confirmed'), 'ready')
         }
-    } finally { if ($ready) { $ready.Dispose() } }
+    } finally {
+        if ($settings) { $settings.DeleteValue($name,$false); $settings.Dispose() }
+        foreach ($ev in $ready,$limited,$failed) { if ($ev) { $ev.Dispose() } }
+    }
 }
 
 $dist = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\dist')).Path
@@ -89,16 +115,17 @@ try {
     $waiting = Join-Path $dir 'waiting'
     for ($i = 0; $i -lt 200 -and ![IO.File]::Exists($waiting); $i++) { Start-Sleep -Milliseconds 100 }
     if (![IO.File]::Exists($waiting)) { throw 'Restricted restart failed to exit cleanly with code 740.' }
-    if (Get-Process Volna, Volna.Core -ErrorAction SilentlyContinue | Where-Object { $_.Path -in $exe, $core }) {
+    if (Get-Process Volna -ErrorAction SilentlyContinue | Where-Object { $_.Path -in $exe, $core }) {
         throw 'A rejected restart left a duplicate process.'
     }
 
-    # No draft is available. The approved child must still initialize System
-    # mode and acknowledge it to the waiting, unprivileged process.
-    $start = [Diagnostics.ProcessStartInfo]::new($exe, "--resume $token")
-    $start.WorkingDirectory = $dir
-    $start.UseShellExecute = $false
-    $gui = [Diagnostics.Process]::Start($start)
+    # Use the same Windows shell verb as the app from an already-elevated
+    # test host. Do not approve any interactive consent dialog in CI.
+    $shell = [Diagnostics.ProcessStartInfo]::new($exe, "--resume $token")
+    $shell.WorkingDirectory = $dir
+    $shell.UseShellExecute = $true
+    $shell.Verb = 'runas'
+    $gui = [Diagnostics.Process]::Start($shell)
     $confirmed = Join-Path $dir 'confirmed'
     for ($i = 0; $i -lt 300 -and ![IO.File]::Exists($confirmed); $i++) {
         if ($gui.HasExited) { throw "Elevated restart exited with code $($gui.ExitCode)." }
@@ -118,7 +145,7 @@ try {
     foreach ($process in $gui, $engine) {
         if (!$process.WaitForExit(15000) -or $process.ExitCode -ne 0) { throw 'Elevated session did not shut down cleanly.' }
     }
-    Write-Host 'PASS | Orphan and restricted restarts rejected, elevated System startup confirmed from a restricted process.'
+    Write-Host 'PASS | Orphan and restricted restarts rejected, restricted parent confirmed System startup with saved selection and concurrent standard core.'
 } finally {
     if ($null -eq $checks) { $settings.DeleteValue('AdminUpdateChecks', $false) }
     else { $settings.SetValue('AdminUpdateChecks', $checks) }

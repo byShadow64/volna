@@ -6,7 +6,16 @@ namespace Volna
     {
         private static void AddHome(Dictionary<string,string> map)
         {
-            map["Не удалось запустить «Систему» с правами администратора. Закройте Волну и выберите для Volna.exe «Запуск от имени администратора»."] = "Could not start System mode with administrator rights. Close Volna, right-click Volna.exe and choose Run as administrator.";
+            map["Windows снова запустила Волну без прав администратора (740). Откройте Volna.exe через «Запуск от имени администратора»."] = "Windows started Volna without administrator rights again (740). Right-click Volna.exe and choose Run as administrator.";
+            map["«Система» не подтвердила запуск за 100 секунд. Проверьте, нет ли запроса Windows за другими окнами."] = "System mode did not confirm startup within 100 seconds. Check for a Windows prompt behind other windows.";
+            map["Новое окно или ядро не запустилось. Проверьте, нет ли второй копии Волны в трее, и распакованы ли файлы одной версии."] = "The new window or core could not start. Check the tray for another copy of Volna and extract all files from the same release.";
+            map["Срок действия запроса на перезапуск истёк. Повторите запуск."] = "The restart request expired. Try again.";
+            map["Новая копия Волны завершилась до запуска «Системы». Код "] = "The new copy of Volna closed before System mode was ready. Code ";
+            map["Ожидаем разрешения Windows…"] = "Waiting for Windows approval…";
+            map["Запускаем «Систему»…"] = "Starting System mode…";
+            map["Запрашиваем права через Проводник Windows…"] = "Requesting administrator rights through File Explorer…";
+            map["Не удалось подготовить перезапуск."] = "Could not prepare to restart.";
+            map["Ошибка Windows. Код "] = "Windows error code ";
             map["Режим «Система» открыт. Не удалось перенести настройки. Выберите сервисы и профиль заново."] = "System mode is open. Your settings could not be transferred. Select your services and profile again.";
             map["Откройте Волну от имени администратора и повторите выбор."] = "Open Volna as administrator and repeat your selection.";
             map["Напрямую"] = "Direct";

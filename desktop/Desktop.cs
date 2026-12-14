@@ -48,7 +48,11 @@ namespace Volna
                 if (resume)
                 {
                     if (args.Length != 2 || !Guid.TryParseExact(args[1], "N", out _)) return 1;
-                    if (!IsElevated()) return 740; // ERROR_ELEVATION_REQUIRED
+                    if (!IsElevated())
+                    {
+                        ElevationEvent(args[1] + RestrictedSuffix, true);
+                        return NoAdminToken;
+                    }
                     if (!ElevationEvent(args[1], false)) return 1223;
                 }
                 var app = new Application();
@@ -71,7 +75,12 @@ namespace Volna
             }
             catch (Exception ex)
             {
-                if (args.Length > 0 && args[0] == "--resume") return 1;
+                if (args.Length > 0 && args[0] == "--resume")
+                {
+                    if (args.Length == 2 && Guid.TryParseExact(args[1], "N", out _))
+                        ElevationEvent(args[1] + FailureSuffix, true);
+                    return StartupFailed;
+                }
                 MessageBox.Show(ex.GetBaseException().Message, English.T("Волна"), MessageBoxButton.OK, MessageBoxImage.Error);
                 return 1;
             }

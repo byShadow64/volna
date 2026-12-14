@@ -159,8 +159,32 @@ function Test-RestartChoice([object]$Desktop) {
             $hostProcess = [Diagnostics.Process]::GetCurrentProcess()
             try {
                 if (!$signal.Invoke($null,@($nonce,$false)) -or $event.WaitOne(0) -or
-                    !$signal.Invoke($null,@($nonce,$true)) -or
-                    !$type.GetMethod('WaitForElevation',$static).Invoke($null,@($hostProcess,$event))) {
+                    !$signal.Invoke($null,@($nonce,$true))) { throw 'System ready signal failed.' }
+                $wait = $type.GetMethod('WaitForElevation',$static)
+                if ($type.Assembly.GetName().Version -ge [Version]'1.1.2.0') {
+                    $limited = [Threading.ManualResetEvent]::new($false)
+                    $failed = [Threading.ManualResetEvent]::new($false)
+                    try {
+                        foreach ($proc in $null,$hostProcess) {
+                            if ($wait.Invoke($null,@($proc,$event,$limited,$failed,100)) -ne 0) {
+                                throw 'A confirmed System session must not require a process handle.'
+                            }
+                        }
+                        $null = $event.Reset()
+                        if ($wait.Invoke($null,@($null,$event,$limited,$failed,5)) -ne 1460) {
+                            throw 'An unconfirmed shell launch was accepted.'
+                        }
+                        $null = $limited.Set()
+                        if ($wait.Invoke($null,@($null,$event,$limited,$failed,100)) -ne 740) {
+                            throw 'An unelevated child did not report its token.'
+                        }
+                        $null = $limited.Reset()
+                        $null = $failed.Set()
+                        if ($wait.Invoke($null,@($null,$event,$limited,$failed,100)) -ne 1) {
+                            throw 'Failed startup was accepted without a ready core.'
+                        }
+                    } finally { $limited.Dispose(); $failed.Dispose() }
+                } elseif (!$wait.Invoke($null,@($hostProcess,$event))) {
                     throw 'System restart confirmation failed.'
                 }
             } finally { $event.Dispose(); $hostProcess.Dispose() }
