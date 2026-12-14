@@ -1,8 +1,8 @@
 # Сторонние компоненты
 
-[Скачать исходный код WinDivert и Cygwin для 1.0.0](https://github.com/byShadow64/volna/tree/v1.0.0/licenses/source) · [Условия распространения и исходный код](#исходный-код-системных-компонентов)
+[Скачать исходный код WinDivert и Cygwin для 1.1.0](https://github.com/byShadow64/volna/tree/v1.1.0/licenses/source) · [Условия распространения и исходный код](#исходный-код-системных-компонентов)
 
-[WinDivert and Cygwin corresponding source, build recipe and checksums](https://github.com/byShadow64/volna/tree/v1.0.0/licenses/source) · [Licenses and notices](licenses/winws2-notices.txt)
+[WinDivert and Cygwin corresponding source, build recipe and checksums](https://github.com/byShadow64/volna/tree/v1.1.0/licenses/source) · [Licenses and notices](licenses/winws2-notices.txt)
 
 ## Приложение Windows
 
@@ -61,15 +61,15 @@ Newlib прилагаются в файле [winws2-notices.txt](licenses/winws2
 ## Исходный код системных компонентов
 
 Архивы исходного кода, сценарий сборки Cygwin и
-[контрольные суммы](https://github.com/byShadow64/volna/blob/v1.0.0/licenses/source/SHA256SUMS)
+[контрольные суммы](https://github.com/byShadow64/volna/blob/v1.1.0/licenses/source/SHA256SUMS)
 доступны в репозитории Волны вместе с исходным кодом выпуска.
 Установщик их не загружает.
 
 | Файл для скачивания | Происхождение |
 | --- | --- |
-| [WinDivert-2.2.2.tar.gz](https://raw.githubusercontent.com/byShadow64/volna/v1.0.0/licenses/source/WinDivert-2.2.2.tar.gz) | [WinDivert 2.2.2, исходники и файлы сборки](https://github.com/basil00/WinDivert/tree/1789526ecfb9ff5397c94f9f54c1a3dc2fb60440) |
-| [newlib-cygwin-3.4.10.tar.gz](https://raw.githubusercontent.com/byShadow64/volna/v1.0.0/licenses/source/newlib-cygwin-3.4.10.tar.gz) | [newlib-cygwin, тег cygwin-3.4.10](https://github.com/mirror/newlib-cygwin/tree/89a1e4a573d40b233011402f42630b970ff71291) |
-| [cygwin.cygport](https://raw.githubusercontent.com/byShadow64/volna/v1.0.0/licenses/source/cygwin.cygport) | [Рецепт сборки Cygwin 3.4.10-1](https://cygwin.com/cgit/cygwin-packages/cygwin/tree/cygwin.cygport?id=0f69725fa2f27510fe5992e852c5a13d4d246e34), `GIT_REV=cygwin-3.4.10-0-g89a1e4a573d4` |
+| [WinDivert-2.2.2.tar.gz](https://raw.githubusercontent.com/byShadow64/volna/v1.1.0/licenses/source/WinDivert-2.2.2.tar.gz) | [WinDivert 2.2.2, исходники и файлы сборки](https://github.com/basil00/WinDivert/tree/1789526ecfb9ff5397c94f9f54c1a3dc2fb60440) |
+| [newlib-cygwin-3.4.10.tar.gz](https://raw.githubusercontent.com/byShadow64/volna/v1.1.0/licenses/source/newlib-cygwin-3.4.10.tar.gz) | [newlib-cygwin, тег cygwin-3.4.10](https://github.com/mirror/newlib-cygwin/tree/89a1e4a573d40b233011402f42630b970ff71291) |
+| [cygwin.cygport](https://raw.githubusercontent.com/byShadow64/volna/v1.1.0/licenses/source/cygwin.cygport) | [Рецепт сборки Cygwin 3.4.10-1](https://cygwin.com/cgit/cygwin-packages/cygwin/tree/cygwin.cygport?id=0f69725fa2f27510fe5992e852c5a13d4d246e34), `GIT_REV=cygwin-3.4.10-0-g89a1e4a573d4` |
 
 ### Особенности сборки WinDivert
 

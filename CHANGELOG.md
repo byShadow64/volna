@@ -1,5 +1,40 @@
 # История версий
 
+## [1.1.0](https://github.com/byShadow64/volna/releases/tag/v1.1.0) · 14 декабря 2026
+
+**Исправления для «Выбрать всё»**
+
+- На главном экране пять сервисов ИИ теперь учитываются по отдельности. Время на автонастройку зависит от числа проверяемых адресов. Для самых больших списков лимит увеличен с трёх до шести минут. Фоновое восстановление по-прежнему ограничено тремя минутами.
+- Если один маршрут ухудшил связь, Волна может заменить его и повторить общую проверку, сохранив удачные маршруты остальных сервисов. Если смена DNS помогла лишь части сервисов, Волна может перепроверить только удачные изменения по категориям. Улучшение одного сервиса не компенсирует ухудшение другого.
+- Для YouTube и Discord приоритет получают профили, которые открывают главную страницу. Если она отвечала при подборе, одной загрузки миниатюры для подтверждения профиля недостаточно. По умолчанию автонастройка YouTube проверяет главную страницу, миниатюру и страницу плеера. Воспроизведение видео проверяется отдельно. Волна распознаёт явные требования входа, CAPTCHA и сообщения о недоступности в регионе даже при HTTP 200 и исключает такие ответы из успешных.
+
+**Новые возможности**
+
+- **Диагностика → Результаты автонастройки** показывает, сколько узлов ответили до и после настройки и сколько времени занял подбор параметров. Волна сравнивает медиану задержки только для узлов, ответивших в обоих замерах без ограничений. В оперативной памяти остаются до восьми последних сравнений для текущей сети.
+- При повторных сетевых ошибках или росте задержки на одном адресе Волна назначает дополнительную проверку через 30 секунд. Само предупреждение не меняет профиль.
+- Для каждого сервиса Волна может хранить проверенный резервный маршрут в памяти до часа. При подтверждённом сбое автопрофиль сначала проверяет резерв для затронутого сервиса и меняет маршрут только после повторных замеров.
+- В разделе **Настройки → Память сетей** теперь можно хранить до четырёх вариантов для каждой из 20 сетей. Записи действуют 30 дней. Перед применением Волна проверяет их заново.
+- В разделе **Диагностика → Качество** появились подсказки для отдельных сервисов. Ручной тест UDP сравнивает до пяти замеров на одном адресе Cloudflare и отмечает повторные пропуски ответов, рост задержки и колебания времени ответа.
+
+<details>
+<summary>English</summary>
+
+**Fixes for Select all**
+
+- Overview now counts the five AI services individually. The Auto-tune time limit scales with the number of endpoints, from three minutes to a maximum of six. Background repair retains its three-minute limit.
+- If one route makes a connection worse, Volna can replace it and retest the full selection while keeping routes that helped other services. It can also recheck automatic DNS changes by category. A gain on one service cannot offset a regression on another.
+- For YouTube and Discord, Volna prioritizes profiles that open the homepage. If the homepage responded during selection, a thumbnail alone cannot confirm the final profile. By default, Auto-tune now checks the YouTube homepage, a thumbnail and the player page. Video playback has a separate test. Volna recognizes explicit sign-in requirements, CAPTCHA challenges and region restrictions even when the server returns HTTP 200 and excludes those responses from successful checks.
+
+**New features**
+
+- **Diagnostics → Auto-tune results** shows how many endpoints responded before and after tuning and how long it took. Volna compares median response times only for endpoints that responded without restrictions in both tests. It keeps up to eight recent comparisons for the current network in memory.
+- Recurring network errors or rising latency at the same endpoint prompt another check after 30 seconds. A warning alone leaves the profile unchanged.
+- Volna can keep a tested standby route in memory for up to an hour per service. When a failure is confirmed, automatic repair tries the affected service’s standby first and verifies the result before switching.
+- **Settings → Saved networks** now tracks up to four configurations for each of 20 networks. Entries expire after 30 days. Volna checks each match again before using it.
+- **Diagnostics → Quality** now suggests next steps for individual services. The manual UDP test compares up to five runs against the same Cloudflare address and flags recurring missed replies, rising latency and increased variation in response times.
+
+</details>
+
 ## [1.0.0](https://github.com/byShadow64/volna/releases/tag/v1.0.0) · 13 декабря 2026
 
 - **Диагностика → Качество** показывает этапы подключения, задержку, долю ответов и историю последних восьми проверок. По запросу можно проверить воспроизведение YouTube и качество связи по UDP до Cloudflare. Результат звонка в Discord можно отметить вручную.
