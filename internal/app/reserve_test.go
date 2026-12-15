@@ -159,7 +159,11 @@ func TestStandbyRepair(t *testing.T) {
 					func(m Measurement, id string) bool { return m.Profile == id }) {
 					t.Fatalf("missing controls: %+v", s.Measurements)
 				}
-			case "no evidence", "different key", "expired", "network changed":
+			case "no evidence", "network changed":
+				if !s.QuickCheck || len(e.launches) != prev || len(screens) != 0 {
+					t.Fatalf("unverified repair: %v", screens)
+				}
+			case "different key", "expired":
 				if !slices.Equal(screens, []string{primary, spare}) {
 					t.Fatalf("stale reserve used: %v", screens)
 				}
@@ -206,8 +210,7 @@ func TestStandbyDirectRecovery(t *testing.T) {
 				t.Fatalf("missing standby: %+v", start)
 			}
 			bad = true
-			begin(t, c, Request{Action: "check", Network: r.Network, Selection: r.Selection})
-			finish(t, c)
+			backgroundPair(t, c, &r)
 			r.Repair = true
 			begin(t, c, r)
 			s := finish(t, c)

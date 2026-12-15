@@ -10,7 +10,7 @@ namespace Volna
 {
     internal sealed partial class Desktop
     {
-        private string observation, checkedAt;
+        private string observation, checkedAt, newTuneChoice;
         private int addressVersion, networkVersion, observationVersion;
         private bool networkChanged, outdatedReference, watchingNetwork, observationCancelled;
         private string completedCheckMessage;
@@ -65,7 +65,7 @@ namespace Volna
             ScheduleHealth(12);
             lastCheck = null;
             if (state.reference != null) outdatedReference = true;
-            if (state.active != null || state.measurements?.Length > 0 || state.dns != null ||
+            if (state.autoManaged || state.active != null || state.measurements?.Length > 0 || state.dns != null ||
                 observation == "check" || observation == "compare" || observation == "tune")
                 networkChanged = true;
             return true;
@@ -74,6 +74,7 @@ namespace Volna
         private void BeginObservation(string action)
         {
             SyncNetwork();
+            if (action == "tune") newTuneChoice = state.autoManaged ? null : Current?.id;
             if (action == "stop") qualityHistory.Clear();
             if (action == "start" || action == "stop" || action == "tune" || action == "compare" ||
                 action == "dns" || action == "dns-off") ClearMedia();

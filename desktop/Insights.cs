@@ -11,7 +11,7 @@ namespace Volna
         // reports or connection settings are attached to a historical entry.
         private readonly List<(DateTime At, TuneImpact Data, bool Reserve)> comparisons =
             new List<(DateTime, TuneImpact, bool)>();
-        private int insightVersion = -1;
+        private int insightVersion = -1, riskVersion = -1;
         private bool? historyLanguage;
 
         private void InitializeInsights()
@@ -24,15 +24,20 @@ namespace Volna
         {
             comparisons.Clear();
             historyLanguage = null;
-            insightVersion = -1;
+            insightVersion = riskVersion = -1;
         }
 
         private void FinishInsight(string action)
         {
             if (!String.IsNullOrEmpty(error) || !String.IsNullOrEmpty(state.error)) return;
             if (action == "forget-networks") { ClearInsights(); return; }
-            if (action != "tune" || observationCancelled || observationVersion != VolatileNetwork || networkChanged) return;
-            insightVersion = observationVersion;
+            if (observationCancelled || observationVersion != VolatileNetwork || networkChanged) return;
+            // A recheck on a new network can find a current risk, but it does
+            // not revalidate the previous network's saved profile or standby.
+            if (action == "check" && checkingHealth && lastCheck != null && state.autoManaged)
+                riskVersion = observationVersion;
+            if (action != "tune") return;
+            insightVersion = riskVersion = observationVersion;
             if (state.quickCheck || state.impact == null) return;
             Get<ComboBox>("ImpactHistory").SelectedIndex = -1;
             comparisons.Insert(0, (DateTime.Now, state.impact, state.reserveUsed));
@@ -61,8 +66,9 @@ namespace Volna
             bool en = English.Enabled;
             Text("MemorySummary", (en ? "Networks" : "Сетей") + "  " + state.memoryNetworks +
                 (en ? "    ·    Configurations" : "    ·    Наборов настроек") + "  " + state.memoryChoices);
-            bool live = !Busy && !networkChanged && insightVersion == VolatileNetwork && state.autoManaged;
-            string warning = RiskText(live && CanRepair() ? state.risk : null);
+            int current = VolatileNetwork;
+            bool live = !Busy && !networkChanged && insightVersion == current && state.autoManaged;
+            string warning = RiskText(!networkChanged && riskVersion == current && CanRepair() ? state.risk : null);
             Text("HomeRisk", warning);
             Show("HomeRisk", warning.Length != 0);
             Text("InsightRisk", warning.Length == 0 ? "" : warning +

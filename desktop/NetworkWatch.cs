@@ -156,13 +156,26 @@ namespace Volna
         private static int HealthInterval(bool failed, int slow, bool risk) =>
             failed || slow > 0 ? 15 : risk ? 30 : 300;
 
+        // A late cancellation can invalidate measurements after a plan was
+        // committed. An old managed session alone is not proof of a new tune.
+        private bool CommittedAutoChoice()
+        {
+            if (state.autoScope != (browser ? "browser" : "windows") || state.autoServices == null ||
+                !new HashSet<string>(state.autoServices).SetEquals(Selected())) return false;
+            if (state.active == null)
+                return state.best == "direct" || (newTuneChoice != null && newTuneChoice == Current?.id);
+            return Smart(state.best) && state.plan?.profile == state.best &&
+                state.active.profile == state.best && Current?.id == state.best;
+        }
+
         private void AfterOperation(string operation)
         {
             if (operation == null) return;
             bool cancelled = observationCancelled || observationVersion != VolatileNetwork;
             if (operation == "tune")
             {
-                if (state.autoManaged && !cancelled && String.IsNullOrEmpty(error) && String.IsNullOrEmpty(state.error))
+                if (state.autoManaged && String.IsNullOrEmpty(error) && String.IsNullOrEmpty(state.error) &&
+                    (!cancelled || CommittedAutoChoice()))
                     managedChoice = Current.id;
                 repairing = false;
                 forceTune = false;
@@ -176,10 +189,13 @@ namespace Volna
                 return;
             }
             var failures = RepairableFailures(lastCheck);
-            if (!failures.Overlaps(firstFailures) && state.slowChecks < 3)
+            if (!failures.Overlaps(firstFailures) && state.slowChecks < 3 && !(state.intermittent && failures.Count > 0))
             {
+                // Give an apparent recovery one extra observation before idling.
+                bool recovered = failures.Count == 0 && firstFailures.Count > 0 &&
+                    lastCheck?.results?.Any(r => r.ok && firstFailures.Contains(r.host)) == true;
                 firstFailures = failures;
-                ScheduleHealth(HealthInterval(failures.Count != 0, state.slowChecks, state.risk != null));
+                ScheduleHealth(HealthInterval(failures.Count != 0, state.slowChecks, recovered || state.risk != null));
                 return;
             }
             firstFailures.Clear();

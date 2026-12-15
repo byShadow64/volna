@@ -37,6 +37,7 @@ func TestRepairCannotReplaceHealthyRouteWithNetworkHistory(t *testing.T) {
 	// Only YouTube broke. A repair without the desktop's optional Full flag
 	// must not use a saved whole-network candidate to redirect Discord.
 	r.NetworkKey, r.Repair = previousKey, true
+	backgroundPair(t, c, &r)
 	begin(t, c, r)
 	if s := finish(t, c); s.Error != "" || s.Active == nil || s.Active.Route("youtube") != "local" || s.Active.Route("discord") != Direct || s.MemoryHit {
 		t.Fatalf("repair replaced a healthy route: %+v", s)

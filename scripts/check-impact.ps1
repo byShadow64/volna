@@ -25,7 +25,7 @@ function Test-Impact {
         $timer.Stop()
         $generation.SetValue($desktop, [int]($generation.GetValue($desktop) + 1))
         $old = @{}
-        foreach ($name in 'state','lastCheck','checkedAt','networkChanged','observationVersion','observationCancelled','error','managedChoice') {
+        foreach ($name in 'state','lastCheck','checkedAt','networkChanged','observationVersion','observationCancelled','error','managedChoice','checkingHealth') {
             $old[$name] = $type.GetField($name, $flags).GetValue($desktop)
         }
         try {
@@ -82,6 +82,35 @@ function Test-Impact {
             $render.Invoke($desktop,$null)
             if ((Get-UiElement 'AutoRepair').IsChecked -and (Get-UiElement 'InsightRisk').Text -notmatch '2.*5') {
                 throw 'Intermittent failures are missing.'
+            }
+            if ($type.GetField('riskVersion',$flags)) {
+                # Simulate the invalidation done by SyncNetwork. A new health
+                # observation may restore the risk banner only, never the old
+                # standby, comparison history or network memory confirmation.
+                $clear.Invoke($desktop,$null)
+                $sample.memoryHit = $true
+                $checking = $type.GetField('checkingHealth',$flags)
+                $renderInsights = $type.GetMethod('RenderInsights',$flags)
+                $checking.SetValue($desktop,$true)
+                $finish.Invoke($desktop,@('check'))
+                $renderInsights.Invoke($desktop,$null)
+                if ((Get-UiElement 'HomeRisk').Text) { throw 'A missing report revived a stale risk.' }
+                $report = '{"profile":"direct","total":1,"passed":0,"results":[{"service":"youtube","host":"www.youtube.com","problem":"timeout"}]}'
+                $type.GetField('lastCheck',$flags).SetValue($desktop,$json.Deserialize($report,$type.Assembly.GetType('Volna.Report',$true)))
+                $checking.SetValue($desktop,$false)
+                $finish.Invoke($desktop,@('check'))
+                $renderInsights.Invoke($desktop,$null)
+                if ((Get-UiElement 'HomeRisk').Text) { throw 'A manual check revived a stale risk.' }
+                $checking.SetValue($desktop,$true)
+                $finish.Invoke($desktop,@('check'))
+                $checking.SetValue($desktop,$false)
+                $renderInsights.Invoke($desktop,$null)
+                if ((Get-UiElement 'AutoRepair').IsChecked -and ((Get-UiElement 'InsightRisk').Text -notmatch '2.*5' -or
+                    (Get-UiElement 'HomeRisk').Text -notmatch '2.*5')) { throw 'Fresh health risk hidden after handover.' }
+                if ($picker.Items.Count -or (Get-UiElement 'InsightStandby').Text -or (Get-UiElement 'InsightMemory').Text) {
+                    throw 'A health check revived previous network results.'
+                }
+                $type.GetField('lastCheck',$flags).SetValue($desktop,$null)
             }
             $finish.Invoke($desktop,@('forget-networks'))
             $render.Invoke($desktop,$null)

@@ -77,11 +77,13 @@ type endpointLatency struct {
 }
 
 type latencyWatch struct {
-	network int
-	at      time.Time
-	rows    map[healthTarget]endpointLatency
-	trends  map[healthTarget]riskWindow
-	risk    *ConnectionRisk
+	network      int
+	at           time.Time
+	rows         map[healthTarget]endpointLatency
+	trends       map[healthTarget]riskWindow
+	risk         *ConnectionRisk
+	misses       map[healthTarget]missWindow
+	intermittent bool
 }
 
 const (
@@ -111,6 +113,10 @@ func (w *latencyWatch) observe(network int, report probe.Report, now time.Time) 
 		w.trends = nil
 	}
 	w.observeTrends(report)
+	if w.network != network || gap < 0 || gap > slowWindow {
+		w.misses = nil
+	}
+	w.observeFailures(report)
 	next := make(map[healthTarget]endpointLatency, len(report.Results))
 	count := 0
 	for _, row := range report.Results {
@@ -197,9 +203,68 @@ func (w *latencyWatch) confirmed(network *int, report probe.Report, now time.Tim
 	return affected
 }
 
+// A gap, a different network, an ambiguous response or an omitted host
+// breaks the sequence. A multi-round tune is not a background observation.
+type missWindow [5]bool
+
+func (w *latencyWatch) alternating(id healthTarget) bool {
+	if w.misses[id] != (missWindow{true, false, true, false, true}) {
+		return false
+	}
+	// Count only transport errors separated by clean responses. observeTrends
+	// also excludes a service with policy or ambiguous replies on sibling hosts.
+	h := w.trends[id]
+	return h[0] < 0 && h[1] > 0 && h[2] < 0 && h[3] > 0 && h[4] < 0
+}
+
+func (w *latencyWatch) observeFailures(report probe.Report) {
+	next := make(map[healthTarget]missWindow)
+	w.intermittent = false
+	for _, row := range report.Results {
+		if row.Attempts != 1 || !repairable(row) || (row.OK && trendSample(row) <= 0) || (!row.OK && row.Successes != 0) {
+			continue
+		}
+		id := healthTarget{row.Service, row.Host}
+		h := w.misses[id]
+		copy(h[1:], h[:])
+		h[0] = !row.OK
+		next[id] = h
+	}
+	w.misses = next
+	for id := range next {
+		if w.alternating(id) {
+			w.intermittent = true
+			break
+		}
+	}
+}
+
+// Reconfirm the very same endpoint that triggered the check. A new failure
+// elsewhere during the three-round control is not evidence for a new repair.
+func (w *latencyWatch) confirmedFailures(network *int, report probe.Report, services []string, now time.Time) []string {
+	if network == nil || *network != w.network || now.Before(w.at) || now.Sub(w.at) > slowWindow {
+		return nil
+	}
+	var failed []string
+	for _, service := range services {
+		if slices.ContainsFunc(report.Results, func(row probe.Result) bool {
+			if row.Service != service || row.Attempts != 3 || !repairable(row) || row.Successes >= row.Attempts {
+				return false
+			}
+			id := healthTarget{row.Service, row.Host}
+			h := w.misses[id]
+			return h[0] && h[1] || row.Successes <= 1 && w.alternating(id)
+		}) {
+			failed = append(failed, service)
+		}
+	}
+	return failed
+}
+
 func (c *Controller) resetLatencyLocked() {
 	c.latency = latencyWatch{}
 	c.state.SlowChecks = 0
+	c.state.Intermittent = false
 	c.state.Risk = nil
 }
 
@@ -209,9 +274,16 @@ func (c *Controller) updateLatencyLocked(r Request, successful bool, now time.Ti
 	if r.Action == "check" && !r.Full && r.Network != nil && c.state.AutoManaged && successful && len(c.state.Measurements) == 1 {
 		c.state.SlowChecks = c.latency.observe(*r.Network, c.state.Measurements[0].Report, now)
 		c.state.Risk = c.latency.risk
+		c.state.Intermittent = c.latency.intermittent
+		if c.state.SlowChecks != 0 || c.state.Risk != nil || !c.recent.healthyObservation(r, c.state.Measurements[0].Report, now) {
+			c.recent = nil
+		}
 		return
 	}
 	c.resetLatencyLocked()
+	if r.Action == "check" {
+		c.recent = nil
+	}
 	if r.Action == "tune" && c.state.AutoManaged && successful && c.recent != nil {
 		c.latency.observe(c.recent.network, c.recent.report, now)
 	}

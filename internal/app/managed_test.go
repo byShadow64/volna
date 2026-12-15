@@ -115,7 +115,10 @@ func TestRepairOnlyFailedService(t *testing.T) {
 				t.Fatalf("first: %+v", first)
 			}
 			repair = true
+			// Exercise full service screening without a standby shortcut.
+			c.clearReserveLocked()
 			r.Repair = true
+			backgroundPair(t, c, &r)
 			begin(t, c, r)
 			s := finish(t, c)
 			if s.Error != "" || !s.AutoManaged || screened != len(profiles.BrowserOptions) {
@@ -183,6 +186,7 @@ func TestRepairOnlyAutoDNS(t *testing.T) {
 	// The repair message cannot inject a different DNS scope or provider.
 	r.DNS = map[string]string{"video": "quad9", "chat": "auto", "ai": "auto"}
 	r.Scope = "windows"
+	backgroundPair(t, c, &r)
 	begin(t, c, r)
 	if s := finish(t, c); s.Error != "" || calls != 2 || active["chat"].Provider != "cloudflare" || active["video"].Provider != "google" || s.Scope != "browser" {
 		t.Fatalf("repair: %+v", s)
@@ -192,6 +196,7 @@ func TestRepairOnlyAutoDNS(t *testing.T) {
 		t.Fatalf("disable DNS: %+v", s)
 	}
 	r.NetworkKey = signature("third")
+	backgroundPair(t, c, &r)
 	begin(t, c, r)
 	if s := finish(t, c); s.Error != "" || calls != 2 || active != nil {
 		t.Fatalf("DNS re-enabled: %+v", s)
@@ -244,6 +249,7 @@ func TestRepairSkipsUnappliedManualDNS(t *testing.T) {
 				t.Fatalf("unexpected foreground selection: %+v, request %v", first, r.DNS)
 			}
 			r.Repair = true
+			backgroundPair(t, c, &r)
 			begin(t, c, r)
 			s := finish(t, c)
 			wantCalls := 1

@@ -73,6 +73,7 @@ type State struct {
 	ReserveUsed    bool                `json:"reserveUsed,omitempty"`
 	MemoryNetworks int                 `json:"memoryNetworks,omitempty"`
 	MemoryChoices  int                 `json:"memoryChoices,omitempty"`
+	Intermittent   bool                `json:"intermittent,omitempty"`
 	SlowChecks     int                 `json:"slowChecks,omitempty"`
 	AutoManaged    bool                `json:"autoManaged,omitempty"`
 	AutoServices   []string            `json:"autoServices,omitempty"`
@@ -319,6 +320,9 @@ func (c *Controller) Start(req Request) error {
 	// Reading DNS status does not alter the live connection. A new
 	// configuration or comparison always invalidates its previous evidence.
 	switch req.Action {
+	case "check":
+		// Only an uninterrupted healthy background observation may retain
+		// the full tune. Decide after the probe, while still holding the lock.
 	case "tune", "dns-test", "dns-ping", "dns-port", "reference", "start":
 		// manualStart drops the reference only when a restart is necessary.
 	default:

@@ -124,6 +124,7 @@ func TestAutomaticDNSStaysWithinRepairSet(t *testing.T) {
 	begin(t, c, r)
 	first := finish(t, c)
 	r.Repair = true
+	backgroundPair(t, c, &r)
 	begin(t, c, r)
 	if s := finish(t, c); s.Error != "" || calls != 2 || activations != 1 || !maps.Equal(first.DNS, s.DNS) {
 		t.Fatalf("unnecessary DNS changes: calls=%d, activations=%d state=%+v", calls, activations, s)

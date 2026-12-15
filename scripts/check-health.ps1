@@ -291,6 +291,9 @@ function Test-Health([object]$Desktop) {
         'addressVersion','networkVersion','managedChoice','repairing','checkingHealth','firstFailures','forceTune') {
         $saved[$name] = $type.GetField($name, $flags).GetValue($Desktop)
     }
+    if ($type.GetField('newTuneChoice',$flags)) {
+        foreach ($name in 'newTuneChoice','plan') { $saved[$name] = $type.GetField($name,$flags).GetValue($Desktop) }
+    }
     if ($saved.state.active -or $saved.state.dns -or $saved.state.busy -or $saved.state.autoManaged -or
         $attempts.Count -or $health.IsEnabled) { throw 'Health test requires an idle desktop.' }
 
@@ -381,18 +384,78 @@ function Test-Health([object]$Desktop) {
                 throw "Unexpected health schedule. Expected $Seconds seconds."
             }
         }
-        function Invoke-Observation([string]$Problem, [string]$Name = 'discord.com', [switch]$Manual, [int]$SlowChecks = 0) {
+        function Invoke-Observation([string]$Problem, [string]$Name = 'discord.com', [switch]$Manual, [int]$SlowChecks = 0, [switch]$Healthy, [switch]$Intermittent) {
             $begin.Invoke($Desktop, @('check'))
             $checking.SetValue($Desktop, !$Manual)
             $data = @{profile='direct'; total=1; results=@(@{service='discord'; host=$Name; problem=$Problem})}
             $sample.slowChecks = $SlowChecks
-            if ($SlowChecks) {
+            $sample.intermittent = [bool]$Intermittent
+            if ($Healthy -or $SlowChecks) {
                 $data.passed = 1
                 $data.results[0] = @{service='discord'; host=$Name; ok=$true; attempts=1; successes=1; ms=500; tailMs=500}
             }
             $sample.measurements = @($serializer.Deserialize(($data | ConvertTo-Json -Compress -Depth 5), $reportType))
             $null = $finish.Invoke($Desktop, $null)
             $after.Invoke($Desktop, @('check'))
+        }
+        if ($saved.ContainsKey('newTuneChoice')) {
+            # A network event arrives after the core confirms a direct route,
+            # but before WPF receives that result. Keep the watch, not the sample.
+            $choice.SetValue($Desktop,$null)
+            $sample.autoManaged = $false
+            $begin.Invoke($Desktop,@('tune'))
+            $sample.autoManaged = $true
+            $address = $type.GetField('addressVersion',$flags)
+            $address.SetValue($Desktop,[int]($address.GetValue($Desktop)+1))
+            $null = $finish.Invoke($Desktop,$null)
+            $after.Invoke($Desktop,@('tune'))
+            if (!$canRepair.Invoke($Desktop,$null) -or $type.GetField('lastCheck',$flags).GetValue($Desktop) -or
+                !$type.GetField('networkChanged',$flags).GetValue($Desktop)) { throw 'New direct session lost its watch on handover.' }
+            $health.Stop()
+            $type.GetField('networkChanged',$flags).SetValue($Desktop,$false)
+
+            # An interrupted retry can leave the old session active while the
+            # user previews a manual choice. Do not bind the watch to that edit.
+            $choice.SetValue($Desktop,'old-choice')
+            $begin.Invoke($Desktop,@('tune'))
+            $begin.Invoke($Desktop,@('cancel'))
+            $null = $finish.Invoke($Desktop,$null)
+            $after.Invoke($Desktop,@('tune'))
+            if ($canRepair.Invoke($Desktop,$null) -or $choice.GetValue($Desktop) -ne 'old-choice') {
+                throw 'An uncommitted retry took ownership of a manual edit.'
+            }
+            $health.Stop()
+
+            # Conversely, a committed plan must retain its watch even if
+            # cancellation reached the core too late to stop the switch.
+            $begin.Invoke($Desktop,@('tune'))
+            $begin.Invoke($Desktop,@('cancel'))
+            $route = '{"profile":"smart-browser","services":["youtube"],"routes":{"youtube":"local"}}'
+            $sample.plan = $serializer.Deserialize($route,$type.Assembly.GetType('Volna.Selection',$true))
+            $sample.active = $sample.plan
+            $sample.autoServices = $sample.plan.services
+            $sample.best = 'smart-browser'
+            $null = $finish.Invoke($Desktop,$null)
+            $after.Invoke($Desktop,@('tune'))
+            if (!$canRepair.Invoke($Desktop,$null) -or $choice.GetValue($Desktop) -ne 'smart-browser') {
+                throw 'Late cancellation orphaned the active smart plan.'
+            }
+            $health.Stop()
+            $begin.Invoke($Desktop,@('tune'))
+            $begin.Invoke($Desktop,@('cancel'))
+            $sample.active = $null
+            $sample.plan = $null
+            $sample.best = 'direct'
+            $choice.SetValue($Desktop,$null)
+            $null = $finish.Invoke($Desktop,$null)
+            $after.Invoke($Desktop,@('tune'))
+            if (!$canRepair.Invoke($Desktop,$null)) { throw 'Late cancellation orphaned a confirmed switch to direct.' }
+            $health.Stop()
+            $sample.best = $null
+            $sample.autoServices = $all
+            $type.GetField('plan',$flags).SetValue($Desktop,$saved.plan)
+            $select.Invoke($Desktop,(,$all))
+            $choose.Invoke($Desktop,@($true,'local'))
         }
         $begin.Invoke($Desktop, @('tune'))
         $null = $finish.Invoke($Desktop, $null)
@@ -421,6 +484,9 @@ function Test-Health([object]$Desktop) {
         $blocked = [Threading.Tasks.TaskCompletionSource[bool]]::new()
         $scanField.SetValue($Desktop,$blocked.Task)
         try {
+            Invoke-Observation 'timeout' -Intermittent
+            Invoke-UiEvents
+            Assert-HealthDelay 120
             Invoke-Observation '' -SlowChecks 3
             Invoke-UiEvents
             Assert-HealthDelay 120
@@ -435,6 +501,12 @@ function Test-Health([object]$Desktop) {
             Assert-HealthDelay 300
             if ($first.GetValue($Desktop).Count) { throw "Non-network response $problem caused repair." }
         }
+        Invoke-Observation 'timeout'
+        Assert-HealthDelay 15
+        Invoke-Observation '' -Healthy
+        Assert-HealthDelay 30
+        Invoke-Observation '' -Healthy
+        Assert-HealthDelay 300
         Invoke-Observation 'timeout' -Manual
         Assert-HealthDelay 300
         Invoke-Observation 'dns'

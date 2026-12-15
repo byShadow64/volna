@@ -49,6 +49,24 @@ func (last *recentTune) matches(r Request, active catalog.Plan, now time.Time) b
 	return sameServices(last.services, r.Services)
 }
 
+// A clean background sample may preserve a reference. It never advances
+// its deadline, replaces the baseline or substitutes for HealthyRecheck.
+func (last *recentTune) healthyObservation(r Request, report probe.Report, now time.Time) bool {
+	if last == nil || r.Network == nil || *r.Network != last.network || now.Before(last.at) || now.Sub(last.at) >= recheckWindow ||
+		!sameServices(last.services, r.Services) || len(report.Results) != len(last.report.Results) ||
+		!tune.Complete(report, last.services, 1) {
+		return false
+	}
+	for _, old := range last.report.Results {
+		if !slices.ContainsFunc(report.Results, func(row probe.Result) bool {
+			return row.Service == old.Service && row.Host == old.Host && row.Attempts == 1 && trendSample(row) > 0
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
 // Validated selections contain no duplicate services.
 func sameServices(a, b []string) bool {
 	return len(a) == len(b) && !slices.ContainsFunc(a, func(id string) bool { return !slices.Contains(b, id) })
@@ -109,9 +127,10 @@ func (c *Controller) autoTune(ctx context.Context, r Request, original *profiles
 			return c.keepConnection(ctx, makeRecent(started, r, dns, sample), profile, sample, true)
 		}
 		if r.Repair {
-			trial.repair = failedServices(sample, r.Services)
+			now := time.Now()
+			trial.repair = c.latency.confirmedFailures(r.Network, sample, r.Services, now)
 			if len(trial.repair) == 0 {
-				trial.repair = c.latency.confirmed(r.Network, sample, time.Now())
+				trial.repair = c.latency.confirmed(r.Network, sample, now)
 				slowdownOnly = len(trial.repair) > 0
 			}
 			if len(trial.repair) == 0 {
@@ -161,18 +180,6 @@ func makeRecent(at time.Time, r Request, dns catalog.Plan, report probe.Report) 
 	}
 	return &recentTune{at: at, network: *r.Network, key: r.NetworkKey, browser: profiles.Native(r.Profile),
 		services: slices.Clone(r.Services), remaining: remainingDNS(r, dns), symptoms: maps.Clone(r.Symptoms), report: report}
-}
-
-func failedServices(report probe.Report, services []string) []string {
-	var failed []string
-	for _, id := range services {
-		if slices.ContainsFunc(report.Results, func(row probe.Result) bool {
-			return row.Service == id && repairable(row) && (!row.OK || row.Attempts != row.Successes)
-		}) {
-			failed = append(failed, id)
-		}
-	}
-	return failed
 }
 
 func sameProviders(a, b catalog.Plan) bool {
