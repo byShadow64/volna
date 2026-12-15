@@ -1,21 +1,29 @@
-[**Скачать Волну 1.1.2 для Windows x64**](https://github.com/byShadow64/volna/releases/download/v1.1.2/Volna-1.1.2-windows-amd64.zip) · [SHA-256](https://github.com/byShadow64/volna/releases/download/v1.1.2/SHA256SUMS.txt) · [Руководство](https://github.com/byShadow64/volna/blob/v1.1.2/README.md)
+[**Скачать Волну 1.1.3 для Windows x64**](https://github.com/byShadow64/volna/releases/download/v1.1.3/Volna-1.1.3-windows-amd64.zip) · [SHA-256](https://github.com/byShadow64/volna/releases/download/v1.1.3/SHA256SUMS.txt) · [Руководство](https://github.com/byShadow64/volna/blob/v1.1.3/README.md)
 
-### Переход в «Систему» после обновления
+### Восстановление связи при перебоях
 
-После установки Волна открывается с обычными правами и отключённым профилем. Выберите **Профили → Система → Перезапустить** и подтвердите запрос Windows.
+Если сайт снова ответил после сбоя, Волна проверит его ещё раз через 30 секунд. Если связь стабильна, следующая проверка пройдёт через пять минут.
 
-Если новая копия запустилась без прав администратора (код 740), Волна один раз повторит запрос `runas` через Проводник Windows. При отмене UAC или отказе Windows повторного запроса нет. Исходное окно закроется только после подтверждения прав новым окном и ядром.
+Включите **Восстанавливать автопрофиль**, чтобы Волна замечала и сбои на сайтах, которые отвечают через раз. Перед подбором она подтверждает сбой на том же адресе. Ошибки на разных сайтах учитываются отдельно. Профили и DNS, выбранные вручную, сохраняются.
 
-**Обновление с 1.1.1.** В разделе **⚙ → Обновления · GitHub** нажмите **Проверить**, затем **Установить**. Для установки вручную сверьте SHA-256 и распакуйте архив целиком в новую папку. Исполняемые файлы Волны не имеют подписи Authenticode.
+- При выборе маршрута Волна учитывает, открывается ли главная страница сервиса, в том числе для каждого сайта ИИ.
+- После смены сети предупреждения о нестабильности появляются по результатам новых проверок.
+- Если DNS вернул новый IP-адрес, Волна учитывает его и для подключений в очереди.
+
+**Обновление с 1.1.2.** В разделе **⚙ → Обновления · GitHub** нажмите **Проверить**, затем **Установить**. Для установки вручную сверьте SHA-256 и распакуйте архив целиком в новую папку. Исполняемые файлы Волны не имеют подписи Authenticode.
 
 ---
 
-[**Download Volna 1.1.2 for Windows x64**](https://github.com/byShadow64/volna/releases/download/v1.1.2/Volna-1.1.2-windows-amd64.zip) · [SHA-256](https://github.com/byShadow64/volna/releases/download/v1.1.2/SHA256SUMS.txt) · [English guide](https://github.com/byShadow64/volna/blob/v1.1.2/README.en.md)
+[**Download Volna 1.1.3 for Windows x64**](https://github.com/byShadow64/volna/releases/download/v1.1.3/Volna-1.1.3-windows-amd64.zip) · [SHA-256](https://github.com/byShadow64/volna/releases/download/v1.1.3/SHA256SUMS.txt) · [English guide](https://github.com/byShadow64/volna/blob/v1.1.3/README.en.md)
 
-### Switching to System mode after an update
+### Recovering from intermittent failures
 
-Volna starts with standard privileges and the profile off after installation. Choose **Profiles → System → Restart** and approve the Windows prompt.
+When a site responds again after a failure, Volna checks it once more in 30 seconds. If the connection stays stable, the next check runs in five minutes.
 
-If the new process starts without administrator privileges (code 740), Volna retries `runas` once through Windows Explorer. If you cancel the UAC prompt or Windows denies the request, Volna does not retry. The original window closes only after the new window and core confirm administrator privileges.
+With **Repair the auto profile** enabled, Volna can also detect failures that alternate with replies. It confirms the problem at the same endpoint before trying another route. Isolated failures on different sites count separately. Manual profile and DNS choices stay intact.
 
-**Updating from 1.1.1.** Open **⚙ → Updates · GitHub**, click **Check**, then **Install**. For a manual installation, verify the SHA-256 checksum and extract the entire ZIP into a new folder. Volna executables have no Authenticode signature.
+- Volna considers whether a route can reach the service’s home page, including each AI site.
+- After a network change, stability warnings reflect fresh checks on the new network.
+- When DNS returns a new IP address, Volna also considers it for queued connection attempts.
+
+**Updating from 1.1.2.** Open **⚙ → Updates · GitHub**, click **Check**, then **Install**. For a manual installation, verify the SHA-256 checksum and extract the entire ZIP into a new folder. Volna executables have no Authenticode signature.

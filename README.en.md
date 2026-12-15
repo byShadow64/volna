@@ -1,4 +1,4 @@
-[Русский](README.md) · **English** · [Roadmap](https://github.com/byShadow64/volna/blob/v1.1.2/docs/ROADMAP.md)
+[Русский](README.md) · **English** · [Roadmap](https://github.com/byShadow64/volna/blob/v1.1.3/docs/ROADMAP.md)
 
 <p align="center">
   <img src="docs/volna-en.svg" width="100%" alt="Volna">
@@ -29,13 +29,13 @@ Volna includes checks for 17 services. Add up to four more sites by typing a hos
   <img src="docs/panel-en.png" width="100%" alt="Volna overview with service selection and network checks">
 </picture>
 
-[1.1.2 release notes](https://github.com/byShadow64/volna/releases/tag/v1.1.2) · [Auto-tune results](#auto-tune-results) · [Third-party components](THIRD_PARTY.md) · [Security](SECURITY.md)
+[1.1.3 release notes](https://github.com/byShadow64/volna/releases/tag/v1.1.3) · [Auto-tune results](#auto-tune-results) · [Third-party components](THIRD_PARTY.md) · [Security](SECURITY.md)
 
 ## Quick start
 
 Volna supports Windows 10 x64 (version 1903 or later) and Windows 11 x64. You need .NET Framework 4.8 or 4.8.1.
 
-1. Download `Volna-1.1.2-windows-amd64.zip` and `SHA256SUMS.txt` from [release 1.1.2](https://github.com/byShadow64/volna/releases/tag/v1.1.2). [Verify the ZIP file’s SHA-256 checksum](SECURITY.md#установка-и-права). Volna executables have no Authenticode signature.
+1. Download `Volna-1.1.3-windows-amd64.zip` and `SHA256SUMS.txt` from [release 1.1.3](https://github.com/byShadow64/volna/releases/tag/v1.1.3). [Verify the ZIP file’s SHA-256 checksum](SECURITY.md#установка-и-права). Volna executables have no Authenticode signature.
 2. **Extract the entire ZIP** into a new folder. Keep `Volna.exe` next to the `app` folder. When you open `Volna.exe`, Windows asks for administrator privileges. Choose **No** for a separate browser window, or hold **Shift** while opening Volna to skip the prompt. Choose **Yes** for [System mode](#system-mode) or Windows DNS rules.
 3. Click **Auto-tune** on Overview. In **What isn’t working?** select services and optionally describe the symptoms. Click **Auto-tune** to start. For manual setup, open **Profiles**, select a mode and click **Enable**.
 4. In **Browser** mode, click **Open sites** for a separate Edge or Chrome window. In **System** mode open the app you normally use. Click the mode below the power button to open **Profiles**.
@@ -47,7 +47,7 @@ Volna supports Windows 10 x64 (version 1903 or later) and Windows 11 x64. You ne
 Run this command in the download folder.
 
 ```sh
-gh attestation verify Volna-1.1.2-windows-amd64.zip --repo byShadow64/volna
+gh attestation verify Volna-1.1.3-windows-amd64.zip --repo byShadow64/volna
 ```
 
 This verifies that the ZIP came from a GitHub Actions build in the project repository. [How to verify the tag and workflow](SECURITY.md#происхождение-сборки).
@@ -152,13 +152,13 @@ When you start Auto-tune, the time limit ranges from three to six minutes depend
 
 ### Site catalog
 
-In **What isn’t working?**, click **Catalog** or start typing a name. The built-in list includes [20 sites](https://github.com/byShadow64/volna/blob/v1.1.2/catalog/services.tsv) such as DeepSeek, Figma, Hugging Face and Twitch. Search runs locally. Click a card to add the displayed hostname. The four-site limit includes both catalog selections and manually entered sites. Each entry covers only the exact hostname. The check excludes subdomains and account sign-in. DNS categories stay unchanged.
+In **What isn’t working?**, click **Catalog** or start typing a name. The built-in list includes [20 sites](https://github.com/byShadow64/volna/blob/v1.1.3/catalog/services.tsv) such as DeepSeek, Figma, Hugging Face and Twitch. Search runs locally. Click a card to add the displayed hostname. The four-site limit includes both catalog selections and manually entered sites. Each entry covers only the exact hostname. The check excludes subdomains and account sign-in. DNS categories stay unchanged.
 
 **Update catalog** fetches a list from GitHub. Volna verifies the [source and GitHub commit signature](SECURITY.md#обновление-каталога-сайтов), checksum and each entry. The catalog contains only names, domains and aliases. If verification fails, the current list stays in place. Choose **Previous version** when available or **Restore built-in** to return to the bundled list. Your site selections stay intact.
 
 ### Repeating auto-tune
 
-Within 10 minutes of a successful run, Volna can start with three attempts per address. Stable results keep the current connection running. Hold **Shift** and click **Auto-tune** to force a full comparison.
+Within 10 minutes of a successful run, Volna can start with three attempts per address. Stable results keep the current connection running. Healthy background checks keep this shortcut available for the rest of the original 10 minutes. Hold **Shift** and click **Auto-tune** to force a full comparison.
 
 With **Saved networks**, you can switch between tasks on the same network. For example, Volna can remember separate settings for Discord calls and YouTube playback. It keeps up to four verified combinations per network for up to 20 networks. Entries expire after 30 days. Volna looks for a match on services, symptoms, mode and DNS settings, then tests that option again before using it.
 
@@ -168,8 +168,10 @@ With **Saved networks**, you can switch between tasks on the same network. For e
 
 Enable **Repair the auto profile** to check the connection on wake, after a network change and normally every five minutes. Volna schedules the next check sooner if the connection looks unstable.
 
-- **After 30 seconds** if response times rise substantially twice in a row or network errors recur in the last five checks of the same endpoint. A warning alone never changes the profile.
-- **After 15 seconds** if a connection fails or latency at one endpoint at least doubles and rises by 150 ms or more. A repeated failure at the same endpoint triggers tests for the affected services. After three consecutive slow checks, Volna makes three more attempts at that endpoint to confirm the slowdown. A network change resets the baseline.
+- **After 15 seconds** if a connection fails or latency at one endpoint at least doubles and rises by 150 ms or more.
+- **After 30 seconds** if the endpoint responds again after a failure. If the connection stays stable, Volna returns to the usual five-minute interval. An early warning about rising latency or recurring failures also shortens the interval to 30 seconds.
+
+After two consecutive failures or three consecutive slow checks, Volna makes three more attempts to confirm the problem at the same endpoint. If failures alternate with replies (failure → reply → failure → reply → failure), at least two of the three extra attempts at that endpoint must fail before Volna tries another route. A network change resets the count.
 
 After comparing profiles, Volna can keep a **standby route** for each service in memory for up to an hour. Direct access is eligible too. Every attempt at every endpoint on that route must succeed. If a failure recurs on the same network with the same services and DNS settings, Volna tests the standby for the affected services first. If it cannot confirm an improvement, the search continues. [Standby selection rules](internal/app/reserve.go).
 
@@ -195,7 +197,7 @@ DNS selection applies only to sites in the [domain catalog](internal/catalog/cat
 By default, Volna checks the YouTube homepage, a thumbnail and the player page, plus a page and an image for Discord. It checks the five AI websites individually. Auto-tune runs without signing in or sending cookies. [Additional probes](internal/probe/services.go).
 
 1. In a full comparison, Volna measures the active connection before pausing the profile. It then tests a direct connection and each profile in the selected mode. It makes three attempts per URL.
-2. Volna compares availability, success rates and response times per service. For example, ChatGPT may use a profile while Claude connects directly. DNS rules apply independently.
+2. Volna compares availability, success rates and response times per service. Among eligible routes, it favors those that reach the service’s home page. For example, ChatGPT may use a profile while Claude connects directly. DNS rules apply independently.
 3. Volna repeats the direct test and tests the combined routes, making five attempts per URL in each test. It also checks the previous profile if that profile handled any of the selected services.
 4. If one route helps while another makes things worse, Volna can restore the previous route for the affected service. If direct access and the first candidate both fail, Volna can test a standby. For a one-off failure on an unchanged route, Volna can retest without restarting the engine. This step allows one extra check across all selected services, with five attempts per endpoint.
 5. Volna keeps changes only if it can confirm the improvement against the direct tests and, where applicable, the previous profile. It also compares the final combination against the connection measured at the start. It restores the previous mode if you cancel, reliability drops or the new combination shows no improvement.
@@ -214,10 +216,10 @@ You can also see signs of instability and available standby routes. Volna keeps 
 
 ### Network checks
 
-Volna checks TLS, the HTTP status code, the content type and the first 512 bytes of the response. Even when a server returns HTTP 200, Volna can recognize some block pages and captive portal sign-in screens in English and Russian. For AI sites, it distinguishes explicit regional restrictions, sign-in requests and browser challenges. HTTP 403 alone does not establish why a site denied access.
+Volna checks TLS, the HTTP status code, the content type and the first 512 bytes of the response. Even when a server returns HTTP 200, Volna can recognize some block pages and captive portal sign-in screens in English and Russian. For AI sites, it distinguishes explicit regional restrictions, sign-in requests and browser challenges. Across multiple attempts, a later timeout no longer hides a sign-in prompt, a refusal from the service or a certificate error. HTTP 403 alone does not establish why a site denied access.
 
 - **Auto-check** runs a test after you manually start or switch profiles. This setting lasts until you exit Volna.
-- **Compare profiles** tests the alternatives and restores your previous mode.
+- **Compare profiles** tests the alternatives and restores your previous mode. If an endpoint responds to all three attempts instead of two, Volna may recommend the more reliable profile even if response times stay the same.
 - **Baseline** keeps a reference result until you exit Volna. To compare Volna with another application, stop Volna’s profile and DNS rules, start the other application and record a baseline. Then stop that application and click **Compare profiles** on the same network.
 - **Save report** in **Network check** exports the results as JSON.
 
@@ -316,7 +318,7 @@ By default Volna checks for stable GitHub releases at startup and every 12 hours
 
 Starting with 1.0.0, the installer also verifies the GitHub signature on a commit containing the checksum manifest digest for the selected version. [How verification works](SECURITY.md#обновления).
 
-**To update from 1.1.1, 1.1.0 or 1.0.0**, open **⚙ → Updates · GitHub**. If automatic checks are off, click **Check**. Once the download finishes, click **Install**. After Volna restarts, check for 1.1.2 beside the app name and turn your profile back on. Auto-tune can recheck matching network settings saved by any of these versions.
+**To update from 1.1.2, 1.1.1, 1.1.0 or 1.0.0**, open **⚙ → Updates · GitHub**. If automatic checks are off, click **Check**. Once the download finishes, click **Install**. After Volna restarts, check for 1.1.3 beside the app name and turn your profile back on. Auto-tune can recheck matching network settings saved by any of these versions.
 
 In 0.3.0 and 0.3.1, also click **Install** after the download. In 0.2.9, click **Update**.
 
@@ -348,7 +350,7 @@ go run ./scripts/build.go
 
 The [build script](scripts/build.go) downloads the system engine, C# compiler and .NET Framework reference assemblies and verifies their SHA-256 checksums. It writes the ZIP and checksums to `dist/`.
 
-[GitHub Actions](.github/workflows/ci.yml) tests the desktop window, profiles and temporary NRPT rules on a disposable Windows runner. The pre-release checks also upgrade an installed copy of 1.1.1. Linux tests run with the Go race detector. See [how to run the checks locally](CONTRIBUTING.md#проверить-код).
+[GitHub Actions](.github/workflows/ci.yml) tests the desktop window, profiles and temporary NRPT rules on a disposable Windows runner. The pre-release checks also upgrade an installed copy of 1.1.2. Linux tests run with the Go race detector. See [how to run the checks locally](CONTRIBUTING.md#проверить-код).
 
 ### Performance tests
 

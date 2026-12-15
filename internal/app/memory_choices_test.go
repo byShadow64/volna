@@ -210,7 +210,7 @@ func TestMemoryFallbackLifetimeAndCompatibleMigration(t *testing.T) {
 
 func TestPatchPreservesNetworkChoices(t *testing.T) {
 	now := time.Now().UTC()
-	versions := []string{"1.0.0/v1.0.8", "1.1.0/v1.0.8", "1.1.1/v1.0.8", "1.1.2/v1.0.8"}
+	versions := []string{"1.0.0/v1.0.8", "1.1.0/v1.0.8", "1.1.1/v1.0.8", "1.1.2/v1.0.8", "1.1.3/v1.0.8"}
 	for i, source := range versions {
 		m, r := testMemory(t), rememberedRequest()
 		m.Version = source
@@ -228,7 +228,7 @@ func TestPatchPreservesNetworkChoices(t *testing.T) {
 			if rec := m.lookup(r, now.Add(time.Hour)); rec == nil || rec.Version != source || !rec.At.Equal(now) {
 				t.Fatalf("lost or renewed measurements from %s to %s", source, target)
 			}
-			if m.compatible("1.1.2/v1.0.9") || m.compatible("0.3.1/v1.0.8") || m.compatible("1.1.3/v1.0.8") {
+			if m.compatible("1.1.3/v1.0.9") || m.compatible("0.3.1/v1.0.8") || m.compatible("1.1.4/v1.0.8") {
 				t.Fatalf("accepted an unreviewed migration to %s", target)
 			}
 		}
