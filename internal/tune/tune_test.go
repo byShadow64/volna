@@ -466,3 +466,113 @@ func TestAIEntryForIndividualAndGroupedRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestChooseDoesNotHideSpikesBehindAnotherHost(t *testing.T) {
+	down := func(host string) probe.Result { return row(host, 0, 3, 4000, 0) }
+	base := report(down(page), down(image))
+	for _, tc := range []struct {
+		name         string
+		steady, fast int
+		avoidFast    bool
+	}{
+		{"large spike", 250, 850, true},
+		{"inside absolute margin", 250, 349, false},
+		{"absolute boundary", 250, 350, true},
+		{"inside relative margin", 700, 839, false},
+		{"relative boundary", 700, 840, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, target := range []string{page, image} {
+				other := page
+				if target == page {
+					other = image
+				}
+				// Both routes share an unrelated 1 s maximum. The lower
+				// median on the target can hide a much worse slow response.
+				common := row(other, 3, 3, 100, 1000)
+				fast := report(row(target, 3, 3, 100, tc.fast), common)
+				steady := report(common, row(target, 3, 3, 200, tc.steady))
+				for _, set := range [][]probe.Report{{fast, steady}, {steady, fast}} {
+					i := Choose(base, set, "youtube")
+					if i < 0 || (hosts(set[i], "youtube")[target].tail == tc.fast) == tc.avoidFast {
+						t.Errorf("%s: winner %d, avoid fast=%v", target, i, tc.avoidFast)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestChooseBalancesConflictingHostTails(t *testing.T) {
+	const player = "www.youtube-nocookie.com"
+	base := report(row(page, 0, 3, 4000, 0), row(image, 0, 3, 4000, 0), row(player, 0, 3, 4000, 0))
+	option := func(ms, first, second int) probe.Report {
+		return report(row(page, 3, 3, ms, first), row(image, 3, 3, ms, second), row(player, 3, 3, ms, 1000))
+	}
+	a, b := option(75, 150, 800), option(130, 800, 150)
+	// When each has a different spike there is no consistently steady
+	// option, so retain the existing median comparison.
+	if got := Choose(base, []probe.Report{b, a}, "youtube"); got != 1 {
+		t.Fatalf("median fallback: %d", got)
+	}
+	steady := option(180, 240, 240)
+	if got := Choose(base, []probe.Report{b, a, steady}, "youtube"); got != 2 {
+		t.Fatalf("balanced route: %d", got)
+	}
+	// A loss on the steady option has higher priority than its timings.
+	steady.Results[0].Successes = 2
+	if got := Choose(base, []probe.Report{b, a, steady}, "youtube"); got != 1 {
+		t.Fatalf("loss hidden by timings: %d", got)
+	}
+}
+
+func TestInteractiveResponseIsNotARecoveredNetworkLoss(t *testing.T) {
+	services := []string{"youtube"}
+	interrupted := row(page, 2, 3, 400, 480)
+	interrupted.PolicyInterrupted = true
+	before := report(interrupted)
+	for _, ms := range []int{400, 100} {
+		candidate := report(row(page, 3, 3, ms, 480))
+		if Choose(before, []probe.Report{candidate}, "youtube") != -1 || Confirm(candidate, before, services) {
+			t.Errorf("a browser challenge alone justified switching profiles at %d ms", ms)
+		}
+		if !NoRegression(candidate, before, services) {
+			t.Error("unchanged access counted as a regression")
+		}
+	}
+	if NoRegression(report(row(page, 1, 3, 4000, 100)), before, services) {
+		t.Fatal("regression hidden by a prior challenge")
+	}
+	// A real recovery on the other host still counts.
+	withMissing := report(interrupted, row(image, 0, 3, 4000, 0))
+	all := report(row(page, 3, 3, 400, 480), row(image, 3, 3, 110, 150))
+	if !Confirm(all, withMissing, services) {
+		t.Fatal("independent recovery lost")
+	}
+	interrupted.PolicyInterrupted = false
+	if !Confirm(report(all.Results[0]), report(interrupted), services) {
+		t.Fatal("genuine transport recovery lost")
+	}
+}
+
+func TestChooseOnlyComparesEquivalentHostTails(t *testing.T) {
+	const player = "www.youtube-nocookie.com"
+	down := func(host string) probe.Result { return row(host, 0, 3, 4000, 0) }
+	base := report(down(page), down(image), down(player))
+	// The first candidate has a higher image tail but more replies there.
+	// The other has the same overall coverage with different losses.
+	fast := report(row(page, 3, 3, 80, 1000), row(image, 3, 3, 90, 850), row(player, 2, 3, 70, 200))
+	other := report(row(page, 3, 3, 150, 1000), row(image, 2, 3, 130, 180), row(player, 3, 3, 160, 200))
+	for _, missing := range []bool{false, true} {
+		if missing {
+			fast = report(fast.Results[0], fast.Results[1], down(player))
+			other = report(other.Results[0], down(image), other.Results[2])
+		}
+		for _, set := range [][]probe.Report{{fast, other}, {other, fast}} {
+			i := Choose(base, set, "youtube")
+			if i < 0 || set[i].Results[0].Ms != 80 {
+				t.Errorf("different loss counts or missing image: winner %d, missing=%v", i, missing)
+			}
+		}
+	}
+}

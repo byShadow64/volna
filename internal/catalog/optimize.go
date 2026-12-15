@@ -56,8 +56,9 @@ func optimizeWith(ctx context.Context, choices map[string]string, doh measuremen
 
 	baselines := make(map[string]*dnsTrial)
 	type candidate struct {
-		result Result
-		focus  time.Duration
+		result  Result
+		focus   time.Duration
+		delayed bool
 	}
 	eligible := make(map[string][]candidate)
 	for i := range jobs {
@@ -71,10 +72,12 @@ func optimizeWith(ctx context.Context, choices map[string]string, doh measuremen
 		if r.Passed != r.Total {
 			continue
 		}
-		if before := baselines[id]; before != nil && !job.improves(before) {
+		before := baselines[id]
+		if before != nil && !job.improves(before) {
 			continue
 		}
-		eligible[id] = append(eligible[id], candidate{r, job.focusLatency(r.Ms)})
+		focus, delayed := job.focusLatency(before, r.Ms)
+		eligible[id] = append(eligible[id], candidate{r, focus, delayed})
 	}
 	plan := make(Plan, len(eligible))
 	for id, results := range eligible {
@@ -95,7 +98,17 @@ func optimizeWith(ctx context.Context, choices map[string]string, doh measuremen
 		}
 		plan[id] = best
 	}
-	if retry := plan.recheck(priorDNS(ctx), choices); len(retry) > 0 {
+	previous := priorDNS(ctx)
+	retry := plan.recheck(previous, choices)
+	// Neither member of this remembered pair was prompt on the failed
+	// names. Reopen just that category even if its median hasn't changed.
+	for id, results := range eligible {
+		if previous[id].Backup != "" && choices[id] == "auto" && len(results) == 2 &&
+			results[0].delayed && results[1].delayed {
+			retry[id] = "auto"
+		}
+	}
+	if len(retry) > 0 {
 		// A stale hint in one category cannot invalidate other categories'
 		// fresh results or cause manual selections to be queried twice.
 		full, err := optimizeWith(context.WithValue(ctx, priorPlanKey{}, Plan(nil)), retry, doh, resolve)
@@ -112,9 +125,9 @@ func optimizeWith(ctx context.Context, choices map[string]string, doh measuremen
 
 // Compare the same name within each round. A cold connection or a single
 // cache hit can skew one comparison, so require a slowdown in both rounds.
-func slower(old sampleResult, current time.Duration) bool {
-	delta := current - old.elapsed
-	return old.ok && delta >= 60*time.Millisecond && 4*delta >= old.elapsed
+func slower(old, current time.Duration) bool {
+	delta := current - old
+	return delta >= 60*time.Millisecond && 4*delta >= old
 }
 
 // A complete candidate improves availability if the OS missed any of the
@@ -132,7 +145,7 @@ func (job *dnsTrial) improves(before *dnsTrial) bool {
 		}
 		// A gain or restored connectivity on another name must not hide
 		// a persistent regression on a name that already worked.
-		if slower(oldFirst[i], a) && slower(oldSecond[i], b) {
+		if oldFirst[i].ok && oldSecond[i].ok && slower(oldFirst[i].elapsed, a) && slower(oldSecond[i].elapsed, b) {
 			return false
 		}
 	}

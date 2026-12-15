@@ -23,7 +23,7 @@ func Choose(baseline probe.Report, candidates []probe.Report, service string) in
 			if page := after[entry]; page.working {
 				s.entryRate = page.rate
 			}
-			s.index = i
+			s.index, s.endpoints = i, after
 			options = append(options, s)
 		}
 	}
@@ -36,11 +36,54 @@ func Choose(baseline probe.Report, candidates []probe.Report, service string) in
 	reliable := slices.MaxFunc(options, score.compareReliability)
 	options = slices.DeleteFunc(options, func(s score) bool { return s.compareReliability(reliable) < 0 })
 	tail := slices.MinFunc(options, func(a, b score) int { return a.worstTail - b.worstTail }).worstTail
-	options = slices.DeleteFunc(options, func(s score) bool { return s.worstTail-tail >= max(100, tail/5) })
+	options = slices.DeleteFunc(options, func(s score) bool { return exceedsTailMargin(s.worstTail, tail) })
+	options = preferConsistentTails(options)
 	median := slices.MinFunc(options, func(a, b score) int { return a.meanMedian - b.meanMedian }).meanMedian
 	// Preserve caller order when the faster median is inside the noise floor.
 	options = slices.DeleteFunc(options, func(s score) bool { return s.meanMedian-median >= max(25, s.meanMedian/10) })
 	return options[0].index
+}
+
+func exceedsTailMargin(tail, best int) bool {
+	return tail-best >= max(100, best/5)
+}
+
+// One slow asset can set the same worst time for every route, hiding
+// individual spikes elsewhere. Compare each shared, equally reliable host
+// with its best remaining time. If no route stays inside all margins,
+// preserve the original median comparison across the tied routes.
+func preferConsistentTails(options []score) []score {
+	if len(options) < 2 || options[0].working < 2 {
+		return options
+	}
+	best := make(map[string]int)
+nextHost:
+	for host, first := range options[0].endpoints {
+		if !first.working {
+			continue
+		}
+		tail := first.tail
+		for _, option := range options[1:] {
+			row := option.endpoints[host]
+			if row.rate != first.rate {
+				continue nextHost
+			}
+			tail = min(tail, row.tail)
+		}
+		best[host] = tail
+	}
+	spiky := func(s score) bool {
+		for host, tail := range best {
+			if exceedsTailMargin(s.endpoints[host].tail, tail) {
+				return true
+			}
+		}
+		return false
+	}
+	if slices.ContainsFunc(options, func(s score) bool { return !spiky(s) }) {
+		return slices.DeleteFunc(options, spiky)
+	}
+	return options
 }
 
 // Reuse the service catalogue for both individual selections and the
@@ -106,7 +149,7 @@ func HealthyRecheck(now, previous probe.Report, services []string) bool {
 }
 
 type measurement struct {
-	working                      bool
+	working, interrupted         bool
 	attempts, rate, median, tail int // Successful requests in percent, times in ms.
 }
 
@@ -171,7 +214,11 @@ func hosts(r probe.Report, service string) map[string]measurement {
 		if row.OK && (row.Ms == 0 || row.TailMs < row.Ms) {
 			return nil
 		}
-		out[row.Host] = measurement{row.OK, row.Attempts, 100 * row.Successes / row.Attempts, row.Ms, row.TailMs}
+		out[row.Host] = measurement{
+			working: row.OK, interrupted: row.PolicyInterrupted,
+			attempts: row.Attempts, rate: 100 * row.Successes / row.Attempts,
+			median: row.Ms, tail: row.TailMs,
+		}
 	}
 	if passed != r.Passed {
 		return nil
@@ -180,6 +227,7 @@ func hosts(r probe.Report, service string) map[string]measurement {
 }
 
 type score struct {
+	endpoints                 map[string]measurement
 	entryRate                 int
 	index                     int
 	gain                      bool
@@ -212,7 +260,10 @@ func assess(before, after map[string]measurement) (score, bool) {
 		if (old.working && !cur.working) || slowerResponses(old, cur) {
 			return score{}, false
 		}
-		perfect = perfect && old.working && cur.rate == 100
+		// A partial series interrupted by a sign-in, challenge or certificate
+		// error is not evidence of network loss or a clean timing baseline.
+		// Keep checking it for regressions and allow gains on other hosts.
+		perfect = perfect && old.working && !old.interrupted && cur.rate == 100
 		if !cur.working {
 			continue
 		}
@@ -222,7 +273,7 @@ func assess(before, after map[string]measurement) (score, bool) {
 		if !old.working && cur.rate < 66 {
 			return score{}, false
 		}
-		if cur.rate >= 66 && (!old.working || cur.rate-old.rate >= 25) {
+		if cur.rate >= 66 && !old.interrupted && (!old.working || cur.rate-old.rate >= 25) {
 			s.gain = true
 		}
 		s.working++
