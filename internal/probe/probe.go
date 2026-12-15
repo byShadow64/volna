@@ -174,6 +174,7 @@ func run(ctx context.Context, services []string, rounds int, transport http.Roun
 		defer guarded.CloseIdleConnections()
 		custom = probeClient(guarded)
 	}
+	attempts := min(5, max(1, rounds))
 	rows := make([]Result, len(selected))
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, concurrency)
@@ -196,8 +197,14 @@ dispatch:
 				c = custom
 			}
 			start := time.Now()
-			rows[i], _ = measure(ctx, c, target, min(5, max(1, rounds)))
-			tasks[pos].cost = time.Since(start)
+			rows[i], _ = measure(ctx, c, target, attempts)
+			// Smooth per-attempt costs so an endpoint alternating between a
+			// slow and a fast route does not drop to the back after one reply.
+			elapsed := time.Since(start) / time.Duration(attempts)
+			if task.cost > 0 {
+				elapsed = (2*elapsed + task.cost) / 3
+			}
+			tasks[pos].cost = elapsed
 		})
 	}
 	wg.Wait()

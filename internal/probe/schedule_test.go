@@ -18,6 +18,8 @@ func TestLargeSelectionPrioritizesSlowEndpointsWithinOneTune(t *testing.T) {
 			t.Fatalf("unexpected test size: %d", len(targets))
 		}
 		last := targets[len(targets)-1].host
+		other := targets[9].host
+		slow := last
 		var count, running atomic.Int32
 		client := roundTrip(func(req *http.Request) (*http.Response, error) {
 			if running.Add(1) > concurrency {
@@ -26,7 +28,7 @@ func TestLargeSelectionPrioritizesSlowEndpointsWithinOneTune(t *testing.T) {
 			defer running.Add(-1)
 			count.Add(1)
 			d := 800 * time.Millisecond
-			if req.URL.Host == last {
+			if req.URL.Host == slow {
 				d = 2600 * time.Millisecond
 			}
 			time.Sleep(d)
@@ -57,5 +59,11 @@ func TestLargeSelectionPrioritizesSlowEndpointsWithinOneTune(t *testing.T) {
 		}
 		check(tune, 7800*time.Millisecond)
 		check(WithBatchHistory(ctx), 10200*time.Millisecond)
+		// A different endpoint is slow on the new route. Its faster reply
+		// must not erase the first host's earlier delays in this operation.
+		slow = other
+		check(tune, 10200*time.Millisecond)
+		slow = last
+		check(tune, 7800*time.Millisecond)
 	})
 }
