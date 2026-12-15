@@ -95,8 +95,9 @@ namespace Volna
                 lastCheck = null;
         }
 
-        // A quick tune only succeeds when all three attempts worked for every
-        // selected address. Matching the pairs also rejects duplicate rows.
+        // A foreground shortcut requires three successes. During a background
+        // repair a complete series may contain partial results. The core marks
+        // an endpoint reachable when a majority of its attempts succeeded.
         private bool CompleteQuickReport()
         {
             var reports = state.measurements;
@@ -106,12 +107,11 @@ namespace Volna
             if (state.tested != null && !new HashSet<string>(state.tested).SetEquals(selected)) return false;
             var expected = new HashSet<(string, string)>(selected.SelectMany(id => HostsFor(id).Select(host => (id, host))));
             var seen = new HashSet<(string, string)>();
-            // A background repair may keep the active route when a server
-            // requests sign-in. Display the refusal without treating it as success.
             return expected.Count > 0 && report.results?.Length == report.total &&
                 report.passed == report.results.Count(row => row?.ok == true) &&
                 report.results.All(row => row != null && selected.Contains(row.service) && row.attempts == 3 &&
-                    ((row.ok && row.successes == 3) || (repairing && !row.ok && row.successes < 3)) &&
+                    row.successes >= 0 && row.successes <= 3 && row.ok == (row.successes >= 2) &&
+                    (repairing || row.successes == 3) &&
                     seen.Add((row.service, row.host))) && expected.IsSubsetOf(seen);
         }
 

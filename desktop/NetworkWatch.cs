@@ -90,7 +90,8 @@ namespace Volna
         private readonly Queue<DateTime> attempts = new Queue<DateTime>();
         private bool repairing, checkingHealth, resumeWatcher;
         private string managedChoice;
-        private HashSet<string> firstFailures = new HashSet<string>();
+        private HashSet<(string Service, string Host)> firstFailures = new HashSet<(string, string)>();
+        private DateTime firstFailureAt;
         private int VolatileNetwork => Volatile.Read(ref addressVersion);
 
         private void InitializeRepair()
@@ -131,15 +132,23 @@ namespace Volna
 
         // Two separate observations must fail on the same host. Server policy,
         // TLS trust errors and authentication challenges are never repair signals.
-        private static HashSet<string> RepairableFailures(Report report) =>
-            new HashSet<string>((report?.results ?? Array.Empty<Result>())
+        private static HashSet<(string Service, string Host)> RepairableFailures(Report report) =>
+            new HashSet<(string, string)>((report?.results ?? Array.Empty<Result>())
                 .Where(r => !r.ok && (r.problem == "network" || r.problem == "timeout" ||
-                    r.problem == "dns" || r.problem == "blocked")).Select(r => r.host));
+                    r.problem == "dns" || r.problem == "blocked")).Select(r => (r.service, r.host)));
+
+        private static bool ReadOnlyDns(string action) =>
+            action == "dns-ping" || action == "dns-test" || action == "dns-port";
 
         private void RunHealth()
         {
             health.Stop();
-            if (!CanRepair()) { firstFailures.Clear(); ScheduleHealth(30); return; }
+            if (!CanRepair())
+            {
+                if (!ReadOnlyDns(observation)) firstFailures.Clear();
+                ScheduleHealth(30);
+                return;
+            }
             bool online;
             try { online = System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable(); }
             catch (System.Net.NetworkInformation.NetworkInformationException) { online = false; }
@@ -182,24 +191,45 @@ namespace Volna
             }
             bool healthResult = checkingHealth && operation == "check";
             checkingHealth = false;
-            if (!healthResult || cancelled || !CanRepair() || !String.IsNullOrEmpty(error) || !String.IsNullOrEmpty(state.error))
+            bool failed = !String.IsNullOrEmpty(error) || !String.IsNullOrEmpty(state.error);
+            // Read-only DNS diagnostics must not postpone a scheduled probe
+            // or consume an earlier observation retained by the core.
+            if (ReadOnlyDns(operation) && CanRepair())
+            {
+                if (!health.IsEnabled) ScheduleHealth(30);
+                return;
+            }
+            if (!healthResult || cancelled || !CanRepair() || failed)
             {
                 firstFailures.Clear();
-                ScheduleHealth(networkChanged ? 12 : 300);
+                // A verification series is a reason for another observation,
+                // never a first failure eligible to interrupt a connection.
+                bool recheck = operation == "tune" && !cancelled && !failed && CanRepair() &&
+                    (RepairableFailures(lastCheck).Count != 0 ||
+                     lastCheck?.results?.Any(r => r.ok && r.successes < r.attempts) == true);
+                ScheduleHealth(networkChanged ? 12 : recheck ? 30 : 300);
                 return;
             }
             var failures = RepairableFailures(lastCheck);
-            if (!failures.Overlaps(firstFailures) && state.slowChecks < 3 && !(state.intermittent && failures.Count > 0))
+            var now = DateTime.UtcNow;
+            // Match the core's evidence window, including time spent waiting
+            // for the UI, the network or a read-only diagnostic.
+            if (now < firstFailureAt || now - firstFailureAt > TimeSpan.FromSeconds(90)) firstFailures.Clear();
+            if (state.networkSettling || (!failures.Overlaps(firstFailures) && state.slowChecks < 3 &&
+                !(state.intermittent && failures.Count > 0)))
             {
                 // Give an apparent recovery one extra observation before idling.
                 bool recovered = failures.Count == 0 && firstFailures.Count > 0 &&
-                    lastCheck?.results?.Any(r => r.ok && firstFailures.Contains(r.host)) == true;
+                    lastCheck?.results?.Any(r => r.ok && firstFailures.Contains((r.service, r.host))) == true;
                 firstFailures = failures;
-                ScheduleHealth(HealthInterval(failures.Count != 0, state.slowChecks, recovered || state.risk != null));
+                firstFailureAt = now;
+                // Allow a network-wide interruption to clear before spending
+                // either of the two repair attempts on an active session.
+                ScheduleHealth(state.networkSettling ? 30 :
+                    HealthInterval(failures.Count != 0, state.slowChecks, recovered || state.risk != null));
                 return;
             }
             firstFailures.Clear();
-            var now = DateTime.UtcNow;
             while (attempts.Count > 0 && now - attempts.Peek() >= TimeSpan.FromMinutes(15)) attempts.Dequeue();
             if (attempts.Count >= 2) { ScheduleHealth(300); return; }
             int ticket = generation;
@@ -208,6 +238,9 @@ namespace Volna
 
         private async Task ConsiderRepair(int ticket)
         {
+            // A network change or a new operation may already have scheduled
+            // a more urgent probe while this callback was queued.
+            if (health.IsEnabled) return;
             // Polling increments generation. Pause just the idle poll for this
             // bounded check; user actions and network callbacks remain active.
             if (ticket != generation || !CanRepair() || networkVersion != VolatileNetwork)

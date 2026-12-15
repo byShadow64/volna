@@ -34,6 +34,23 @@ func improvedDNS(r Request, changed map[string]bool, baseline, after probe.Repor
 	return gains
 }
 
+// DNS alone may restore some or all of the failing routes. Compare the
+// very same endpoints on both sides of the DNS change, using the original
+// background evidence. A new failure on a sibling host is not a new target.
+func (t *tuneTrial) afterDNS(w *latencyWatch, services []string) {
+	t.repairRoutes = slices.DeleteFunc(t.repairRoutes, func(route string) bool {
+		return !slices.ContainsFunc(t.current.Results, func(row probe.Result) bool {
+			if resultRoute(row) != route || !w.recurringFailure(row) {
+				return false
+			}
+			return slices.ContainsFunc(t.initial.Results, func(old probe.Result) bool {
+				return old.Service == row.Service && old.Host == row.Host && old.Kind == row.Kind && w.recurringFailure(old)
+			})
+		})
+	})
+	t.repair = affectedServices(services, t.repairRoutes)
+}
+
 // An explicit DNS selection is a constraint. Only categories previously
 // assigned by this session's auto-tune can be reconsidered. Never move a
 // browser-only choice into a Windows policy.
@@ -251,7 +268,23 @@ func (c *Controller) optimizeNetwork(ctx context.Context, r Request, original *p
 		return "", errors.Join(ctx.Err(), restoreDNS())
 	}
 	c.update(func(s *State) { s.Tested = r.Services })
-	msg, err := c.optimize(ctx, r.Selection, original, trial)
+	if r.Repair {
+		trial.afterDNS(&c.latency, r.Services)
+	}
+	var msg string
+	if r.Repair && len(trial.repairRoutes) == 0 {
+		// The post-DNS control covers every selected service. Commit it without
+		// stopping a working engine. keepConnection checks cancellation and exit.
+		profile := Direct
+		if original != nil {
+			profile = original.Profile
+		}
+		_, err = c.keepConnection(ctx, nil, profile, *trial.current, false)
+		trial.proven = trial.current
+		msg = "Профиль без изменений."
+	} else {
+		msg, err = c.optimize(ctx, r.Selection, original, trial)
+	}
 	// optimize commits an improved profile under the same mutex. A DNS-only
 	// improvement needs its own commit point so cancellation cannot keep it.
 	c.mu.Lock()

@@ -287,13 +287,15 @@ function Test-Health([object]$Desktop) {
     $oldWatch, $oldAuto = $watch.IsChecked, $auto.IsChecked
     $saved = @{}
     foreach ($name in 'state','error','lastCheck','checkedAt','observation','observationVersion','observationCancelled',
-        'completedCheckMessage','dnsFeedback','networkChanged','outdatedReference','interruptedComparison','browser',
+        'completedCheckMessage','dnsFeedback','pingCancelled','networkChanged','outdatedReference','interruptedComparison','browser',
         'addressVersion','networkVersion','managedChoice','repairing','checkingHealth','firstFailures','forceTune') {
         $saved[$name] = $type.GetField($name, $flags).GetValue($Desktop)
     }
     if ($type.GetField('newTuneChoice',$flags)) {
         foreach ($name in 'newTuneChoice','plan') { $saved[$name] = $type.GetField($name,$flags).GetValue($Desktop) }
     }
+    $failureAt = $type.GetField('firstFailureAt',$flags)
+    if ($failureAt) { $saved.firstFailureAt = $failureAt.GetValue($Desktop) }
     if ($saved.state.active -or $saved.state.dns -or $saved.state.busy -or $saved.state.autoManaged -or
         $attempts.Count -or $health.IsEnabled) { throw 'Health test requires an idle desktop.' }
 
@@ -471,6 +473,90 @@ function Test-Health([object]$Desktop) {
         $sample.autoServices = @('discord')
         if ($canRepair.Invoke($Desktop, $null)) { throw 'Repair can overwrite service edits.' }
         $sample.autoServices = $all
+        if ($failureAt) {
+            # A common interruption needs one more check before any activity
+            # scan or repair. No reconfiguration budget is spent while waiting.
+            Invoke-Observation 'timeout'
+            Assert-HealthDelay 15
+            $sample.networkSettling = $true
+            Invoke-Observation 'network'
+            $sample.networkSettling = $false
+            Assert-HealthDelay 30
+            if ($first.GetValue($Desktop).Count -ne 1 -or $attempts.Count) {
+                throw 'Network handover lost evidence or spent the repair budget.'
+            }
+            Invoke-Observation '' -Healthy
+            Assert-HealthDelay 30
+
+            # DNS tools do not change the live connection. Preserve the active
+            # countdown and the first health failure until it actually expires.
+            Invoke-Observation 'dns'
+            foreach ($action in 'dns-port','dns-ping','dns-test') {
+                $begin.Invoke($Desktop,@($action))
+                if ($action -eq 'dns-port') { $sample.error = 'unavailable' }
+                if ($action -eq 'dns-ping') { $begin.Invoke($Desktop,@('cancel')) }
+                $null = $finish.Invoke($Desktop,$null)
+                $after.Invoke($Desktop,@($action))
+                $sample.error = ''
+                if (!$health.IsEnabled -or $health.Interval.TotalSeconds -ne 15 -or $first.GetValue($Desktop).Count -ne 1) {
+                    throw "$action delayed a pending health check."
+                }
+            }
+            $begin.Invoke($Desktop,@('dns-test'))
+            $sample.busy = 'dns-test'
+            if ($canRepair.Invoke($Desktop,$null)) { throw 'A DNS test was not busy.' }
+            $type.GetMethod('RunHealth',$flags).Invoke($Desktop,$null)
+            $sample.busy = $null
+            $null = $finish.Invoke($Desktop,$null)
+            $after.Invoke($Desktop,@('dns-test'))
+            if ($first.GetValue($Desktop).Count -ne 1) { throw 'Busy DNS test lost an unexpired failure.' }
+            Assert-HealthDelay 30
+            $failureAt.SetValue($Desktop,[DateTime]::UtcNow.AddSeconds(-91))
+            Invoke-Observation 'timeout'
+            Assert-HealthDelay 15
+            $failureAt.SetValue($Desktop,[DateTime]::UtcNow.AddMinutes(2))
+            Invoke-Observation 'timeout'
+            Assert-HealthDelay 15
+            Invoke-Observation '' -Healthy
+            Assert-HealthDelay 30
+
+            # A control series can legitimately have two successes out of
+            # three after an intermittent failure. Keep the report but never
+            # count that series as a new independent observation.
+            $pair = [string[]]@('youtube','discord')
+            $select.Invoke($Desktop,(,$pair))
+            $sample.autoServices = $pair
+            $sample.quickCheck = $true
+            $repairing = $type.GetField('repairing',$flags)
+            foreach ($case in 'network','partial','inconsistent','policy','healthy') {
+                $rows = foreach ($hostName in 'www.youtube.com','i.ytimg.com','discord.com','cdn.discordapp.com') {
+                    $service = if ($hostName -like '*discord*') { 'discord' } else { 'youtube' }
+                    $row = @{host=$hostName; service=$service; attempts=3; ok=$true; successes=3; ms=100; tailMs=120}
+                    if ($case -eq 'network' -or $case -eq 'policy') {
+                        $row.problem = if ($case -eq 'policy') { 'region' } else { 'timeout' }
+                        $row.ok = $false
+                        $row.successes = 0
+                    } elseif ($case -in 'partial','inconsistent' -and $hostName -eq 'discord.com') {
+                        $row.successes = 2
+                        $row.ok = $case -eq 'partial'
+                    }
+                    $row
+                }
+                $data = @{profile='direct'; total=4; passed=@($rows | Where-Object { $_.ok }).Count; results=$rows}
+                $begin.Invoke($Desktop,@('tune'))
+                $repairing.SetValue($Desktop,$true)
+                $sample.measurements = @($serializer.Deserialize(($data | ConvertTo-Json -Compress -Depth 5),$reportType))
+                $null = $finish.Invoke($Desktop,$null)
+                $after.Invoke($Desktop,@('tune'))
+                $last = $type.GetField('lastCheck',$flags).GetValue($Desktop)
+                if ([bool]$last -ne ($case -ne 'inconsistent') -or $first.GetValue($Desktop).Count -or
+                    $attempts.Count -or $repairing.GetValue($Desktop)) { throw "Invalid recovery series for $case." }
+                if ($case -in 'network','partial') { Assert-HealthDelay 30 } else { Assert-HealthDelay 300 }
+            }
+            $sample.quickCheck = $false
+            $sample.autoServices = $all
+            $select.Invoke($Desktop,(,$all))
+        }
         Invoke-Observation '' -SlowChecks 1 -Manual
         Assert-HealthDelay 300
         foreach ($count in 1,2) {
@@ -484,6 +570,28 @@ function Test-Health([object]$Desktop) {
         $blocked = [Threading.Tasks.TaskCompletionSource[bool]]::new()
         $scanField.SetValue($Desktop,$blocked.Task)
         try {
+            if ($failureAt) {
+                Invoke-Observation 'network'
+                Assert-HealthDelay 15
+                $sample.networkSettling = $true
+                Invoke-Observation 'timeout'
+                $sample.networkSettling = $false
+                Assert-HealthDelay 30
+                Invoke-Observation 'timeout'
+                Invoke-UiEvents
+                Assert-HealthDelay 120
+
+                # A queued guard must not replace the earlier check scheduled
+                # for a newly connected adapter with a two-minute deferral.
+                Invoke-Observation 'network'
+                Assert-HealthDelay 15
+                Invoke-Observation 'network'
+                $address.SetValue($Desktop,[int]($address.GetValue($Desktop)+1))
+                $null = $type.GetMethod('SyncNetwork',$flags).Invoke($Desktop,$null)
+                Invoke-UiEvents
+                Assert-HealthDelay 12
+                if ($first.GetValue($Desktop).Count -or $attempts.Count) { throw 'Queued repair crossed a handover.' }
+            }
             Invoke-Observation 'timeout' -Intermittent
             Invoke-UiEvents
             Assert-HealthDelay 120
@@ -559,4 +667,5 @@ function Test-Health([object]$Desktop) {
     }
     Write-Host '17-service IPC, manual profile protection, network events, health triage and repair cooldown passed.'
     Write-Host 'Sustained slowdown schedule, capture, presentation, traffic and busy guard checks passed.'
+    if ($failureAt) { Write-Host 'Common outages, partial responses, DNS deadlines and stale callbacks passed.' }
 }

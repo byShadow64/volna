@@ -177,26 +177,39 @@ func run(ctx context.Context, services []string, rounds int, transport http.Roun
 	rows := make([]Result, len(selected))
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, concurrency)
-	for i, target := range selected {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			select {
-			case slots <- struct{}{}:
-				defer func() { <-slots }()
-			case <-ctx.Done():
-				return
-			}
+	tasks, history := schedule(ctx, selected)
+	// Reserve a slot before launching a worker. Starting every goroutine at
+	// once would let the Go scheduler reorder the queue.
+dispatch:
+	for pos, task := range tasks {
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			break dispatch
+		}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			i := task.index
+			target := selected[i]
 			c := client
 			if target.mediaType == siteProbe && custom != nil {
 				c = custom
 			}
+			start := time.Now()
 			rows[i], _ = measure(ctx, c, target, min(5, max(1, rounds)))
-		}()
+			tasks[pos].cost = time.Since(start)
+		})
 	}
 	wg.Wait()
 	if ctx.Err() != nil {
 		return Report{Results: []Result{}}
+	}
+	if history != nil {
+		measured := make(durations, len(selected))
+		for _, task := range tasks {
+			measured[selected[task.index]] = task.cost
+		}
+		history.Store(&measured)
 	}
 	return summarize(rows)
 }

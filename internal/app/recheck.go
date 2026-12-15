@@ -84,6 +84,17 @@ type tuneTrial struct {
 	repairRoutes     []string // exact routes allowed to change
 }
 
+func affectedServices(services, routes []string) []string {
+	var affected []string
+	for _, service := range services {
+		ids := profiles.RouteIDs([]string{service})
+		if slices.ContainsFunc(ids, func(id string) bool { return slices.Contains(routes, id) }) {
+			affected = append(affected, service)
+		}
+	}
+	return affected
+}
+
 func (t *tuneTrial) preservesConnection(joint probe.Report, services []string) bool {
 	return (t.initial == nil || tune.NoRegression(joint, *t.initial, services)) &&
 		(t.current == nil || t.current == t.initial || tune.NoRegression(joint, *t.current, services))
@@ -139,12 +150,7 @@ func (c *Controller) autoTune(ctx context.Context, r Request, original *profiles
 				// remains. Never interrupt a session in either case.
 				return c.keepConnection(ctx, nil, profile, sample, false)
 			}
-			for _, service := range r.Services {
-				routes := profiles.RouteIDs([]string{service})
-				if slices.ContainsFunc(routes, func(id string) bool { return slices.Contains(trial.repairRoutes, id) }) {
-					trial.repair = append(trial.repair, service)
-				}
-			}
+			trial.repair = affectedServices(r.Services, trial.repairRoutes)
 		}
 	}
 

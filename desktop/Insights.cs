@@ -38,7 +38,10 @@ namespace Volna
                 riskVersion = observationVersion;
             if (action != "tune") return;
             insightVersion = riskVersion = observationVersion;
-            if (state.quickCheck || state.impact == null) return;
+            // A confirmed DNS repair can keep the process alive and return
+            // just the final report. Ordinary quick checks have no change.
+            if (state.impact == null || state.quickCheck && !(repairing && lastCheck != null &&
+                state.impact.repair && state.impact.dnsChanged && !state.impact.routesChanged)) return;
             Get<ComboBox>("ImpactHistory").SelectedIndex = -1;
             comparisons.Insert(0, (DateTime.Now, state.impact, state.reserveUsed));
             if (comparisons.Count > 8) comparisons.RemoveAt(8);

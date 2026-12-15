@@ -84,6 +84,7 @@ type latencyWatch struct {
 	risk         *ConnectionRisk
 	misses       map[healthTarget]missWindow
 	intermittent bool
+	outageChecks int
 }
 
 const (
@@ -115,6 +116,12 @@ func (w *latencyWatch) observe(network int, report probe.Report, now time.Time) 
 	w.observeTrends(report)
 	if w.network != network || gap < 0 || gap > slowWindow {
 		w.misses = nil
+		w.outageChecks = 0
+	}
+	if sharedOutage(report) {
+		w.outageChecks = min(3, w.outageChecks+1)
+	} else {
+		w.outageChecks = 0
 	}
 	w.observeFailures(report)
 	next := make(map[healthTarget]endpointLatency, len(report.Results))
@@ -203,6 +210,21 @@ func (w *latencyWatch) confirmed(network *int, report probe.Report, now time.Tim
 	return affected
 }
 
+// A link can be up before its upstream is ready, especially after sleep.
+// Defer once only for a simultaneous transport outage across services.
+// DNS-specific failures still get the normal DNS recovery opportunity.
+func sharedOutage(report probe.Report) bool {
+	multiple := false
+	for _, row := range report.Results {
+		if row.Attempts != 1 || row.Successes != 0 || row.OK || row.PolicyInterrupted ||
+			(row.Problem != "network" && row.Problem != "timeout") {
+			return false
+		}
+		multiple = multiple || row.Service != report.Results[0].Service
+	}
+	return multiple
+}
+
 // A gap, a different network, an ambiguous response or an omitted host
 // breaks the sequence. A multi-round tune is not a background observation.
 type missWindow [5]bool
@@ -247,33 +269,47 @@ func (w *latencyWatch) confirmedFailures(network *int, report probe.Report, serv
 	}
 	var failed []string
 	for _, row := range report.Results {
-		if !slices.Contains(services, row.Service) || row.Attempts != 3 || !repairable(row) || row.Successes >= row.Attempts {
+		if !slices.Contains(services, row.Service) || !w.recurringFailure(row) {
 			continue
 		}
-		id := healthTarget{row.Service, row.Host}
-		h := w.misses[id]
 		route := resultRoute(row)
-		if (h[0] && h[1] || row.Successes <= 1 && w.alternating(id)) && !slices.Contains(failed, route) {
+		if !slices.Contains(failed, route) {
 			failed = append(failed, route)
 		}
 	}
 	return failed
 }
 
+func (w *latencyWatch) recurringFailure(row probe.Result) bool {
+	if row.Attempts != 3 || !repairable(row) || row.Successes >= row.Attempts {
+		return false
+	}
+	id := healthTarget{row.Service, row.Host}
+	h := w.misses[id]
+	return h[0] && h[1] || row.Successes <= 1 && w.alternating(id)
+}
+
 func (c *Controller) resetLatencyLocked() {
 	c.latency = latencyWatch{}
 	c.state.SlowChecks = 0
+	c.state.NetworkSettling = false
 	c.state.Intermittent = false
 	c.state.Risk = nil
 }
 
 func (c *Controller) updateLatencyLocked(r Request, successful bool, now time.Time) {
+	// A read-only DNS diagnostic neither invalidates evidence nor refreshes
+	// its timestamp. The next observation still enforces the network and age.
+	if c.state.AutoManaged && !c.stopPending && (r.Action == "dns-test" || r.Action == "dns-ping" || r.Action == "dns-port") {
+		return
+	}
 	// Background checks carry the local address generation. Unwatched links,
 	// interrupted work, route edits, and manual probes break the sequence.
 	if r.Action == "check" && !r.Full && r.Network != nil && c.state.AutoManaged && successful && len(c.state.Measurements) == 1 {
 		c.state.SlowChecks = c.latency.observe(*r.Network, c.state.Measurements[0].Report, now)
 		c.state.Risk = c.latency.risk
 		c.state.Intermittent = c.latency.intermittent
+		c.state.NetworkSettling = c.latency.outageChecks == 2
 		if c.state.SlowChecks != 0 || c.state.Risk != nil || !c.recent.healthyObservation(r, c.state.Measurements[0].Report, now) {
 			c.recent = nil
 		}

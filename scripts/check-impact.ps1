@@ -25,7 +25,7 @@ function Test-Impact {
         $timer.Stop()
         $generation.SetValue($desktop, [int]($generation.GetValue($desktop) + 1))
         $old = @{}
-        foreach ($name in 'state','lastCheck','checkedAt','networkChanged','observationVersion','observationCancelled','error','managedChoice','checkingHealth') {
+        foreach ($name in 'state','lastCheck','checkedAt','networkChanged','observationVersion','observationCancelled','error','managedChoice','checkingHealth','repairing') {
             $old[$name] = $type.GetField($name, $flags).GetValue($desktop)
         }
         try {
@@ -52,6 +52,29 @@ function Test-Impact {
             $render.Invoke($desktop,$null)
             $picker = Get-UiElement 'ImpactHistory'
             if ($picker.Items.Count) { throw 'A cancelled or quick check was credited as an improvement.' }
+            if ($type.GetField('firstFailureAt',$flags)) {
+                # Only a complete, paired DNS repair may enter history through
+                # a quick result. A plain keep-alive or missing report may not.
+                $repairing = $type.GetField('repairing',$flags)
+                $repairing.SetValue($desktop,$true)
+                $sample.impact.repair = $true
+                $sample.impact.routesChanged = $false
+                $finish.Invoke($desktop,@('tune'))
+                $renderInsights = $type.GetMethod('RenderInsights',$flags)
+                $renderInsights.Invoke($desktop,$null)
+                if ($picker.Items.Count) { throw 'Missing DNS confirmation was credited.' }
+                $report = '{"profile":"direct","total":1,"passed":1,"results":[{"service":"youtube","host":"www.youtube.com","ok":true,"attempts":3,"successes":3}]}'
+                $type.GetField('lastCheck',$flags).SetValue($desktop,$json.Deserialize($report,$type.Assembly.GetType('Volna.Report',$true)))
+                $finish.Invoke($desktop,@('tune'))
+                $renderInsights.Invoke($desktop,$null)
+                if ($picker.Items.Count -ne 1 -or (Get-UiElement 'ImpactDetails').Text -notmatch '^DNS ' -or
+                    (Get-UiElement 'ImpactRecovered').Text -ne '3') { throw 'Confirmed DNS-only repair is missing.' }
+                $repairing.SetValue($desktop,$false)
+                $type.GetField('lastCheck',$flags).SetValue($desktop,$null)
+                $clear.Invoke($desktop,$null)
+                $sample.impact.repair = $false
+                $sample.impact.routesChanged = $true
+            }
             $sample.quickCheck = $false
             $firstImpact = $sample.impact
             $firstImpact.matched = 0

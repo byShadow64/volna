@@ -67,37 +67,38 @@ const dnsCleanupRequired = "Сначала завершите очистку DNS
 const stoppedMessage = "Профиль и DNS Волны отключены"
 
 type State struct {
-	Impact         *Impact             `json:"impact,omitempty"`
-	Risk           *ConnectionRisk     `json:"risk,omitempty"`
-	Reserves       map[string]string   `json:"reserves,omitempty"`
-	ReserveUsed    bool                `json:"reserveUsed,omitempty"`
-	MemoryNetworks int                 `json:"memoryNetworks,omitempty"`
-	MemoryChoices  int                 `json:"memoryChoices,omitempty"`
-	Intermittent   bool                `json:"intermittent,omitempty"`
-	SlowChecks     int                 `json:"slowChecks,omitempty"`
-	AutoManaged    bool                `json:"autoManaged,omitempty"`
-	AutoServices   []string            `json:"autoServices,omitempty"`
-	AutoScope      string              `json:"autoScope,omitempty"`
-	AutoDNS        []string            `json:"autoDns,omitempty"`
-	MemoryHit      bool                `json:"memoryHit,omitempty"`
-	QuickCheck     bool                `json:"quickCheck,omitempty"`
-	Pings          []catalog.Result    `json:"pings"`
-	Preview        catalog.Plan        `json:"preview"`
-	DNS            catalog.Plan        `json:"dns"`
-	Scope          string              `json:"scope"`
-	Proxy          bool                `json:"proxy"`
-	Plan           *profiles.Selection `json:"plan"`
-	Supported      bool                `json:"supported"`
-	Ready          bool                `json:"ready"`
-	Active         *profiles.Selection `json:"active"`
-	Busy           string              `json:"busy"`
-	Progress       string              `json:"progress"`
-	Error          string              `json:"error"`
-	Message        string              `json:"message"`
-	Reference      *probe.Report       `json:"reference"`
-	Measurements   []Measurement       `json:"measurements"`
-	Tested         []string            `json:"tested"`
-	Best           string              `json:"best"`
+	Impact          *Impact             `json:"impact,omitempty"`
+	Risk            *ConnectionRisk     `json:"risk,omitempty"`
+	Reserves        map[string]string   `json:"reserves,omitempty"`
+	ReserveUsed     bool                `json:"reserveUsed,omitempty"`
+	MemoryNetworks  int                 `json:"memoryNetworks,omitempty"`
+	MemoryChoices   int                 `json:"memoryChoices,omitempty"`
+	NetworkSettling bool                `json:"networkSettling,omitempty"`
+	Intermittent    bool                `json:"intermittent,omitempty"`
+	SlowChecks      int                 `json:"slowChecks,omitempty"`
+	AutoManaged     bool                `json:"autoManaged,omitempty"`
+	AutoServices    []string            `json:"autoServices,omitempty"`
+	AutoScope       string              `json:"autoScope,omitempty"`
+	AutoDNS         []string            `json:"autoDns,omitempty"`
+	MemoryHit       bool                `json:"memoryHit,omitempty"`
+	QuickCheck      bool                `json:"quickCheck,omitempty"`
+	Pings           []catalog.Result    `json:"pings"`
+	Preview         catalog.Plan        `json:"preview"`
+	DNS             catalog.Plan        `json:"dns"`
+	Scope           string              `json:"scope"`
+	Proxy           bool                `json:"proxy"`
+	Plan            *profiles.Selection `json:"plan"`
+	Supported       bool                `json:"supported"`
+	Ready           bool                `json:"ready"`
+	Active          *profiles.Selection `json:"active"`
+	Busy            string              `json:"busy"`
+	Progress        string              `json:"progress"`
+	Error           string              `json:"error"`
+	Message         string              `json:"message"`
+	Reference       *probe.Report       `json:"reference"`
+	Measurements    []Measurement       `json:"measurements"`
+	Tested          []string            `json:"tested"`
+	Best            string              `json:"best"`
 }
 
 type Controller struct {
@@ -307,6 +308,9 @@ func (c *Controller) Start(req Request) error {
 		ctx, cancel = context.WithTimeout(context.Background(), tuneBudget(req))
 	} else {
 		ctx, cancel = context.WithCancel(context.Background())
+	}
+	if req.Action == "tune" || req.Action == "compare" {
+		ctx = probe.WithBatchHistory(ctx)
 	}
 	if req.Action == "check" && c.state.AutoManaged {
 		req.Symptoms = c.managed.Symptoms
