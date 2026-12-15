@@ -1,9 +1,10 @@
 package app
 
 import (
+	"slices"
+
 	"github.com/byShadow64/volna/internal/probe"
 	"github.com/byShadow64/volna/internal/profiles"
-	"slices"
 )
 
 // A partial set must not silently inherit another site's winning route.
@@ -22,14 +23,21 @@ func completeAI(r probe.Report) bool {
 	return len(seen) == len(profiles.RouteIDs([]string{"ai"}))
 }
 
-// Only the comparison uses fine-grained IDs. Keep the report in the
+// Grouped AI sites share a report and a DNS category, but their routes
+// can be selected and repaired independently.
+func resultRoute(row probe.Result) string {
+	if row.Service == "ai" {
+		return profiles.AIRoute(row.Host)
+	}
+	return row.Service
+}
+
+// Split a copy for route comparisons. Keep the report in the
 // controller, desktop protocol and saved measurements grouped by service.
 func byRoute(r probe.Report) probe.Report {
 	r.Results = slices.Clone(r.Results)
 	for i, row := range r.Results {
-		if row.Service == "ai" {
-			r.Results[i].Service = profiles.AIRoute(row.Host)
-		}
+		r.Results[i].Service = resultRoute(row)
 	}
 	return r
 }

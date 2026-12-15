@@ -248,7 +248,7 @@ func TestStandbyBindings(t *testing.T) {
 	}
 	c.reserve.checked = now
 	c.state.DNS = catalog.Plan{"video": {Provider: "google"}}
-	if c.standbyPlan(r.Selection, nil, &tuneTrial{current: &measurements[0].Report, repair: []string{"youtube"}}, now) != nil {
+	if c.standbyPlan(r.Selection, nil, &tuneTrial{current: &measurements[0].Report, repair: []string{"youtube"}, repairRoutes: []string{"youtube"}}, now) != nil {
 		t.Fatal("reused old DNS evidence")
 	}
 	c.expireReserveLocked(now.Add(standbyLifetime))
@@ -296,13 +296,13 @@ func TestStandbyIsolatesAIRoutes(t *testing.T) {
 		sample := threeServices(3, 50, 30, 40)
 		sample.Results[5] = probe.Result{Service: "ai", Host: "claude.ai", Problem: "timeout", Attempts: 3}
 		sample.Passed--
-		return c.standbyPlan(r.Selection, &primary, &tuneTrial{current: &sample, repair: []string{"ai"}}, now)
+		return c.standbyPlan(r.Selection, &primary, &tuneTrial{current: &sample, repair: []string{"ai"}, repairRoutes: []string{"ai-claude"}}, now)
 	}
 	plan := repair()
 	if plan == nil || plan.Validate() != nil || !slices.Equal(changedRoutes(*plan, &primary), []string{"ai-claude"}) || plan.Route("ai-claude") != "secure" {
 		t.Fatalf("affected healthy AI routes: %+v", plan)
 	}
-	for _, issue := range []string{"policy", "stale", "transient", "missing", "recovered"} {
+	for _, issue := range []string{"policy", "stale", "transient", "unconfirmed sibling", "missing", "recovered"} {
 		sample := threeServices(3, 50, 30, 40)
 		timestamp := now
 		if issue != "recovered" {
@@ -314,12 +314,16 @@ func TestStandbyIsolatesAIRoutes(t *testing.T) {
 			sample.Results[4].PolicyInterrupted = true
 		case "stale":
 			timestamp = now.Add(slowWindow + time.Second)
+		case "unconfirmed sibling":
+			// A single missed reply for ChatGPT was never confirmed twice.
+			c.reserve.failed[healthTarget{"ai", "chatgpt.com"}] = true
+			sample.Results[4].Successes--
 		case "transient":
 			sample.Results[4].Successes--
 		case "missing":
 			delete(c.state.Reserves, "ai-claude")
 		}
-		if plan := c.standbyPlan(r.Selection, &primary, &tuneTrial{current: &sample, repair: []string{"ai"}}, timestamp); plan != nil {
+		if plan := c.standbyPlan(r.Selection, &primary, &tuneTrial{current: &sample, repair: []string{"ai"}, repairRoutes: []string{"ai-claude"}}, timestamp); plan != nil {
 			t.Fatalf("%s allowed shortcut: %+v", issue, plan)
 		}
 	}
@@ -364,7 +368,7 @@ func TestStandbyScreenFailure(t *testing.T) {
 				c.state.Reserves["youtube"] = "reverse"
 			}
 			before := paired(3, 0, 50)
-			trial := &tuneTrial{current: &before, repair: []string{"youtube"}}
+			trial := &tuneTrial{current: &before, repair: []string{"youtube"}, repairRoutes: []string{"youtube"}}
 			ok, _, err := c.tryStandby(t.Context(), r.Selection, nil, trial)
 			if e.last != nil {
 				e.last.stopErr = nil

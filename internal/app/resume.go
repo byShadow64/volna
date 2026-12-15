@@ -90,21 +90,29 @@ func (rec *networkRecord) prefer(options []profiles.Option) []profiles.Option {
 // Keep unaffected routes in the running process during repair trials;
 // only the failing groups supply candidate measurements. The final
 // confirmation still includes every originally requested service.
-func trialSelection(profile string, services, affected []string, original *profiles.Selection) profiles.Selection {
+func (t *tuneTrial) trialSelection(profile string, services []string, original *profiles.Selection) profiles.Selection {
 	candidate := profiles.Selection{Profile: profile, Services: services}
-	if len(affected) == 0 || len(affected) == len(services) {
+	if len(t.repair) == 0 {
 		return candidate
 	}
-	if original == nil || !original.Generated() {
-		candidate.Services = affected
+	routes := profiles.RouteIDs(services)
+	if len(t.repairRoutes) == len(routes) {
 		return candidate
 	}
-	candidate.Profile = original.Profile
+	// A regular preset would change every route in the aggregate AI service.
+	// Use explicit overrides even when the previous connection was direct.
+	if (original == nil || !original.Generated()) && len(t.repairRoutes) == len(profiles.RouteIDs(t.repair)) {
+		candidate.Services = t.repair
+		return candidate
+	}
+	candidate.Profile = profiles.SmartSystem
+	if profiles.Native(profile) {
+		candidate.Profile = profiles.SmartBrowser
+	}
 	candidate.Routes = make(map[string]string)
-	changed := profiles.RouteIDs(affected)
-	for _, id := range profiles.RouteIDs(services) {
-		candidate.Routes[id] = original.Route(id)
-		if slices.Contains(changed, id) {
+	for _, id := range routes {
+		candidate.Routes[id] = activeRoute(original, id)
+		if slices.Contains(t.repairRoutes, id) {
 			candidate.Routes[id] = profile
 		}
 	}

@@ -196,8 +196,8 @@ func (w *latencyWatch) confirmed(network *int, report probe.Report, now time.Tim
 	for _, row := range report.Results {
 		h := w.rows[healthTarget{row.Service, row.Host}]
 		if row.Attempts == 3 && h.slow == slowConfirmations && h.degraded(row.Ms) &&
-			steadyService(report, row.Service) && !slices.Contains(affected, row.Service) {
-			affected = append(affected, row.Service)
+			steadyService(report, row.Service) && !slices.Contains(affected, resultRoute(row)) {
+			affected = append(affected, resultRoute(row))
 		}
 	}
 	return affected
@@ -246,16 +246,15 @@ func (w *latencyWatch) confirmedFailures(network *int, report probe.Report, serv
 		return nil
 	}
 	var failed []string
-	for _, service := range services {
-		if slices.ContainsFunc(report.Results, func(row probe.Result) bool {
-			if row.Service != service || row.Attempts != 3 || !repairable(row) || row.Successes >= row.Attempts {
-				return false
-			}
-			id := healthTarget{row.Service, row.Host}
-			h := w.misses[id]
-			return h[0] && h[1] || row.Successes <= 1 && w.alternating(id)
-		}) {
-			failed = append(failed, service)
+	for _, row := range report.Results {
+		if !slices.Contains(services, row.Service) || row.Attempts != 3 || !repairable(row) || row.Successes >= row.Attempts {
+			continue
+		}
+		id := healthTarget{row.Service, row.Host}
+		h := w.misses[id]
+		route := resultRoute(row)
+		if (h[0] && h[1] || row.Successes <= 1 && w.alternating(id)) && !slices.Contains(failed, route) {
+			failed = append(failed, route)
 		}
 	}
 	return failed

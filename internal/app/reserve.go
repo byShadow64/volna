@@ -242,18 +242,18 @@ func (c *Controller) standbyPlan(wanted profiles.Selection, original *profiles.S
 		} else if !b.failed[k] {
 			return nil
 		}
-		id := row.Service
-		if id == "ai" {
-			id = profiles.AIRoute(row.Host)
+		id := resultRoute(row)
+		if !slices.Contains(t.repairRoutes, id) {
+			return nil
 		}
 		option := c.state.Reserves[id]
 		if option == "" || option == activeRoute(original, id) {
 			return nil
 		}
 		plan.Routes[id] = option
-		confirmed[row.Service] = true
+		confirmed[id] = true
 	}
-	if len(confirmed) != len(t.repair) {
+	if len(confirmed) != len(t.repairRoutes) {
 		return nil
 	}
 	return &plan
@@ -285,10 +285,10 @@ func (c *Controller) tryStandby(ctx context.Context, wanted profiles.Selection, 
 		screen := *plan
 		// When one regular profile covers the whole affected group, use
 		// the same candidate as the full search, including its scope.
-		ids := profiles.RouteIDs(t.repair)
+		ids := t.repairRoutes
 		first := plan.Route(ids[0])
 		if !slices.ContainsFunc(ids, func(id string) bool { return plan.Route(id) != first }) {
-			screen = trialSelection(first, wanted.Services, t.repair, original)
+			screen = t.trialSelection(first, wanted.Services, original)
 		}
 		if err := plan.Validate(); err != nil {
 			return false, "", err

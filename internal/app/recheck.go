@@ -80,7 +80,8 @@ type tuneTrial struct {
 	direct, proven   *probe.Report
 	retryDNS         bool
 	memory           *networkRecord
-	repair           []string
+	repair           []string // service IDs for probes and DNS
+	repairRoutes     []string // exact routes allowed to change
 }
 
 func (t *tuneTrial) preservesConnection(joint probe.Report, services []string) bool {
@@ -128,15 +129,21 @@ func (c *Controller) autoTune(ctx context.Context, r Request, original *profiles
 		}
 		if r.Repair {
 			now := time.Now()
-			trial.repair = c.latency.confirmedFailures(r.Network, sample, r.Services, now)
-			if len(trial.repair) == 0 {
-				trial.repair = c.latency.confirmed(r.Network, sample, now)
-				slowdownOnly = len(trial.repair) > 0
+			trial.repairRoutes = c.latency.confirmedFailures(r.Network, sample, r.Services, now)
+			if len(trial.repairRoutes) == 0 {
+				trial.repairRoutes = c.latency.confirmed(r.Network, sample, now)
+				slowdownOnly = len(trial.repairRoutes) > 0
 			}
-			if len(trial.repair) == 0 {
+			if len(trial.repairRoutes) == 0 {
 				// The problem cleared or only an application/region policy
 				// remains. Never interrupt a session in either case.
 				return c.keepConnection(ctx, nil, profile, sample, false)
+			}
+			for _, service := range r.Services {
+				routes := profiles.RouteIDs([]string{service})
+				if slices.ContainsFunc(routes, func(id string) bool { return slices.Contains(trial.repairRoutes, id) }) {
+					trial.repair = append(trial.repair, service)
+				}
 			}
 		}
 	}

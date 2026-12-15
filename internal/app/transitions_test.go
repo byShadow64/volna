@@ -121,7 +121,7 @@ func TestCancelledOrCrashedPlanCannotBecomeReference(t *testing.T) {
 			if _, err := c.keepConnection(ctx, nil, plan.Profile, joint, true); err == nil {
 				t.Fatal("kept obsolete plan")
 			}
-			if _, _, err := c.screen(ctx, plan.Services, c.candidates(plan.Profile), &joint, nil, nil); err == nil {
+			if _, _, err := c.screen(ctx, plan.Services, c.candidates(plan.Profile), &tuneTrial{direct: &joint}, nil); err == nil {
 				t.Fatal("continued screening")
 			}
 			if s := c.Snapshot(); s.Plan != nil || s.QuickCheck || s.MemoryHit || trial.proven != nil || len(e.launches) != 1 {

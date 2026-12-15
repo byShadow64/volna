@@ -281,3 +281,94 @@ func TestIndependentAIRoutes(t *testing.T) {
 		}
 	}
 }
+
+// Select All groups the five AI sites under "ai". A repair must not try
+// another profile on the other four, even when there is no standby.
+func TestGroupedAIRepairKeepsHealthySites(t *testing.T) {
+	for _, mode := range []string{"local", "split"} {
+		for _, target := range []string{"ai-claude", "ai"} {
+			for _, problem := range []string{"timeout", "slow"} {
+				t.Run(mode+"/"+target+"/"+problem, func(t *testing.T) {
+					r := Request{Action: "tune", Selection: profiles.Selection{Profile: mode, Services: []string{"ai"}}, Network: new(int)}
+					var e *engine
+					var live profiles.Selection
+					var failing bool
+					var touched []string
+					c, e := setup(t, System{Supported: mode == "split", Probe: func(_ context.Context, s []string, n int) probe.Report {
+						report := threeServices(n, 0, 0, 100)
+						report.Results = report.Results[4:]
+						report.Total = len(report.Results)
+						for i, row := range report.Results {
+							id := profiles.AIRoute(row.Host)
+							route := Direct
+							if current(e) != Direct {
+								route = live.Route(id)
+							}
+							if failing && route == Direct && id == target {
+								if problem == "timeout" {
+									report.Results[i] = probe.Result{Service: "ai", Host: row.Host, Problem: "timeout", Attempts: n}
+									report.Passed--
+								} else {
+									report.Results[i].Ms, report.Results[i].TailMs = 480, 490
+								}
+							}
+							if failing && route != Direct && id != target {
+								report.Results[i].Ms, report.Results[i].TailMs = 25, 35
+							}
+						}
+						return report
+					}})
+					e.onLaunch = func(_ context.Context, sel profiles.Selection) error {
+						live = sel
+						if failing {
+							for _, id := range profiles.RouteIDs(r.Services) {
+								if id != target && sel.Route(id) != Direct {
+									touched = append(touched, id)
+								}
+							}
+						}
+						return sel.Validate()
+					}
+					begin(t, c, r)
+					if s := finish(t, c); s.Error != "" || s.Active != nil || !s.AutoManaged {
+						t.Fatalf("initial setup: %q", s.Error)
+					}
+					failing = true
+					backgroundPair(t, c, &r)
+					if problem == "slow" {
+						backgroundCheck(t, c, &r)
+					}
+					c.clearReserveLocked()
+					r.Repair = true
+					begin(t, c, r)
+					s := finish(t, c)
+					if s.Error != "" || s.Active == nil || s.Active.Route(target) == Direct || len(touched) > 0 {
+						t.Fatalf("repair %s: touched=%v active=%+v error=%q", target, touched, s.Active, s.Error)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestRepairTrialRetainsActiveSiblings(t *testing.T) {
+	services := []string{"youtube", "ai", "discord"}
+	original := profiles.Selection{Profile: profiles.SmartBrowser, Services: services,
+		Routes: map[string]string{"youtube": "local", "ai": "secure", "ai-gemini": Direct, "discord": "local"}}
+	trial := tuneTrial{repair: []string{"ai", "youtube"}, repairRoutes: []string{"ai-claude", "youtube"}}
+	candidate := trial.trialSelection("secure", services, &original)
+	if err := candidate.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := changedRoutes(candidate, &original); !slices.Equal(got, []string{"youtube"}) {
+		t.Fatalf("already optimal AI route changed: %v", got)
+	}
+	trial.repairRoutes = []string{"ai", "ai-gemini", "youtube"}
+	candidate = trial.trialSelection("local", services, &original)
+	if err := candidate.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := changedRoutes(candidate, &original); !slices.Equal(got, []string{"ai", "ai-gemini"}) {
+		t.Fatalf("changed other AI routes: %v", got)
+	}
+}

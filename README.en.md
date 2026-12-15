@@ -173,6 +173,8 @@ Enable **Repair the auto profile** to check the connection on wake, after a netw
 
 After two consecutive failures or three consecutive slow checks, Volna makes three more attempts to confirm the problem at the same endpoint. If failures alternate with replies (failure → reply → failure → reply → failure), at least two of the three extra attempts at that endpoint must fail before Volna tries another route. A network change resets the count.
 
+When all five AI sites are selected, Volna only tries another route for sites with a confirmed failure or slowdown. DNS remains shared across the category.
+
 After comparing profiles, Volna can keep a **standby route** for each service in memory for up to an hour. Direct access is eligible too. Every attempt at every endpoint on that route must succeed. If a failure recurs on the same network with the same services and DNS settings, Volna tests the standby for the affected services first. If it cannot confirm an improvement, the search continues. [Standby selection rules](internal/app/reserve.go).
 
 Before automatically changing profiles, Volna checks network traffic and Windows activity. It defers changes when a microphone is in use, Windows reports a full-screen app or presentation, traffic is high or the activity check is inconclusive. Volna records no audio. After tuning, it verifies all selected services together. Repairs are limited to two attempts per 15 minutes. Manual profiles and DNS rules stay intact. Regional refusals, challenges and sign-in prompts alone do not trigger repairs.

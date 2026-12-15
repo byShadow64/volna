@@ -4,6 +4,7 @@
 
 - **Восстановление автопрофиля.** Волна проверяет, повторился ли сбой на том же адресе. Если сайт отвечает через раз, для подбора нужны ещё как минимум два сбоя из трёх контрольных попыток. После первого ответа проверка повторяется через 30 секунд.
 - При смене сети в конце автонастройки Волна продолжает следить за уже применённым автопрофилем. Предупреждения о нестабильности учитывают свежие проверки в новой сети. Успешные фоновые проверки без признаков ухудшения сохраняют возможность быстрой перепроверки до конца исходных 10 минут.
+- Если выбраны все пять сайтов ИИ, Волна подбирает другой маршрут только для сайтов с подтверждённым сбоем или замедлением. DNS остаётся общим для категории.
 - Автонастройка учитывает доступность главной страницы каждого сервиса, включая отдельные сайты ИИ. Сравнение профилей может рекомендовать вариант с тремя ответами из трёх вместо двух, даже если задержка не изменилась.
 - Поздний тайм-аут в серии проверок больше не скрывает отказ сервиса, запрос входа или ошибку сертификата.
 - Если в ответе DNS появился новый IP-адрес, Волна обновляет очередь подключений. Если при повторном обращении к DNS-провайдеру HTTPS-соединение оборвалось до начала ответа, Волна может повторить запрос у него же в пределах исходного времени ожидания.
@@ -12,6 +13,7 @@
 
 - **Automatic repair.** Volna checks that a failure recurs at the same endpoint. If failures alternate with replies, at least two of three extra attempts must fail before Volna tries another route. After the first reply, Volna checks again in 30 seconds.
 - If the network changes as Auto-tune finishes, Volna keeps monitoring the profile it just applied. Warnings reflect fresh checks on the new network. Healthy background checks preserve the quick recheck option for the remainder of the original 10 minutes.
+- When all five AI sites are selected, Volna only tries another route for sites with a confirmed failure or slowdown. DNS remains shared across the category.
 - Auto-tune considers whether each service’s home page is reachable, including individual AI sites. Compare profiles may recommend a route with three replies out of three instead of two, even when latency stays the same.
 - A later timeout in a series of checks no longer hides a refusal from the service, a sign-in prompt or a certificate error.
 - Volna updates queued connection attempts when a site’s DNS response adds a new IP address. If a reused HTTPS connection closes before the response starts, Volna can retry the DNS query with the same provider within the original timeout.

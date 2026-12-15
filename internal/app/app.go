@@ -676,7 +676,7 @@ func (c *Controller) compare(ctx context.Context, services []string, original *p
 			err = errors.Join(err, problem)
 		}
 	}()
-	baseline, reports, err := c.screen(ctx, services, options, nil, nil, nil)
+	baseline, reports, err := c.screen(ctx, services, options, &tuneTrial{}, nil)
 	if err != nil {
 		return "", err
 	}

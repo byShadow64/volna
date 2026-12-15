@@ -30,7 +30,8 @@ func (c *Controller) directBaseline(ctx context.Context, services []string) (pro
 
 // Each pass tests every requested service concurrently, with one active
 // engine at a time. Return without leaving a candidate enabled on success.
-func (c *Controller) screen(ctx context.Context, services []string, options []profiles.Option, direct *probe.Report, affected []string, original *profiles.Selection) (probe.Report, []probe.Report, error) {
+func (c *Controller) screen(ctx context.Context, services []string, options []profiles.Option, trial *tuneTrial, original *profiles.Selection) (probe.Report, []probe.Report, error) {
+	direct, affected := trial.direct, trial.repair
 	total := len(options) + 1
 	c.progress(fmt.Sprintf("1 из %d · Без профиля", total))
 	if direct == nil {
@@ -54,7 +55,7 @@ func (c *Controller) screen(ctx context.Context, services []string, options []pr
 			return baseline, nil, ctx.Err()
 		}
 		c.progress(fmt.Sprintf("%d из %d · %s", i+2, total, opt.Name))
-		sel := trialSelection(opt.ID, services, affected, original)
+		sel := trial.trialSelection(opt.ID, services, original)
 		if err := c.start(ctx, sel); err != nil {
 			return baseline, nil, fmt.Errorf("%s: %w", opt.Name, err)
 		}
@@ -107,7 +108,7 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 		}
 	}
 	opts := trial.memory.prefer(c.candidates(wanted.Profile))
-	baseline, reports, err := c.screen(ctx, services, opts, trial.direct, trial.repair, original)
+	baseline, reports, err := c.screen(ctx, services, opts, trial, original)
 	if err != nil {
 		return "", err
 	}
@@ -121,11 +122,11 @@ func (c *Controller) optimize(ctx context.Context, wanted profiles.Selection, or
 		reports[i] = byRoute(report)
 	}
 	useful := false
-	affected := profiles.RouteIDs(trial.repair)
+	affected := trial.repairRoutes
 	for _, id := range routes {
 		route := Direct
-		if len(affected) > 0 && !slices.Contains(affected, id) && original != nil {
-			route = original.Route(id)
+		if len(affected) > 0 && !slices.Contains(affected, id) {
+			route = activeRoute(original, id)
 		} else if win := tune.Choose(baseRoutes, reports, id); win >= 0 {
 			route = opts[win].ID
 			if tune.EntryReached(reports[win], id) {
