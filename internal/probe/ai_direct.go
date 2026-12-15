@@ -189,16 +189,10 @@ type directResult struct {
 // Show the failure that prevented selecting this route. A later sign-in
 // prompt cannot erase an earlier interruption or geographic restriction.
 func directOutcome(row Result, failures []issue) directResult {
-	if row.Problem == region.code {
+	if f := primaryIssue(failures, true); f.code != "" {
+		row.Problem = f.code
+		row.Detail = resultDetail(row.Successes, row.Attempts, f)
 		return directResult{row: row}
-	}
-	for i := len(failures) - 1; i >= 0; i-- {
-		f := failures[i]
-		if f != login && f != challenge {
-			row.Problem = f.code
-			row.Detail = resultDetail(row.Successes, row.Attempts, f)
-			return directResult{row: row}
-		}
 	}
 	return directResult{row: row, available: row.Attempts == 2}
 }

@@ -8,11 +8,37 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 )
 
 // Only fixed codes, statuses and local text may reach the diagnostic report.
 type issue struct{ code, text string }
+
+// Keep explicit refusals ahead of transient network errors, regardless of
+// the order of the attempts. List codes from lowest to highest priority.
+func (p issue) refusalPriority() int {
+	return 1 + slices.Index([]string{
+		"http_403", "http_429", "http_451", "http_407",
+		"proxy_403", "proxy_407", "proxyAuth", "proxyConfig",
+		"login", "challenge", "portal", "tls", "region",
+	}, p.code)
+}
+
+// A browser can handle a login or challenge. In the separate direct AI
+// check only, report the failure that prevented using that browser route.
+func primaryIssue(failures []issue, allowInteractive bool) issue {
+	var selected issue
+	for _, p := range failures {
+		if allowInteractive && (p == login || p == challenge) {
+			continue
+		}
+		if p.refusalPriority() >= selected.refusalPriority() {
+			selected = p
+		}
+	}
+	return selected
+}
 
 var (
 	errProxyAuth   = errors.New("Прокси с авторизацией не поддерживается")

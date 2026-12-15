@@ -251,3 +251,112 @@ func TestBetterRejectsIncomparableChecks(t *testing.T) {
 		}
 	}
 }
+
+func TestMixedRefusalsOutrankTransientFailures(t *testing.T) {
+	for _, tc := range []struct {
+		code   string
+		status int
+		text   string
+		err    error
+	}{
+		{"challenge", 403, "<title>Just a moment</title>", nil},
+		{"login", 401, "", nil},
+		{"region", 403, "<title>Unsupported country</title>", nil},
+		{"portal", 200, "<title>Sign in to the network</title>", nil},
+		{"http_403", 403, "", nil},
+		{"http_429", 429, "", nil},
+		{"http_451", 451, "", nil},
+		{"proxy_403", 0, "", tunnelFailure(403)},
+		{"proxy_407", 0, "", tunnelFailure(407)},
+		{"proxyAuth", 0, "", errProxyAuth},
+		{"proxyConfig", 0, "", errProxyConfig},
+		{"tls", 0, "", &tls.CertificateVerificationError{Err: errors.New("private")}},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			for _, rounds := range []int{2, 3, 5} {
+				for _, refusalAt := range []int{1, 2} {
+					calls := 0
+					client := probeClient(roundTrip(func(*http.Request) (*http.Response, error) {
+						calls++
+						switch {
+						case calls > 2:
+							return response(200, "text/html", "<title>Home</title>"), nil
+						case calls != refusalAt:
+							return nil, context.DeadlineExceeded
+						case tc.err != nil:
+							return nil, tc.err
+						default:
+							return response(tc.status, "text/html", tc.text), nil
+						}
+					}))
+					got, failures := measure(t.Context(), client, targets[4], rounds)
+					ok := rounds == 5
+					want := tc.code
+					if ok {
+						want = ""
+					}
+					if got.OK != ok || got.Problem != want || got.PolicyInterrupted != ok ||
+						got.Attempts != rounds || got.Successes != rounds-2 || len(failures) != 2 ||
+						!strings.Contains(got.Detail, failures[refusalAt-1].text) || strings.Contains(got.Detail, "private") {
+						t.Fatalf("refusal at %d: %+v", refusalAt, got)
+					}
+					if rounds == 2 {
+						// A browser can handle interactive requests, but not a lost connection.
+						direct := directOutcome(got, failures)
+						if tc.code == "login" || tc.code == "challenge" {
+							want = "timeout"
+						}
+						if direct.available || direct.row.Problem != want {
+							t.Fatalf("refusal at %d: %+v", refusalAt, direct)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestComparisonPrefersStableRepliesAtEqualCoverage(t *testing.T) {
+	measured := func(replies, attempts int) Report {
+		r := fixture(120, 120)
+		for i := range r.Results {
+			r.Results[i].Successes, r.Results[i].Attempts, r.Results[i].TailMs = attempts, attempts, 140
+		}
+		r.Results[0].Successes = replies
+		return r
+	}
+	partial, full := measured(2, 3), measured(3, 3)
+	if !Better(full, partial) || Better(partial, full) || Better(full, full) {
+		t.Fatal("expected 3/3 replies to outrank 2/3 even without a faster median")
+	}
+	if Better(measured(5, 5), measured(4, 5)) || Better(full, fixture(120, 120)) {
+		t.Fatal("a small or unmeasured gain should not change the recommendation")
+	}
+	partial.Results[0].PolicyInterrupted = true
+	if Better(full, partial) {
+		t.Fatal("a service refusal was mistaken for packet loss")
+	}
+	partial.Results[0].PolicyInterrupted = false
+	full.Results[1].TailMs = 300
+	if Better(full, partial) {
+		t.Fatal("recovery masked a tail latency regression")
+	}
+	full.Results[1].TailMs = 140
+	partial.Results[1].Successes, full.Results[1].Successes = 2, 2
+	if Better(full, partial) {
+		t.Fatal("unstable replies on another endpoint")
+	}
+}
+
+func TestExplicitRefusalsInAnyOrder(t *testing.T) {
+	cert := issue{"tls", "Ошибка сертификата TLS"}
+	for _, tc := range []struct{ first, second issue }{
+		{region, cert}, {cert, challenge}, {challenge, login},
+	} {
+		for _, order := range [][]issue{{tc.first, tc.second}, {tc.second, tc.first}} {
+			if got := primaryIssue(order, false); got != tc.first {
+				t.Errorf("got %q for %v", got.code, order)
+			}
+		}
+	}
+}

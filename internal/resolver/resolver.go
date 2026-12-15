@@ -142,14 +142,10 @@ func (r *Resolver) race(ctx context.Context, host string, answer entry, canRefre
 	results := make(chan attempt)
 	remaining := answer.ips
 	active := 0
+	var fallback <-chan time.Time
 	for ctx.Err() == nil {
-		if active < 2 && len(remaining) > 0 {
-			go r.connect(ctx, remaining[0], answer.ips, results)
-			remaining = remaining[1:]
-			active++
-		}
 		var fresh entry
-		if active == 0 {
+		if active == 0 && len(remaining) == 0 {
 			if !canRefresh {
 				return nil, errDial
 			}
@@ -161,23 +157,37 @@ func (r *Resolver) race(ctx context.Context, host string, answer entry, canRefre
 				return nil, err
 			}
 		} else {
-			var fallback <-chan time.Time
-			if active < 2 && len(remaining) > 0 {
-				// Give the second attempt room to complete even when DNS
-				// consumed most of a short caller deadline.
-				delay := 175 * time.Millisecond
-				if deadline, ok := ctx.Deadline(); ok {
-					delay = max(10*time.Millisecond, min(delay, time.Until(deadline)/2))
-				}
-				fallback = time.After(delay)
+			// Only count attempts that have a shared dial slot. While
+			// queued, we can still follow DNS changes without spawning a
+			// goroutine for every candidate or canceling a live attempt.
+			var slots chan struct{}
+			if active < 2 && len(remaining) > 0 && fallback == nil {
+				slots = r.slots
 			}
 			select {
+			case slots <- struct{}{}:
+				// A slot and a replacement can become ready together.
+				// Drop unstarted, superseded addresses (RFC 8305 §6).
+				select {
+				case <-answer.replaced:
+					<-slots
+				default:
+					go r.connect(ctx, remaining[0], answer.ips, results)
+					remaining = remaining[1:]
+					active++
+					if active < 2 && len(remaining) > 0 {
+						fallback = time.After(dialDelay(ctx))
+					}
+					continue
+				}
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			case <-fallback:
+				fallback = nil
 				continue
 			case result := <-results:
 				active--
+				fallback = nil
 				if result.conn == nil {
 					continue // A refusal frees a slot immediately.
 				}
@@ -190,18 +200,18 @@ func (r *Resolver) race(ctx context.Context, host string, answer entry, canRefre
 				}
 				return result.conn, nil
 			case <-answer.replaced:
-				// Another request already refreshed this host. Let the old
-				// attempts finish, but don't wait for their TCP timeouts to
-				// try a new address. Never initiate DNS from this notification.
-				r.mu.Lock()
-				fresh = r.cache[host]
-				r.mu.Unlock()
-				if !time.Now().Before(fresh.expires) {
-					answer.replaced = nil
-					continue
-				}
+			}
+			// Another request refreshed this host. Let started TCP attempts
+			// finish. Never initiate DNS from this notification.
+			r.mu.Lock()
+			fresh = r.cache[host]
+			r.mu.Unlock()
+			if !time.Now().Before(fresh.expires) {
+				answer.replaced = nil
+				continue
 			}
 		}
+		fallback = nil
 		// A dial may follow one newer answer at most. Only try addresses
 		// not yet started, even if the answer contains overlapping records.
 		tried := answer.ips[:len(answer.ips)-len(remaining)]
@@ -214,18 +224,24 @@ func (r *Resolver) race(ctx context.Context, host string, answer entry, canRefre
 	return nil, ctx.Err()
 }
 
+// Start the stagger when the first attempt actually starts. Leave time
+// for the second even if DNS and queueing consumed most of the deadline.
+func dialDelay(ctx context.Context) time.Duration {
+	delay := 175 * time.Millisecond
+	if deadline, ok := ctx.Deadline(); ok {
+		delay = max(10*time.Millisecond, min(delay, time.Until(deadline)/2))
+	}
+	return delay
+}
+
 type attempt struct {
 	ip    netip.Addr
 	order []netip.Addr
 	conn  net.Conn
 }
 
+// The coordinator has reserved one shared slot for this attempt.
 func (r *Resolver) connect(ctx context.Context, ip netip.Addr, order []netip.Addr, results chan<- attempt) {
-	select {
-	case r.slots <- struct{}{}:
-	case <-ctx.Done():
-		return
-	}
 	conn, err := r.dial(ctx, r.network, net.JoinHostPort(ip.String(), "443"))
 	<-r.slots
 	if err != nil {

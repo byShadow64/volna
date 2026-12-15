@@ -29,7 +29,7 @@ type Report struct {
 
 type Result struct {
 	// Successful rows have no Problem code. Let auto-repair distinguish
-	// interactive or regional refusals from lost replies in partial series.
+	// explicit refusals and certificate errors from lost replies.
 	PolicyInterrupted bool `json:"-"`
 	// Present only in the separate AI window. No IP addresses or page text.
 	IPv4      *FamilyCheck `json:"ipv4,omitempty"`
@@ -214,7 +214,6 @@ func summarize(rows []Result) Report {
 func measure(ctx context.Context, client *http.Client, target endpoint, rounds int) (Result, []issue) {
 	var times, failed []int
 	var problems []issue
-	var last issue
 	for i := 0; i < rounds && ctx.Err() == nil; i++ {
 		start := time.Now()
 		problem := check(ctx, client, target)
@@ -224,38 +223,31 @@ func measure(ctx context.Context, client *http.Client, target endpoint, rounds i
 		} else {
 			failed = append(failed, ms)
 			problems = append(problems, problem)
-			// A later timeout or sign-in page cannot explain an explicit
-			// regional denial. Keep that evidence for the repair decision.
-			if last != region {
-				last = problem
-			}
 		}
 	}
+	primary := primaryIssue(problems, false)
 	ok := len(times) > rounds/2
 	ms := median(times)
 	code := ""
 	if !ok {
 		ms = median(failed)
-		code = last.code
+		code = primary.code
 	}
 	if len(failed) == 0 {
 		switch target.mediaType {
 		case gatewayProbe:
-			last.text = "Discord Gateway HELLO"
+			primary.text = "Discord Gateway HELLO"
 		case tlsProbe:
-			last.text = "TLS"
+			primary.text = "TLS"
 		}
 	}
-	detail := resultDetail(len(times), rounds, last)
+	detail := resultDetail(len(times), rounds, primary)
 	tail := 0
 	if len(times) > 0 {
 		tail = slices.Max(times)
 	}
-	policyOnly := ok && len(problems) > 0 && !slices.ContainsFunc(problems, func(p issue) bool {
-		return p != login && p != challenge && p != region
-	})
 	return Result{Service: target.service, Kind: kind(target), Host: target.host, OK: ok, Ms: ms, Detail: detail, Problem: code,
-		Attempts: len(times) + len(failed), Successes: len(times), TailMs: tail, PolicyInterrupted: policyOnly}, problems
+		Attempts: len(times) + len(failed), Successes: len(times), TailMs: tail, PolicyInterrupted: ok && primary.refusalPriority() > 0}, problems
 }
 
 func resultDetail(successes, rounds int, problem issue) string {
@@ -359,13 +351,14 @@ func median(values []int) int {
 }
 
 // Better accepts comparable, nonempty reports only. Preserve every working host,
-// including a guard against large slowdowns, before comparing coverage and speed.
+// including a guard against large slowdowns, before comparing coverage,
+// reliability and speed.
 func Better(candidate, baseline Report) bool {
 	if candidate.Total == 0 || candidate.Total != baseline.Total ||
 		len(candidate.Results) != candidate.Total || len(baseline.Results) != baseline.Total {
 		return false
 	}
-	stable := true
+	stable, recovered := true, false
 	for i, old := range baseline.Results {
 		cur := candidate.Results[i] // Run always emits the same order, independent of timing.
 		if cur.Service != old.Service || cur.Host != old.Host || cur.Kind != old.Kind {
@@ -378,6 +371,12 @@ func Better(candidate, baseline Report) bool {
 		if cur.OK && cur.Successes < cur.Attempts {
 			stable = false
 		}
+		// In a three-round comparison, 3/3 replies beat 2/3 even without
+		// a faster median. As in automatic tuning, require a 25-point gain.
+		if old.OK && !old.PolicyInterrupted && old.Attempts >= 3 &&
+			cur.Successes == cur.Attempts && (old.Attempts-old.Successes)*4 >= old.Attempts {
+			recovered = true
+		}
 		if old.OK && (!cur.OK || cur.Ms-old.Ms > max(100, old.Ms/4) ||
 			old.TailMs > 0 && cur.TailMs-old.TailMs > max(100, old.TailMs/4)) {
 			return false
@@ -387,5 +386,5 @@ func Better(candidate, baseline Report) bool {
 		return candidate.Passed > baseline.Passed
 	}
 	gain := baseline.MedianMs - candidate.MedianMs
-	return stable && candidate.Passed > 0 && gain >= 50 && gain*5 >= baseline.MedianMs
+	return stable && candidate.Passed > 0 && (recovered || gain >= 50 && gain*5 >= baseline.MedianMs)
 }

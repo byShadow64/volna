@@ -233,17 +233,23 @@ func TestProviderDelayedFallbackClosesLoser(t *testing.T) {
 	}
 }
 
-// Exercise net/http's pooled HTTP/2 code path against the local test server.
-// Only the TLS endpoint and trust anchor change. The request keeps its
-// provider hostname, path and DNS wire format.
-func TestProviderHTTP2(t *testing.T) {
+// Keep the real DoH client and wire format. Only the TLS endpoint and
+// trust anchor change. The server can simulate a dropped connection.
+func localProvider(t *testing.T, version int, onQuery func()) *http.Client {
+	t.Helper()
 	s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var q dns.Message
 		body, err := io.ReadAll(r.Body)
-		if err != nil || q.Unpack(body) != nil || len(q.Questions) != 1 || r.ProtoMajor != 2 || r.Host != "freedns.controld.com" || r.URL.Path != "/p0" || r.Method != "POST" {
+		if err != nil || q.Unpack(body) != nil || len(q.Questions) != 1 || r.ProtoMajor != version || r.Host != "freedns.controld.com" || r.URL.Path != "/p0" || r.Method != "POST" {
 			t.Error("unexpected request", r.Host, r.Method, r.URL.Path, r.Proto, err)
 			http.Error(w, "invalid", 400)
 			return
+		}
+		if _, present := r.Header["Idempotency-Key"]; present || q.ID != 0 {
+			t.Error("internal retry marker or client ID exposed")
+		}
+		if onQuery != nil {
+			onQuery()
 		}
 		q.Response = true
 		if q.Questions[0].Type == dns.TypeA {
@@ -257,9 +263,9 @@ func TestProviderHTTP2(t *testing.T) {
 		w.Header().Set("Content-Type", wireType)
 		w.Write(out)
 	}))
-	s.EnableHTTP2 = true
+	s.EnableHTTP2 = version == 2
 	s.StartTLS()
-	defer s.Close()
+	t.Cleanup(s.Close)
 	cert := s.Certificate()
 	pool := x509.NewCertPool()
 	pool.AddCert(cert)
@@ -273,13 +279,42 @@ func TestProviderHTTP2(t *testing.T) {
 		d.Config.RootCAs = pool
 		return d.DialContext(ctx, "tcp", s.Listener.Addr().String())
 	})
-	defer direct.CloseIdleConnections()
+	t.Cleanup(direct.CloseIdleConnections)
 	tr.direct = direct
+	return &http.Client{Transport: tr}
+}
+
+func TestProviderHTTP2(t *testing.T) {
+	c := localProvider(t, 2, nil)
 	for range 2 {
 		start := time.Now()
-		ips, ttl, err := lookup(t.Context(), &http.Client{Transport: tr}, "controld", "discord.com")
+		ips, ttl, err := lookup(t.Context(), c, "controld", "discord.com")
 		if err != nil || len(ips) != 1 || ips[0].String() != "8.8.8.8" || !validLife(start, ttl, 90*time.Second) {
 			t.Fatal(ips, ttl, err)
+		}
+	}
+}
+
+// Synchronize the close with a POST sent over the previously successful
+// HTTP/1.1 connection. A fresh socket that also fails must not trigger a loop.
+func TestDoHReusedConnectionClosed(t *testing.T) {
+	for _, dropFresh := range []bool{false, true} {
+		var posts atomic.Int32
+		c := localProvider(t, 1, func() {
+			n := posts.Add(1)
+			if n == 2 || n == 3 && dropFresh {
+				panic(http.ErrAbortHandler)
+			}
+		})
+		if _, err := exchange(t.Context(), c, "controld", question("example.com", dns.TypeA)); err != nil {
+			t.Fatal(err)
+		}
+		q := question("example.org", dns.TypeA)
+		q.ID++
+		reply, err := exchange(t.Context(), c, "controld", q)
+		if posts.Load() != 3 || (dropFresh && !errors.Is(err, errDNS)) ||
+			(!dropFresh && (err != nil || reply.ID != q.ID || len(reply.Answers) != 1)) {
+			t.Errorf("fresh failure=%t: %d DNS posts, %d answers, err %v", dropFresh, posts.Load(), len(reply.Answers), err)
 		}
 	}
 }

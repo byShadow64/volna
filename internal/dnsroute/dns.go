@@ -92,6 +92,10 @@ func postDNS(ctx context.Context, c *http.Client, provider string, q dns.Message
 	}
 	req.Header.Set("Accept", wireType)
 	req.Header.Set("Content-Type", wireType)
+	// The body contains only a read-only DNS question. Tell net/http it
+	// can replay that question if a reused connection closes before the
+	// first response byte. A zero-length slice sends no header or identifier.
+	req.Header["Idempotency-Key"] = []string{}
 	resp, err := c.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {

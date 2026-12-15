@@ -48,8 +48,6 @@ func TestResolverOverloadAndCancellation(t *testing.T) {
 	if _, err := r.race(ctx, "example.com", entry{}, false); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	r.slots = make(chan struct{})
-	r.connect(ctx, netip.MustParseAddr("8.8.8.8"), nil, nil)
 	for i := range maxLookups {
 		r.flights[fmt.Sprint(i)] = &pending{}
 	}
@@ -76,6 +74,23 @@ func TestExpiredReplacementKeepsOriginalDial(t *testing.T) {
 		}
 		ans := entry{ips: []netip.Addr{netip.MustParseAddr("8.8.8.8")}, replaced: signal}
 		if _, err := r.race(ctx, host, ans, false); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestQueuedDialUsesCallerDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := withoutProxy()
+		r.slots = make(chan struct{})
+		r.dial = func(context.Context, string, string) (net.Conn, error) {
+			t.Error("attempted TCP without a shared slot")
+			return nil, errDial
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		answer := entry{ips: []netip.Addr{netip.MustParseAddr("8.8.8.8")}}
+		if _, err := r.race(ctx, "example.org", answer, false); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatal(err)
 		}
 	})

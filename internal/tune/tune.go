@@ -4,20 +4,25 @@ package tune
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/byShadow64/volna/internal/probe"
+	"github.com/byShadow64/volna/internal/profiles"
 )
 
 // Choose returns a candidate index, or -1 to keep the baseline. Reports may
 // contain other services because each candidate is measured only once.
 func Choose(baseline probe.Report, candidates []probe.Report, service string) int {
 	before := hosts(baseline, service)
+	entry := entryHost(service)
 	var options []score
 	for i, candidate := range candidates {
 		after := hosts(candidate, service)
 		s, safe := assess(before, after)
 		if safe && s.gain {
-			s.entry = after[entryHost(service)].working
+			if page := after[entry]; page.working {
+				s.entryRate = page.rate
+			}
 			s.index = i
 			options = append(options, s)
 		}
@@ -38,16 +43,13 @@ func Choose(baseline probe.Report, candidates []probe.Report, service string) in
 	return options[0].index
 }
 
-// Do not let a working thumbnail, player or gateway outweigh the main
-// page. Only safe candidates that already showed a gain are ranked here.
+// Reuse the service catalogue for both individual selections and the
+// per-provider routes of the saved AI group. The default "ai" route and
+// the group's homepage both refer to ChatGPT.
 func entryHost(service string) string {
-	switch service {
-	case "youtube":
-		return "www.youtube.com"
-	case "discord":
-		return "discord.com"
-	}
-	return ""
+	home := profiles.Home(strings.TrimPrefix(service, "ai-"))
+	host, _, _ := strings.Cut(strings.TrimPrefix(home, "https://"), "/")
+	return host
 }
 
 // EntryReached records a usable homepage during screening. If a candidate
@@ -178,7 +180,7 @@ func hosts(r probe.Report, service string) map[string]measurement {
 }
 
 type score struct {
-	entry                     bool
+	entryRate                 int
 	index                     int
 	gain                      bool
 	working, success, minRate int
@@ -241,11 +243,11 @@ func assess(before, after map[string]measurement) (score, bool) {
 	return s, true
 }
 
-// At equal coverage and total success, prefer fewer losses on the weakest
-// working host. A fast static endpoint cannot compensate for a flaky page.
+// Secondary endpoints cannot replace a missing homepage. Then consider
+// coverage, total successes and the least reliable working endpoint.
 func (s score) compareReliability(other score) int {
-	if s.entry != other.entry {
-		if s.entry {
+	if (s.entryRate > 0) != (other.entryRate > 0) {
+		if s.entryRate > 0 {
 			return 1
 		}
 		return -1
@@ -256,7 +258,11 @@ func (s score) compareReliability(other score) int {
 	if s.success != other.success {
 		return s.success - other.success
 	}
-	return s.minRate - other.minRate
+	if s.minRate != other.minRate {
+		return s.minRate - other.minRate
+	}
+	// Use homepage reliability as a tiebreaker before comparing timings.
+	return s.entryRate - other.entryRate
 }
 
 // NoRegression applies the same per-host limits as profile selection. A DNS

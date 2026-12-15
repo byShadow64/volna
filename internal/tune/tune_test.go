@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/byShadow64/volna/internal/probe"
+	"github.com/byShadow64/volna/internal/profiles"
 )
 
 const (
@@ -404,5 +405,64 @@ func TestHomepageOutranksSecondaryAssets(t *testing.T) {
 	}
 	if !EntryReached(report(ok(chat)), "discord") || EntryReached(entry, "telegram") {
 		t.Fatal("unexpected entry point")
+	}
+}
+
+func TestApplicationRoutesProtectHomepage(t *testing.T) {
+	for _, tc := range []struct{ service, home, other string }{
+		{"chatgpt", "chatgpt.com", "auth.openai.com"},
+		{"claude", "claude.ai", "api.anthropic.com"},
+		{"studio", "aistudio.google.com", "generativelanguage.googleapis.com"},
+		{"perplexity", "www.perplexity.ai", "api.perplexity.ai"},
+		{"github", "github.com", "api.github.com"},
+		{"gitlab", "gitlab.com", "registry.gitlab.com"},
+		{"pypi", "pypi.org", "files.pythonhosted.org"},
+		{"cursor", "cursor.com", "api2.cursor.sh"},
+		{"gog", "www.gog.com", "api.gog.com"},
+		{"steam", "store.steampowered.com", "steamcommunity.com"},
+	} {
+		t.Run(tc.service, func(t *testing.T) {
+			sample := func(pageReplies, otherReplies, ms int) probe.Report {
+				page := row(tc.home, pageReplies, 3, ms, ms)
+				other := row(tc.other, otherReplies, 3, ms, ms)
+				page.Service, other.Service = tc.service, tc.service
+				if pageReplies == 0 {
+					page.TailMs = 0
+				}
+				if otherReplies == 0 {
+					other.TailMs = 0
+				}
+				return report(page, other)
+			}
+			base, secondary, home := sample(0, 0, 4000), sample(0, 3, 40), sample(3, 0, 250)
+			for _, list := range [][]probe.Report{{secondary, home}, {home, secondary}} {
+				best := Choose(base, list, tc.service)
+				if best < 0 || !list[best].Results[0].OK || !EntryReached(list[best], tc.service) {
+					t.Fatalf("discarded working homepage, winner %d", best)
+				}
+			}
+			if EntryReached(secondary, tc.service) || Choose(secondary, []probe.Report{home}, tc.service) != -1 {
+				t.Fatal("lost an existing endpoint")
+			}
+			// At equal overall reliability, prefer a more consistent homepage.
+			if Choose(base, []probe.Report{sample(2, 3, 40), sample(3, 2, 250)}, tc.service) != 1 {
+				t.Fatal("chose an intermittent homepage for a faster secondary endpoint")
+			}
+		})
+	}
+}
+
+func TestAIEntryForIndividualAndGroupedRoutes(t *testing.T) {
+	for service, host := range map[string]string{
+		"chatgpt": "chatgpt.com", "claude": "claude.ai", "gemini": "gemini.google.com",
+		"studio": "aistudio.google.com", "perplexity": "www.perplexity.ai",
+	} {
+		for _, id := range []string{service, profiles.AIRoute(host)} {
+			good := row(host, 3, 3, 90, 100)
+			good.Service = id
+			if !EntryReached(report(good), id) {
+				t.Errorf("entry not recognized for %s / %s", id, host)
+			}
+		}
 	}
 }
