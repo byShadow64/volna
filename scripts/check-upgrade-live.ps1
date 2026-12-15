@@ -1,6 +1,6 @@
 # Exercise the old WPF entry point and its real in-place update on a disposable
 # GitHub Windows runner. Run with Windows PowerShell 5.1, without a GitHub token.
-param([ValidateSet('0.2.4', '0.2.5', '0.2.6', '0.2.7', '0.2.8', '0.2.9', '0.3.0', '0.3.1', '1.0.0', '1.1.0', '1.1.1', '1.1.2')][string]$FromVersion = '1.1.2', [switch]$Worker)
+param([ValidateSet('0.2.4', '0.2.5', '0.2.6', '0.2.7', '0.2.8', '0.2.9', '0.3.0', '0.3.1', '1.0.0', '1.1.0', '1.1.1', '1.1.2', '1.1.3')][string]$FromVersion = '1.1.3', [switch]$Worker)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -24,6 +24,7 @@ $pins = @{
     '1.1.0' = 'c224a787d8478c4eaa2071bd8618ff4a74a253e40bd681993d3e726abd5850f6'
     '1.1.1' = '98e86ae6aac291515d2c0d0c62220644e088fc72bfd43276b2ed23a436fad995'
     '1.1.2' = '39ad4e2551586978df1b79f34e742cc7f34b3d096aa11deeb03ac66037008fc0'
+    '1.1.3' = '392ce75db58e9a9b69e41b960fb7a2a96b637b9da07a8559f8123107c491070b'
 }
 # 0.2.6 shipped --prepare. Only earlier releases need a local test build
 # when explicitly exercising the worker instead of their --update entry point.

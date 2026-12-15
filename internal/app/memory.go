@@ -98,7 +98,7 @@ func (m *NetworkMemory) compatible(version string) bool {
 	}
 	// Oldest first. Only allow reviewed forward migrations with the same
 	// engine, route order, selection hash and compatible service catalog.
-	releases := []string{"1.0.0/v1.0.8", "1.1.0/v1.0.8", "1.1.1/v1.0.8", "1.1.2/v1.0.8", "1.1.3/v1.0.8"}
+	releases := []string{"1.0.0/v1.0.8", "1.1.0/v1.0.8", "1.1.1/v1.0.8", "1.1.2/v1.0.8", "1.1.3/v1.0.8", "1.1.4/v1.0.8"}
 	from := slices.Index(releases, version)
 	return from >= 0 && from < slices.Index(releases, m.Version)
 }

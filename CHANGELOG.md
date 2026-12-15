@@ -1,5 +1,21 @@
 # История версий
 
+## [1.1.4](https://github.com/byShadow64/volna/releases/tag/v1.1.4) · 15 декабря 2026
+
+- **Восстановление автопрофиля.** После смены DNS Волна повторно проверяет сайты. Если доступ восстановлен, работающий профиль остаётся включённым. Частичное восстановление ограничивает дальнейший подбор оставшимися маршрутами.
+- При одновременном обрыве связи со всеми сервисами появилась дополнительная проверка через 30 секунд. Просмотр доступности DNS и порта 53 больше не сбрасывает ход наблюдения.
+- Если основной DNS отвечает медленно, его ответ можно получить и после запуска резервного. Общий срок ожидания и лимит параллельных запросов сохраняются. Ручной выбор остаётся строгим.
+- Выбор DNS учитывает задержку конкретного имени при сбое системного DNS. Сравнение профилей учитывает редкие долгие ответы каждого адреса. Запрос входа и ошибки сертификата больше не дают ложного преимущества при сравнении.
+- При большом числе сайтов Волна учитывает длительность предыдущего прохода при распределении запросов. В интерфейсе виден и частичный результат контрольной проверки.
+
+**English**
+
+- **Automatic repair.** Volna rechecks the affected sites after a DNS change. If access returns, the current profile keeps running. After a partial recovery, only the remaining routes are eligible for further changes.
+- A simultaneous outage across services triggers one extra check after 30 seconds. DNS diagnostics and port checks preserve the background schedule.
+- Slow primary DNS replies can still succeed after a backup query starts. The overall timeout, concurrency limit and strict manual selection are unchanged.
+- DNS selection accounts for delays on specific names missed by system DNS. Profile comparisons consider slow responses at individual endpoints. Sign-in prompts and certificate errors no longer create a false gain.
+- Large selections use timings from the previous pass to schedule requests. The desktop now displays partial results from the verification pass.
+
 ## [1.1.3](https://github.com/byShadow64/volna/releases/tag/v1.1.3) · 15 декабря 2026
 
 - **Восстановление автопрофиля.** Волна проверяет, повторился ли сбой на том же адресе. Если сайт отвечает через раз, для подбора нужны ещё как минимум два сбоя из трёх контрольных попыток. После первого ответа проверка повторяется через 30 секунд.

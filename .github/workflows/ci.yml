@@ -154,7 +154,7 @@ jobs:
         shell: powershell
         timeout-minutes: 2
         run: ./scripts/check-elevation.ps1
-      - name: Upgrade a real 1.1.2 install with the candidate before release
+      - name: Upgrade a real 1.1.3 install with the candidate before release
         if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.repository == 'byShadow64/volna'
         shell: powershell
         timeout-minutes: 3
